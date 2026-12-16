@@ -29,8 +29,9 @@ function toasts() {
 
 // One toast on the top-right stack, closed after ms. The countdown pauses
 // while the pointer is over it or focus is in it, and resumes with what was
-// left. → close(), which its Dismiss button also runs.
-function show(text, kind, ms) {
+// left. With `undo`, an Undo icon closes it and runs undo(). → close(), which
+// its Dismiss button also runs.
+function show(text, kind, ms, undo = null) {
   const tone = Object.hasOwn(ICONS, kind) ? kind : "info";
   const holds = new Set();
   let left = ms;
@@ -72,6 +73,16 @@ function show(text, kind, ms) {
     },
     h("span", { class: "toast-icon" }, icon(ICONS[tone])),
     h("p", { class: "toast-text" }, text),
+    undo &&
+      iconAction("button", {
+        name: "undo",
+        label: t("toast.undo"),
+        className: "toast-undo",
+        onClick: () => {
+          close();
+          undo();
+        },
+      }),
     iconAction("button", {
       name: "close",
       label: t("toast.dismiss"),
@@ -84,9 +95,19 @@ function show(text, kind, ms) {
   return close;
 }
 
+// The newest toast that offers Undo: only it does, so Undo always takes back
+// the last change.
+let undoing = null;
+
 // kind is success, info, warning or error; anything else shows as info.
-export function toast(text, kind = "info") {
-  return show(text, kind, TOAST_MS);
+// undo: a function that takes the change back, offered as an Undo icon for
+// as long as a notice; a newer toast with undo closes this one.
+export function toast(text, kind = "info", { undo = null } = {}) {
+  if (!undo) return show(text, kind, TOAST_MS);
+  undoing?.();
+  const close = show(text, kind, NOTICE_MS, undo);
+  undoing = close;
+  return close;
 }
 
 // A toast that stays twice as long, for news worth reading twice.

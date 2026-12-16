@@ -19,7 +19,8 @@ repository first.
   as kanban columns in one row; `merged` folds its cards by default (the header shows "N cards hidden", click to
   unfold). On a laptop-wide screen the six columns share the width, so `merged` is in view; below that the board
   scrolls sideways. Filter by type (a pressed type chip is raised, one let go of fades), and drag a card to reorder
-  it within its column.
+  it within its column: a grip of dots at a movable tile's left edge, shown on hover and focus (faintly always on a
+  touch screen), marks it as one to pick up, and its tooltip names the keys that move it too.
 - Every status name explains itself on hover or keyboard focus: each column header, a card's status tag and the
   Blocked and Closed views' titles show what the status means, who moves the card on and what comes next, as
   described in [Lifecycle](lifecycle.md). A screen reader reads it as the name's description.
@@ -27,7 +28,7 @@ repository first.
   `Alt+←`/`Alt+→` moves it to the column beside it when a drop there is allowed (`initial` ⇄ `queued`, for an empty
   epic or story too); a refused move calls nothing and says why. Focus stays on the card, and a screen reader hears
   its new column and place.
-  Hovering the card's subject shows these keys.
+  The tile's tip, open on hover or on focus of its subject, lists these keys.
 - `j` and `k` move focus to the next and previous card, column by column and top to bottom, skipping cards a
   search hides; `Enter` opens the card whose tile holds focus (a focused link or button keeps its own `Enter`). In an
   open card, `c` opens the comment box. A live redraw keeps focus on the same card, and `?` lists every key.
@@ -35,6 +36,9 @@ repository first.
   always shows an accent ring with at least 3:1 contrast on its background. A dialog keeps Tab inside it while open,
   and on close focus returns to the control that opened it. With reduced motion set in the system, nothing on the
   page animates or transitions.
+- The board is icons first: a control, mark or short value names itself in one tooltip, the same everywhere, that
+  opens at once on hover, on a control's keyboard focus and on a long press on a touch screen; the board sets no
+  native browser `title`. A primary action that writes its name out says more in the same tooltip.
 - Every `⋯` menu (a card's actions, More actions and the account menu) is one WAI-ARIA menu button: Enter, Space or
   `↓` opens it on its first item (`↑` on its last), the arrow keys, Home and End move between items, Escape or
   picking an item closes it with focus back on its button, and Tab out of it closes it. A live redraw keeps focus
@@ -51,8 +55,8 @@ repository first.
 - One navbar stays put across the overview, the board, Repo setup and the Blocked and Closed views: the brand and
   repo switcher on the left; then the live badge, the merge checker, the bell, Overview (with two or more
   repositories), Board, Blocked, Closed, Repo setup and New card; then the account menu (a person icon while sign-in
-  is off). From 1024px the views and New card write their names out, as tabs and one labelled call to action;
-  narrower, they are icons named in their tips. Blocked counts the repo's blocked cards in a red badge, read again
+  is off). At every width the views and New card are icons, each named in its tip, so the row stays compact; New
+  card is the accent stamp. Blocked counts the repo's blocked cards in a red badge, read again
   on every live change, so the work waiting on a human shows from every view. On the overview the repo picker reads
   **All repositories**; picking one opens its board.
   Switching views keeps it in place, so the bell and the merge checker's countdown carry on, and switching repos
@@ -68,31 +72,45 @@ repository first.
 - The bell opts in to a browser notification while the tab is hidden: the browser asks for permission only when
   you click it, and an opted-in tab keeps its live connection while hidden. The bell is greyed out when the browser
   blocks notifications and absent when it has none.
-- A tile shows the card's type, short key and subject, a pick mark (the agent's logo and name) while an agent has
-  picked it — hover for "picked at … by …" — and a `⋯` action menu. A card for one agent or model shows them, and
-  a card that depends on another shows "Waiting on `CO-<ID>`" until that card passes or merges ("… was closed" when
-  it was closed having neither passed nor merged).
+- A tile shows the card's type, short key and subject, a pick mark (the agent's logo) while an agent has picked it —
+  hover for "picked at … by …" — and a `⋯` action menu. A card for one agent or model shows the agent's logo, or a
+  chip for a model alone, with both named in its tip; a card nested under another shows its parent's type icon,
+  in the parent's colour, right after the key: its tip names the parent's type, key and subject, and a click opens
+  it. A card that depends on another shows an hourglass (with the count when it waits on more than one) until that
+  card passes or merges: its tip lists "Waiting on `CO-<ID>`" for each, and it turns red with "… was closed" once one
+  was closed having neither passed nor merged, as the card will not be dispatched. An epic or story with blocked
+  cards beneath it, at any depth, shows their count in red: its tip lists each one's key, cause and reason, as the
+  Blocked link's does, and a click opens the Blocked view.
 - The board, the card modal, its activity and its dialogs show a card by its short key `CO-<ID>` (`CO-86` for
   `CO-3F9A1B2C-86`); the full key stays in the URL, and the modal shows it beside a button that copies it.
   `#/card/CO-<ID>` opens the card in the repository of its `?repo=`, else of the board you came from, else the only
   repository with that ID, and moves to the full key's URL; full-key URLs work as before.
-- The board's search box finds a card by `CO-86`, `86`, `#86` or its full key, or by words of its subject, and
-  hides the other tiles as you type; `#/board?q=CO-86` opens the board with it filled in.
+- The board's search is a magnifier: a click on it, Tab or `/` opens its box, which stays open while it holds a
+  search and folds back to the icon when left empty. It finds a card by `CO-86`, `86`, `#86` or its full key, or by
+  words of its subject, and hides the other tiles as you type; each column then counts the tiles it shows, and one
+  whose every tile is hidden says no card matches. The search is kept in the URL as `q=` while you type (without a
+  new history entry), so a reload or a shared link keeps it; `#/board?q=CO-86` opens the board with it filled in.
+- Beside the type chips, a funnel opens the board's other filters: **Agent** keeps the cards assigned to or picked by
+  one agent, **Pick** the cards an agent has picked or those it has not, and **Under** one epic or story with every card
+  beneath it, at any depth. Each is kept in the URL (`agent=`, `picked=yes` or `no`, `parent=<key>`) and they combine
+  with the types and the search. While any is on the funnel is solid with how many, and **Clear filters** in its
+  popover, like **Clear filter** on a board they empty, takes them off.
 - Opening a card shows it in a modal over the board, most important first: type, key and status, the subject, its
   parent, the card it is stacked on, its dependencies, holder, agent, model, branch, pull request and GitHub issue
   when set, the summary, then the acceptance criteria, nested cards and activity. An epic's or story's
   status is marked as taken from its nested cards; it shows `verifying` while its own goal waits to be verified,
   with its holder while an agent verifies it, and `blocked` when that check found gaps. An epic or story with no
   cards beneath it yet, an [empty goal](cards.md#planning-an-empty-goal), shows its own status instead, unmarked.
-- The modal's foot holds **Comment** and, side by side in one toolbar, an icon button for each of the card's other
-  actions: edit, convert type, add a child card, move up or down, queue or unqueue, file proposed cards, unblock and
-  close. Only the actions that apply show, each an icon with its name as a tooltip, except the card's next step: **File
-  proposed cards**, else **Unblock**, else **Queue**, whichever applies first, stands last in the row as the one primary
-  button with its name written out. On a narrow screen the row wraps. **Move up** and **Move down** reorder the card in
-  its board column, as the board's card menu does, and are off at either end; a blocked or closed card has none.
-  Comment, Unblock and Close open a small dialog for the text: Escape or Cancel closes it without sending, and after
-  sending, focus returns to the button that opened it. A link with `?action=comment`, `close`, `unblock` or `convert`
-  opens that dialog at once; any other action, such as `?action=queue`, focuses its button.
+- The modal's foot holds **Comment** and one toolbar of icon buttons, each named in its tooltip, for the card's other
+  actions that apply. Edit, queue or unqueue, file proposed cards, unblock and close sit side by side; the rarer ones,
+  convert type, add a child card and move up or down, fold into one **More actions** `⋯` menu, where their names are
+  written out. The card's next step, **File proposed cards**, else **Unblock**, else **Queue**, whichever applies
+  first, stands last in the row as the one accent icon, its tooltip saying what it does. On a narrow screen the row
+  wraps. **Move up** and **Move down** reorder the card in its board column, as the board's card menu does, and are off
+  at either end; a blocked or closed card has none. Comment, Unblock and Close open a small dialog for the text: Escape
+  or Cancel closes it without sending, and after sending, focus returns to the button that opened it (the `⋯` button
+  for an action from its menu). A link with `?action=comment`, `close`, `unblock` or `convert` opens that dialog at
+  once; any other action, such as `?action=queue`, focuses its button, or the `⋯` button for one in its menu.
 - **Convert type** in the foot changes a card that is not `merged` or `closed` into another type, through
   [`POST /cards/:key/convert`](api.md#converting-a-cards-type). Pick the new type; a card with cards beneath it also
   picks a mode, and only the modes that change allows are listed. Each choice runs a dry run first and lists every
@@ -115,14 +133,20 @@ repository first.
   story between `initial` and `queued`, or every such card under an epic or story that has cards; the detail's tip
   says how many cards each would move. Dragging one of those cards between the two columns does the same. A queued
   empty goal waits for an agent to plan it into stories or tasks.
+- On the board, a queue or unqueue (from the tile's menu, a drag or `Alt+←`/`→`) and a move within a column (a drag,
+  `Alt+↑`/`↓` or the menu's Move up and Move down) toast what happened with an **Undo** icon. Undo takes the change
+  back: the opposite queue call and, for a task, bug or empty goal, the move to where it was, before the card that was
+  below it. The toast stays as long as a notice, and only the newest one offers Undo, so it always takes back the last
+  change; a refused undo toasts why.
 - The Merged column's header has an archive button, "Close all merged cards", while the column has a card. It asks
   first, saying how many cards it will close, then closes every merged card of the repository; their merge records
   stay in each card's activity log. A single merged card closes from its `⋯` menu like any other (see
   [Lifecycle](lifecycle.md#closing-merged-cards)).
 - `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card shows
-  why it is blocked, with **Reply and unblock…** (a limit's **Retry or close…**) as its labelled primary button to move
-  it back. Each group's batch bar offers only **Select all** until a card is picked; then it counts the picked cards and
-  offers **Clear selection** and the batch actions. A blocked epic or story shows the gaps and the tasks its goal
+  why it is blocked, with **Reply and unblock…** (a limit's **Retry or close…**) as its primary icon to move it back.
+  Each group's batch bar offers only **Select all** until a card is picked; then it counts the picked cards and offers
+  **Clear selection** and the batch actions. Every button here, in the reply and retry forms too, is an icon named in
+  its tooltip. A blocked epic or story shows the gaps and the tasks its goal
   verification proposed; **Unblock…** sends it to `verifying` for another check or to `merged` to accept it. A blocked
   empty goal waits on the tasks its planning agent proposed; **Unblock…** sends it to `queued`, the go-ahead for the
   agent to file them, or to `initial` to queue it later.
@@ -136,7 +160,9 @@ repository first.
   Unblock or queue the goal again so its agent writes a new proposal that names those cards by `ref`.
 - The board fits the screen below the navbar: a column longer than the screen scrolls on its own, and the page,
   the navbar and the other columns stay put. Columns wider than the screen still scroll sideways.
-- On a narrow screen the board shows one column at a time, with a status picker in one row that scrolls sideways.
+- On a narrow screen the board shows one column at a time, picked from a row of the six columns, each its icon and
+  card count and named in its tip, which fits a 360px screen. The counts follow a search, like the columns' own. The
+  picked column is kept in the URL's `column=` (with no new history entry), so a reload or a shared link opens on it.
 - A sample repository from `--demo` (its URL is on the reserved `.invalid` domain, which never resolves) is never
   read, so it raises no warning in the navbar and opens **Repo setup** on **General**; only it says that demo data
   comes from `cardout serve --demo`.

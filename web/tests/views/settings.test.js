@@ -40,7 +40,7 @@ import {
   statusRows,
   visibilityText,
 } from "../../static/js/views/settings.js";
-import { settle, walker } from "../support/helpers.js";
+import { ownText, settle, tipOf, walker } from "../support/helpers.js";
 
 class FakeNode {
   constructor(tag) {
@@ -690,7 +690,9 @@ test("an unreadable repo shows its badge and the last error", () => {
   );
   const nodes = walk(el);
   assert.equal(
-    nodes.find((n) => n.className === "read-badge read-alarm").textContent,
+    ownText(
+      nodes.find((n) => n.className === "read-badge read-alarm tip-host"),
+    ),
     "Unreadable",
   );
   assert.equal(

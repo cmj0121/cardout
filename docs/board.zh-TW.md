@@ -19,18 +19,21 @@
 - Repo 切換器列出伺服器上的儲存庫。看板以同一列的 kanban 欄位呈現 `initial` 到 `merged` 六個狀態；
   `merged` 欄的 card 預設摺疊（欄首顯示「N cards hidden」，點擊即可展開）。筆電寬度的螢幕上六欄平分寬度，
   `merged` 也在畫面內；更窄時看板可左右捲動。可依類型篩選（按下的類型 chip 會凸起，放開的會變淡），並在同一欄內拖曳 card
-  調整順序。
+  調整順序：可移動的卡片在滑過或 focus 時左緣會出現點狀把手（觸控螢幕上一直淡淡顯示），表示可以拿起，tooltip 也列出
+  移動它的快捷鍵。
 - 每個狀態名稱在滑過或鍵盤 focus 時都會說明自己：每一欄的欄首、card 的狀態標記，以及 Blocked、Closed 檢視的標題，
   會顯示該狀態代表什麼、誰會移動 card 與下一步，內容依 [生命週期](lifecycle.zh-TW.md)。螢幕閱讀器會把它讀成名稱的描述。
 - 鍵盤也能做到：focus 在 card 上時，`Alt+↑`／`Alt+↓` 在同一欄內移動，`Alt+←`／`Alt+→` 在拖放允許時移到旁邊的欄
   （`initial` ⇄ `queued`，空的 epic 或 story 亦同）；不允許的移動不會呼叫 API，並提示原因。移動後 focus 仍在該 card，螢幕閱讀器會讀出新的欄與位置。
-  滑過 card 標題即可看到這些快捷鍵。
+  滑過 card 或 focus 在標題上時，tile 的 tooltip 會列出這些快捷鍵。
 - `j`／`k` 依欄位由左至右、欄內由上而下把 focus 移到下一張／上一張 card，略過搜尋隱藏的 card；`Enter` 開啟 focus
   所在的 card（focus 在連結或按鈕上時保留它們自己的 `Enter`）。開啟的 card 內按 `c` 開啟留言框。即時重繪後 focus
   仍在同一張 card，`?` 會列出所有快捷鍵。
 - 每個檢視都能只用鍵盤操作：Tab 與 Shift+Tab 依閱讀順序走到每個控制項，取得 focus 的控制項一律顯示強調色外框，
   與背景的對比至少 3:1。dialog 開啟時 Tab 不會離開 dialog，關閉後 focus 回到開啟它的控制項。系統設定減少動態效果時，
   頁面上沒有任何動畫或轉場。
+- 看板以圖示為主：每個控制項、標記或縮短的值都用同一種 tooltip 說明自己，滑過、控制項取得鍵盤 focus 或在觸控螢幕上
+  長按時立即顯示；看板不使用瀏覽器原生的 `title`。直接寫出名稱的主要按鈕，也用同一種 tooltip 提供更多說明。
 - 每個 `⋯` menu（card 的操作、More actions 與帳號 menu）都是同一個 WAI-ARIA menu button：Enter、Space 或 `↓`
   開啟並停在第一項（`↑` 停在最後一項），方向鍵、Home、End 在項目間移動，Escape 或選擇項目後收合並回到它的按鈕，
   Tab 離開即收合。即時重繪後 focus 仍在按鈕上。
@@ -43,8 +46,8 @@
   移動過的 card 會從你離開時的位置滑到新位置；開啟減少動態效果時改以外框標示。
 - 總覽、看板、Repo setup 與 Blocked、Closed 檢視共用同一條固定的 navbar：左側是品牌與 repo 切換器；接著是 live 標記，
   以及 merge checker、鈴鐺、Overview（有兩個以上 repo 時）、Board、Blocked、Closed、Repo setup 與 New card；
-  最右側是帳號選單（未開啟登入時是人像圖示）。寬度 1024px 以上時，各檢視與 New card 直接顯示名稱，成為分頁與一個帶文字的
-  主要按鈕；更窄時是圖示，名稱在 tooltip 中。Blocked 以紅色徽章顯示該 repo 被 block 的 card 數，每次即時變更都會重新讀取，
+  最右側是帳號選單（未開啟登入時是人像圖示）。任何寬度下各檢視與 New card 都是圖示，名稱在 tooltip
+  中，讓這一列保持精簡；New card 以強調色標示。Blocked 以紅色徽章顯示該 repo 被 block 的 card 數，每次即時變更都會重新讀取，
   讓等待人類處理的工作在每個檢視都看得到。在總覽頁時 repo 切換器顯示 **All repositories**，選擇某個 repo 會開啟它的看板。
   切換檢視時 navbar 留在原位，鈴鐺與 merge checker 的倒數不會重設；切換 repo 時留在目前的檢視。目前的檢視以底線標示。
   各檢視自己的控制項放在 navbar 下方：看板的類型篩選與 Blocked、Closed 計數（也是拖放目標），以及 Blocked
@@ -55,27 +58,38 @@
   與被 block 的原因。總覽頁即時更新。
 - 鈴鐺可選擇在分頁隱藏時接收瀏覽器通知：只有點擊時瀏覽器才會詢問權限，
   選擇接收的分頁在隱藏時會保留即時連線。瀏覽器封鎖通知時鈴鐺會呈灰色停用，瀏覽器不支援通知時則不顯示。
-- 卡片顯示類型、簡寫 key 與標題；agent 認領中的 card 會顯示 pick 標記（agent 的 logo 與名稱），
-  滑過可看到「picked at … by …」，並有 `⋯` 動作選單。指定給某個 agent 或 model 的 card 會顯示它們；
-  依賴其他 card 的 card 會顯示「Waiting on `CO-<ID>`」，直到該 card 通過或 merged（該 card 既沒通過也沒 merged 就被關閉時改為「… was closed」）。
+- 卡片顯示類型、簡寫 key 與標題；agent 認領中的 card 會顯示 pick 標記（agent 的 logo），
+  滑過可看到「picked at … by …」，並有 `⋯` 動作選單。指定給某個 agent 或 model 的 card 會顯示 agent 的 logo
+  （只指定 model 時是晶片圖示），兩者的名稱都在 tooltip 中；位於其他 card 之下的 card 會在 key 旁顯示上層 card 的
+  類型圖示（以上層的顏色），tooltip 列出上層的類型、key 與標題，點擊即開啟上層 card；
+  依賴其他 card 的 card 會顯示沙漏圖示（依賴多張時附上數量），直到該 card 通過或 merged：
+  tooltip 逐一列出「Waiting on `CO-<ID>`」；其中一張既沒通過也沒 merged 就被關閉時，圖示轉為紅色並顯示「… was closed」，
+  表示這張 card 不會被派工。底下（任何層級）有被 block 的 card 的 epic 或 story 會以紅色顯示其數量：tooltip 與 Blocked
+  連結一樣列出每張的 key、原因與說明，點擊即開啟 Blocked 檢視。
 - 看板、card modal、活動紀錄與各個小視窗以簡寫 `CO-<ID>` 顯示 card（`CO-3F9A1B2C-86` 顯示為 `CO-86`）；
   網址仍使用完整 key，modal 會顯示完整 key 並附複製按鈕。`#/card/CO-<ID>` 會在 `?repo=` 指定的 repo、
   否則在你來自的看板的 repo、再否則在唯一有該 ID 的 repo 中開啟該 card，並導向完整 key 的網址；完整 key 的網址照常可用。
-- 看板的搜尋框可用 `CO-86`、`86`、`#86`、完整 key 或標題中的字找到 card，輸入時隱藏其他卡片；
-  `#/board?q=CO-86` 開啟看板時會預先填入。
+- 看板的搜尋平時是放大鏡圖示：點擊、Tab 或 `/` 會展開搜尋框，有內容時保持展開，清空並離開後收回圖示。
+  可用 `CO-86`、`86`、`#86`、完整 key 或標題中的字找到 card，輸入時隱藏其他卡片；每一欄改為計算顯示中的卡片，
+  所有卡片都被隱藏的欄會顯示沒有符合的卡片。輸入時搜尋會以 `q=` 保存在 URL 中（不新增瀏覽紀錄），重新整理或分享連結
+  都會保留；`#/board?q=CO-86` 開啟看板時會預先填入。
+- 類型 chip 旁的漏斗圖示開啟其他篩選：**Agent** 只顯示指定給或被某個 agent 認領的 card，**認領** 只顯示已被認領或未被認領的
+  card，**位於** 只顯示某個 epic 或 story 與它底下（任何層級）的 card。每個條件都保存在 URL（`agent=`、`picked=yes` 或
+  `no`、`parent=<key>`），並與類型和搜尋一起套用。有條件套用時漏斗變為實心並顯示數量，popover 中的 **清除篩選**
+  與篩選後看板為空時的 **Clear filter** 都會移除它們。
 - 開啟 card 會以 modal 疊在看板上，依重要程度顯示：類型、key 與狀態、subject、有設定時的上層、疊在其上的 card、依賴、holder、
   agent、model、分支、pull request 與 GitHub issue，接著是 summary，
   其後是 acceptance criteria、巢狀 card 與活動紀錄。Epic 與 story 的狀態會標示為取自其巢狀 card；它自己的目標等待驗收時
   顯示 `verifying`，agent 驗收時顯示持有者，驗收發現缺口時顯示 `blocked`。底下還沒有任何 card 的 epic 或 story，
   即[空目標](cards.zh-TW.md#規劃空目標)，則顯示它自己的狀態，不加標示。
-- modal 底部是 **Comment**，以及並排在同一列 toolbar 的 icon 按鈕，每個對應 card 的一個操作：編輯、轉換類型、
-  新增子 card、上移或下移、queue 或 unqueue、建立提議的 card、unblock 與關閉。只顯示適用的操作，每個是 tooltip 顯示名稱的圖示，
-  唯獨 card 的下一步例外：**File proposed cards**、否則 **Unblock**、否則 **Queue**，取第一個適用的，放在列尾，
-  是唯一一個直接寫出名稱的主要按鈕。窄螢幕時會換行。**上移**與**下移**調整 card 在看板 column 中的順序，和看板卡片 menu 相同，
-  在最前面或最後面時不能按；blocked 或 closed 的 card 沒有這兩個按鈕。
-  Comment、Unblock 與 Close 會開啟小視窗輸入文字：按 Esc 或 Cancel 關閉不送出，送出後 focus 回到開啟它的按鈕。
-  帶有 `?action=comment`、`close`、`unblock` 或 `convert` 的連結會直接開啟該小視窗；其他操作（例如
-  `?action=queue`）會 focus 對應的按鈕。
+- modal 底部是 **Comment**，以及一列 toolbar 的 icon 按鈕，對應 card 其他適用的操作，名稱都在 tooltip 中。
+  編輯、queue 或 unqueue、建立提議的 card、unblock 與關閉並排顯示；較少用的轉換類型、新增子 card、上移與下移收進
+  **More actions** `⋯` menu，在 menu 中寫出名稱。card 的下一步：**File proposed cards**、否則 **Unblock**、否則
+  **Queue**，取第一個適用的，放在列尾，是唯一一個強調色圖示，tooltip 說明它的作用。窄螢幕時會換行。**上移**與**下移**
+  調整 card 在看板 column 中的順序，和看板卡片 menu 相同，在最前面或最後面時不能按；blocked 或 closed 的 card
+  沒有這兩個按鈕。Comment、Unblock 與 Close 會開啟小視窗輸入文字：按 Esc 或 Cancel 關閉不送出，送出後 focus
+  回到開啟它的按鈕（menu 中的操作則回到 `⋯` 按鈕）。帶有 `?action=comment`、`close`、`unblock` 或 `convert`
+  的連結會直接開啟該小視窗；其他操作（例如 `?action=queue`）會 focus 對應的按鈕，menu 中的操作則 focus `⋯` 按鈕。
 - 底部的 **轉換類型** 會透過 [`POST /cards/:key/convert`](api.zh-TW.md#轉換-card-的-type) 把不是 `merged`
   或 `closed` 的 card 改成另一種類型。先選新類型；底下有 card 的還要選 mode，只列出這次轉換允許的 mode。
   每次選擇都會先 dry run，列出 type、parent 或 status 會改變的每張 card；預覽成功前 **轉換** 按鈕不能按。
@@ -93,12 +107,17 @@
 - 卡片的 `⋯` 選單與 card 詳細頁中的 **Queue** 與 **Unqueue**，會將 task、bug 或空的 epic 或 story 在 `initial` 與
   `queued` 之間移動，或移動已有 card 的 epic 或 story 底下所有這樣的 card；詳細頁的說明會指出每個動作將移動幾張 card。
   在這兩欄之間拖放這些 card 效果相同。排入佇列的空目標會等待 agent 將它規劃成 story 或 task。
+- 在看板上排入或移出佇列（從卡片選單、拖放或 `Alt+←`／`→`），以及在同一欄內移動（拖放、`Alt+↑`／`↓` 或選單的上移、下移）
+  後，通知會附上 **復原** 圖示。復原會撤銷這次變更：呼叫相反的佇列動作，task、bug 或空目標還會移回原本的位置（原本
+  在它下方那張 card 之前）。這個通知與 notice 停留一樣久，且只有最新的一個提供復原，因此復原的永遠是最後一次變更；
+  復原被拒絕時會以通知說明原因。
 - Merged 欄中有 card 時，欄標題會出現封存按鈕「Close all merged cards」。它會先詢問並說明將關閉幾張 card，
   再關閉該儲存庫所有 merged card；merge 紀錄仍保留在每張 card 的活動紀錄中。單張 merged card 則和其他 card 一樣
   從 `⋯` 選單關閉（見[生命週期](lifecycle.zh-TW.md#關閉-merged-card)）。
 - `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
-  並以帶文字的主要按鈕 **Reply and unblock…**（達到上限的是 **Retry or close…**）將它移回流程。每組的批次列在勾選 card 前
-  只提供 **Select all**；勾選後才顯示已選數量、**Clear selection** 與批次動作。Blocked 的 epic 或 story 會顯示目標驗收找到的缺口與建議的 task；
+  並以主要圖示按鈕 **Reply and unblock…**（達到上限的是 **Retry or close…**）將它移回流程。每組的批次列在勾選 card 前
+  只提供 **Select all**；勾選後才顯示已選數量、**Clear selection** 與批次動作。這裡的每個按鈕（包含回覆與重試的表單）
+  都是圖示，名稱在 tooltip 中。Blocked 的 epic 或 story 會顯示目標驗收找到的缺口與建議的 task；
   **Unblock…** 可將它移到 `verifying` 重新驗收，或移到 `merged` 直接接受。Blocked 的空目標等待人類審視規劃 agent
   提出的 task；**Unblock…** 可將它移到 `queued`，讓 agent 建立這些 task，或移到 `initial` 稍後再排入佇列。
 - **建立提議的 card** 位於 blocked 檢視中 blocked 目標那一列與它的 card 詳細內容，列出它最近一次 block 提議的
@@ -109,7 +128,8 @@
   `depends_on` 中有兩者皆非的項目時，視窗會列出每張這樣的 card 與它等待的對象，並拒絕建立。請 unblock 或重新
   queue 這個目標，讓 agent 寫一份以 `ref` 指稱這些 card 的新提議。
 - 看板填滿 navbar 下方的畫面：一欄的卡片超過畫面高度時只在該欄內捲動，頁面、navbar 與其他欄不動；欄位多於畫面寬度時仍可橫向捲動。
-- 窄螢幕上看板一次顯示一欄，並以可左右捲動的單列狀態選擇器切換。
+- 窄螢幕上看板一次顯示一欄，以一列六個欄位切換：每個欄位只顯示 icon 和卡片數，名稱在 tooltip 中，360px 寬的畫面也放得下。
+  搜尋時計數與欄首一樣只算顯示中的卡片。選擇的欄位保存在 URL 的 `column=`（不新增瀏覽紀錄），重新整理或分享連結時會開在該欄。
 - `--demo` 的範例儲存庫（URL 在保留網域 `.invalid` 上，永遠無法解析）不會被讀取，因此 navbar 不會出現警告，
   **Repo setup** 會開在 **General**；也只有它會說明 demo 資料來自 `cardout serve --demo`。
 - GitHub 拒絕 repo 的 token 時（`repository unreadable: auth`），看板與 **Repo setup** 會在 navbar 下方說明：

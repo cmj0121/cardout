@@ -402,7 +402,7 @@ body:has(.overview-page) {
   margin: var(--space-1) 0 0;
 }
 
-/* The row's next step is the page's primary stamp; open, it steps back. */
+/* The row's next step is the page's primary icon; open, it steps back. */
 .unblock-button[aria-expanded="true"] {
   background: var(--card);
   color: var(--ink);
@@ -433,11 +433,6 @@ body:has(.overview-page) {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-4);
-}
-
-.reply-actions .icon-button-labelled {
-  max-width: 100%;
-  white-space: normal;
 }
 
 .reply-error {

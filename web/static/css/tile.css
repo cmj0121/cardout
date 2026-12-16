@@ -36,6 +36,44 @@
   cursor: grab;
 }
 
+/* A movable tile's handle: dots at its left edge, shown on hover and focus
+   (always, faintly, on a touch screen), so the tile reads as something to
+   pick up. */
+.tile-grip {
+  position: absolute;
+  top: 50%;
+  left: var(--space-1);
+  display: inline-grid;
+  place-items: center;
+  translate: 0 -50%;
+  color: var(--faint);
+  opacity: 0;
+  cursor: grab;
+  transition: opacity 120ms ease;
+}
+
+.tile-grip .icon {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+}
+
+.board-card:hover > .tile-grip,
+.board-card:focus-within > .tile-grip {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .tile-grip {
+    opacity: 0.6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile-grip {
+    transition: none;
+  }
+}
+
 .board-card:hover {
   translate: 0 -2px;
   box-shadow: var(--stack), var(--tile-shadow-hover);
@@ -59,19 +97,76 @@
   margin-right: calc(-1 * var(--space-3));
 }
 
+/* The agent and model: one quiet glyph, both named in its tip. */
 .assign-mark {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  color: var(--quiet);
 }
 
-.assign-mark code {
-  padding: 1px var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--panel);
+.assign-mark .icon,
+.assign-mark .agent-logo {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+}
+
+/* What a card waits on: a quiet hourglass, in the alarm colour once a
+   dependency was closed; its lines are in its tip. */
+.wait-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
   font-size: var(--text-1);
+  font-variant-numeric: tabular-nums;
   color: var(--quiet);
-  overflow-wrap: anywhere;
+}
+
+.wait-badge .icon {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+}
+
+.wait-badge-closed {
+  color: var(--alarm);
+  font-weight: 600;
+}
+
+/* An epic's or story's blocked cards below it: a red count linking to the
+   Blocked view, their reasons in its tip. */
+.blocked-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-1);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--alarm);
+  text-decoration: none;
+}
+
+.blocked-badge:hover {
+  background: var(--panel);
+}
+
+.blocked-badge .icon {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+}
+
+/* The parent: its type's icon in its colour, a link to it. */
+.tile-parent {
+  display: inline-flex;
+  align-items: center;
+  color: var(--quiet);
+}
+
+.tile-foot .tile-parent .icon {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
 }
 
 .wait-mark {
@@ -120,6 +215,8 @@
 }
 
 .board-card:has(
+    .tip-host:hover,
+    .tip-host.tip-open,
     .pick-badge:hover,
     .pick-badge:focus-visible,
     .tile-menu-button:hover,
@@ -132,14 +229,19 @@
   visibility: hidden;
 }
 
-.tile-tip .wait-mark {
+.tip .wait-mark {
   font-size: inherit;
   color: inherit;
 }
 
-.tile-tip .wait-closed {
+.tip .wait-closed {
   color: inherit;
   text-decoration: underline;
+}
+
+.tile-tip-keys {
+  font-size: var(--text-1);
+  opacity: 0.85;
 }
 
 .tile-tip-key {
@@ -170,20 +272,19 @@
   color: var(--quiet);
 }
 
-/* The agent and model sit on one line by the pick badge; a long one is cut
-   short, its full text in its title. */
+/* The agent and model sit by the pick badge, never cut short. */
 .tile-foot > .assign-mark {
-  flex: 0 1 auto;
-  flex-wrap: nowrap;
-  min-width: 0;
+  flex: none;
 }
 
-.tile-foot .assign-mark code {
-  min-width: 0;
-  max-width: 10rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* The parent sits right by the key, the rest pushed to the far end. */
+.tile-foot:has(> .tile-parent) > .tile-key {
+  flex: none;
+}
+
+.tile-foot > .tile-parent {
+  flex: none;
+  margin-right: auto;
 }
 
 /* The pick badge sits by the menu, its tip opening leftward across the tile
@@ -219,16 +320,6 @@
   border-radius: var(--radius-sm);
   background: none;
   color: var(--quiet);
-}
-
-.pick-agent {
-  max-width: 6.5rem;
-  overflow: hidden;
-  font-size: var(--text-2);
-  font-weight: 600;
-  color: var(--card-back);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tile-menu-button {

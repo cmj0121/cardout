@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { installDom } from "../support/fake-dom.js";
+import { ownText, tipOf } from "../support/helpers.js";
 import { setLocale } from "../../static/js/lib/i18n.js";
 import { batchResults, createBatch } from "../../static/js/views/batch.js";
 
@@ -177,7 +178,8 @@ test("the results list names each card, its outcome and why it failed", () => {
         [`CO-${A}-2`, "false"],
       ],
     );
-    assert.equal(rows[0].querySelector(".tile-key").textContent, "CO-1");
+    assert.equal(ownText(rows[0].querySelector(".tile-key")), "CO-1");
+    assert.equal(tipOf(rows[0].querySelector(".tile-key")), `CO-${A}-1`);
     assert.equal(rows[0].querySelector(".batch-outcome").textContent, "Done");
     assert.equal(rows[0].querySelector(".batch-reason"), null);
     assert.equal(rows[1].querySelector(".batch-outcome").textContent, "Failed");

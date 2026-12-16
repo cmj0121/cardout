@@ -23,6 +23,7 @@ import {
   tabbed,
   tip,
   tipFor,
+  withTip,
 } from "../../static/js/lib/dom.js";
 
 class FakeNode {
@@ -405,7 +406,74 @@ test("tip is the one tooltip: a .tip with the tooltip role", () => {
   assert.equal(plain.attrs.role, "tooltip");
   assert.equal(plain.attrs.id, "t1");
   assert.equal(plain.children[0].text, "Merge checker");
-  assert.equal(tip("x", { class: "other" }).className, "tip");
+  assert.equal(tip("x", { class: "other" }).className, "tip other");
+});
+
+test("withTip hangs the one tooltip on a host in place of a native title", () => {
+  const host = h("span", { class: "tile-key" }, "CO-1");
+  assert.equal(withTip(host, "CO-AB12CD34-1"), host);
+  assert.equal(host.className, "tile-key tip-host");
+  assert.equal(host.dataset.holdTip, "", "a long press opens it on touch");
+  assert.equal(host.attrs.title, undefined);
+  const [, el] = host.children;
+  assert.equal(el.className, "tip");
+  assert.equal(el.attrs.role, "tooltip");
+  assert.equal(el.attrs["aria-hidden"], "true");
+  assert.equal(el.children[0].text, "CO-AB12CD34-1");
+  assert.match(el.attrs.id, /^tip-\d+$/);
+  assert.equal(
+    host.attrs["aria-describedby"],
+    el.attrs.id,
+    "it describes the host",
+  );
+
+  const named = withTip(
+    h("span", { "aria-label": "Type: Task" }),
+    "Type: Task",
+    { named: true, fixed: true },
+  );
+  const [fixedTip] = named.children;
+  assert.equal(fixedTip.className, "tip tip-fixed");
+  assert.equal(fixedTip.attrs.id, undefined);
+  assert.equal(named.attrs["aria-describedby"], undefined, "its name says it");
+
+  const described = h("a", { "aria-describedby": "other" });
+  described.getAttribute = (k) => described.attrs[k];
+  withTip(described, "more");
+  assert.match(described.attrs["aria-describedby"], /^other tip-\d+$/);
+
+  const lines = withTip(h("a"), ["one", "two"], {
+    fixed: true,
+    tipClass: "side-tip",
+  });
+  assert.equal(lines.children[0].className, "tip tip-fixed side-tip");
+
+  for (const empty of [null, undefined, ""]) {
+    const bare = h("span", {}, "x");
+    assert.equal(withTip(bare, empty), bare);
+    assert.equal(bare.children.length, 1, "no text, no tip");
+    assert.equal(bare.className, "");
+  }
+});
+
+test("iconAction's hint floats beside a labelled control and describes it", () => {
+  const button = iconAction("button", {
+    name: "queue",
+    label: "Queue",
+    hint: "Agents can pick it",
+    className: "icon-button-labelled",
+    "aria-describedby": "status",
+  });
+  const [, hint, label] = button.children;
+  assert.equal(hint.className, "tip tip-hint");
+  assert.equal(hint.children[0].text, "Agents can pick it");
+  assert.equal(hint.attrs["aria-hidden"], "true");
+  assert.equal(label.className, "tip", "the name stays the last child");
+  assert.equal(button.attrs["aria-describedby"], `status ${hint.attrs.id}`);
+  assert.equal(button.attrs.title, undefined);
+  const plain = iconAction("button", { name: "queue", label: "Queue" });
+  assert.equal(plain.attrs["aria-describedby"], undefined);
+  assert.equal(plain.children.length, 2);
 });
 
 test("iconAction: an icon, an accessible name and a tip naming it", () => {

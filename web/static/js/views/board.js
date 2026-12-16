@@ -12,6 +12,7 @@ import {
   modalFocus,
   setIcon,
   tip,
+  withTip,
 } from "../lib/dom.js";
 import {
   afterCarry,
@@ -106,12 +107,42 @@ export function frontColumn(query) {
   return BOARD_STATUSES.includes(want) ? want : null;
 }
 
-// Every board column always shows; an old `status` param is ignored.
+// The pick states the filter tells apart; "" is any.
+export const PICKED = ["yes", "no"];
+
+// Every board column always shows; an old `status` param is ignored. Besides
+// the types, the filter keeps the cards of one agent (assigned or picking),
+// picked or not, and the cards under one epic or story (`parent`, with it).
 export function parseBoardQuery(query, repos) {
+  const picked = query.get("picked");
   return {
     repo: pickRepo(query, repos),
     type: listParam(query, "type", TYPES),
+    agent: query.get("agent") ?? "",
+    picked: PICKED.includes(picked) ? picked : "",
+    parent: query.get("parent") ?? "",
   };
+}
+
+// Whether `f` hides any card: a type, agent, pick state or parent is set.
+export const isFiltered = (f) =>
+  f.type.length > 0 || !!f.agent || !!f.picked || !!f.parent;
+
+// The keys of the parent filter's family, the parent and every card nested
+// under it (below is nestedUnder's), worked out once a board; null with no
+// parent filter.
+export function familyOf(f, below) {
+  if (!f.parent) return null;
+  return new Set([f.parent, ...below(f.parent).map((c) => c.key)]);
+}
+
+// Whether `card` passes the filter beyond its type. family: familyOf's keys.
+export function matchesFilter(card, f, family = null, now = new Date()) {
+  const pick = activePick(card, now);
+  if (f.agent && card.agent !== f.agent && pick?.agent !== f.agent)
+    return false;
+  if (f.picked && (f.picked === "yes") !== !!pick) return false;
+  return !f.parent || !!family?.has(card.key);
 }
 
 // tab: the Repo setup tab to open; none opens the default one. workspace: the slug
@@ -122,9 +153,12 @@ export const settingsHash = (repo, tab, workspace = null) =>
     workspace,
   );
 
-function query({ repo, type = [] }) {
+function query({ repo, type = [], agent, picked, parent }) {
   const q = new URLSearchParams({ repo });
   if (type.length) q.set("type", type.join(","));
+  if (agent) q.set("agent", agent);
+  if (picked) q.set("picked", picked);
+  if (parent) q.set("parent", parent);
   return q.toString().replaceAll("%2C", ",");
 }
 
@@ -133,16 +167,106 @@ export const boardHash = (f, workspace = null) =>
 
 // The create dialog's onCreated for a board showing filter `f`: a new card
 // the board would not show opens its repository's board, without the type
-// filter when that hides it.
+// filter when that hides it, and without the agent, pick and parent filters
+// (a new card has no pick, and may sit anywhere).
 export const afterCreate =
   (f, go, workspace = null) =>
   (card) => {
     const hideType = f.type.length > 0 && !f.type.includes(card.type);
-    if (card.repo !== f.repo || hideType)
+    const narrowed = !!(f.agent || f.picked || f.parent);
+    if (card.repo !== f.repo || hideType || narrowed)
       go(
         boardHash({ repo: card.repo, type: hideType ? [] : f.type }, workspace),
       );
   };
+
+// The filter's choices from the board's cards: every agent assigned or
+// picking, and every epic and story that is not closed, in board order.
+export function filterChoices(all, now = new Date()) {
+  const agents = new Set();
+  for (const c of all) {
+    if (c.agent) agents.add(c.agent);
+    const pick = activePick(c, now);
+    if (pick) agents.add(pick.agent);
+  }
+  return {
+    agents: [...agents].sort(),
+    parents: all.filter(
+      (c) => (c.type === "epic" || c.type === "story") && c.status !== "closed",
+    ),
+  };
+}
+
+// The board's filter beyond the types: a funnel that opens a popover of three
+// pickers (agent, pick state, parent); solid, with how many are on, while any
+// is. onPick(next) runs with the whole next filter.
+export function filterMenu(f, choices, onPick) {
+  const on = [f.agent, f.picked, f.parent].filter(Boolean).length;
+  const select = (name, label, choices) => {
+    // A value from the URL the board offers no more (a closed parent, an
+    // agent with no card) still shows as picked, so the picker matches the
+    // count on the funnel.
+    const lost = f[name] && !choices.some(([value]) => value === f[name]);
+    const shown = name === "parent" ? shortKey(f[name]) : f[name];
+    const options = lost ? [...choices, [f[name], shown]] : choices;
+    const el = h(
+      "select",
+      {
+        name,
+        class: "filter-select",
+        onChange: () => onPick({ ...f, [name]: el.value }),
+      },
+      h("option", { value: "" }, t("board.filter.any")),
+      options.map(([value, text]) =>
+        h("option", { value, selected: value === f[name] }, text),
+      ),
+    );
+    el.value = f[name];
+    return h("label", { class: "filter-field" }, h("span", {}, label), el);
+  };
+  const label = on ? tn("board.filter.on", on) : t("board.filter");
+  const m = menu({
+    label,
+    // The funnel and its tip, solid with the count while a filter is on.
+    content: [
+      icon("filter", { active: on > 0 }),
+      tip(label, { "aria-hidden": "true" }),
+      on > 0 &&
+        h("span", { class: "filter-count", "aria-hidden": "true" }, String(on)),
+    ],
+    buttonClass: on
+      ? "icon-button filter-button filter-on"
+      : "icon-button filter-button",
+    panelClass: "filter-menu",
+    head: [
+      select(
+        "agent",
+        t("board.filter.agent"),
+        choices.agents.map((a) => [a, a]),
+      ),
+      select("picked", t("board.filter.picked"), [
+        ["yes", t("board.filter.pickedYes")],
+        ["no", t("board.filter.pickedNo")],
+      ]),
+      select(
+        "parent",
+        t("board.filter.parent"),
+        choices.parents.map((c) => [c.key, `${shortKey(c)} · ${c.subject}`]),
+      ),
+    ],
+    foot: on
+      ? [
+          iconAction("button", {
+            name: "unfilter",
+            label: t("board.filter.clear"),
+            className: "filter-clear",
+            onClick: () => onPick({ ...f, agent: "", picked: "", parent: "" }),
+          }),
+        ]
+      : [],
+  });
+  return m.el;
+}
 
 export const sideHash = (status, f, workspace = null) =>
   inWorkspace(`#/status/${status}?${query(f)}`, workspace);
@@ -158,6 +282,7 @@ export function sideCounts(cards) {
   );
 }
 
+// Each column's icon: its empty state's, and the phone's column picker's.
 const EMPTY = {
   initial: "chevron",
   queued: "tray",
@@ -446,26 +571,77 @@ export function actionHash(key, action, to) {
   return `#/card/${key}?${q}`;
 }
 
+// Where `key` sits in its column of `cards` (board order), as the move that
+// puts it back there: before the card below it, else after the card above
+// it; null when it is alone or not there.
+export function placeTarget(cards, key) {
+  const card = cards.find((c) => c.key === key);
+  if (!card) return null;
+  const column = cards
+    .filter((c) => c.status === card.status)
+    .map((c) => c.key);
+  const at = column.indexOf(key);
+  if (at < column.length - 1) return { before: column[at + 1] };
+  if (at > 0) return { after: column[at - 1] };
+  return null;
+}
+
+// Takes back a Queue or Unqueue (`action`) of `card` that moved the cards
+// `moved` (their keys, as api.js returns them, or the cards): the opposite call on each
+// of them alone, so an epic's cards that stayed put stay put, then, for a
+// task, bug or empty goal, the move back to `place` (placeTarget). A refusal
+// toasts why.
+export function undoQueue({ api, toast }, card, action, place, moved) {
+  return async () => {
+    const back = action === "queue" ? api.unqueueCard : api.queueCard;
+    try {
+      for (const m of moved) await back(m.key ?? m);
+      if (place && leaf(card)) await api.moveCard(card.key, place);
+    } catch (err) {
+      toast(sentence(err.message), "error");
+    }
+  };
+}
+
+// Takes back a move of `key` within its column: the move back to `place`.
+export function undoMove({ api, toast }, key, place) {
+  return async () => {
+    try {
+      await api.moveCard(key, place);
+    } catch (err) {
+      toast(sentence(err.message), "error");
+    }
+  };
+}
+
 // Carries out a drop of `card` that dropAction allowed. Close and unblock
 // open their form, which asks for the reason; queue and unqueue act at once,
 // then place a task, bug or empty goal at the drop `target` (rank is global)
 // when there is one. An epic or story with cards only moves its descendants,
-// so it keeps its place.
-export async function carry({ api, toast, go }, card, action, to, target) {
+// so it keeps its place. A queue or unqueue offers Undo, back to `place`.
+export async function carry(
+  { api, toast, go, place = null },
+  card,
+  action,
+  to,
+  target,
+) {
   const { key } = card;
   if (action === "close" || action === "unblock")
     return go(actionHash(key, action, action === "unblock" ? to : null));
   const call = action === "queue" ? api.queueCard : api.unqueueCard;
-  let done;
+  let moved;
   try {
-    done = queuedText(action, (await call(key)).length);
+    moved = await call(key);
   } catch (err) {
     return toast(sentence(err.message), "error");
   }
-  if (!target || !leaf(card)) return toast(done);
+  const done = queuedText(action, moved.length);
+  const undo = undoQueue({ api, toast }, card, action, place, moved);
+  if (!target || !leaf(card)) return toast(done, "info", { undo });
   try {
     await api.moveCard(key, target);
-    toast(done);
+    toast(done, "info", { undo });
   } catch (err) {
     toast(
       t("board.notPlaced", { done, reason: sentence(err.message) }),
@@ -614,15 +790,15 @@ function pickBadge(card, pick) {
       "aria-label": t("board.pickedBy", { agent: pick.agent }),
       "aria-describedby": id,
     },
-    // Who is on it, in words beside its logo, not a glyph to decode.
+    // Who is on it, as its logo; its name is in the label and the tip.
     agentLogo(pick.agent),
-    h("span", { class: "pick-agent", "aria-hidden": "true" }, pick.agent),
     tip(h("time", { datetime: pick.at }, pickTip(pick)), { id }),
   );
 }
 
 // The card's agent and model, when set: who may pick it and what it runs on.
-// Each keeps its full text as a title, for a tile that cuts it short.
+// One quiet glyph, the agent's logo (a chip for a model alone), with both
+// named in full in its tip.
 export function assignMark(card) {
   if (!card.agent && !card.model) return null;
   const tip = [
@@ -631,13 +807,14 @@ export function assignMark(card) {
   ]
     .filter(Boolean)
     .join(t("list.sep"));
-  return h(
-    "span",
-    { class: "assign-mark", role: "img", title: tip, "aria-label": tip },
-    card.agent &&
-      h("code", { class: "assign-agent", title: card.agent }, card.agent),
-    card.model &&
-      h("code", { class: "assign-model", title: card.model }, card.model),
+  return withTip(
+    h(
+      "span",
+      { class: "assign-mark", role: "img", "aria-label": tip },
+      card.agent ? agentLogo(card.agent) : icon("model"),
+    ),
+    tip,
+    { named: true, fixed: true },
   );
 }
 
@@ -654,11 +831,15 @@ export function routineMark(card) {
   if (!card.routine) return null;
   const round = (card.round ?? 0) + 1;
   const tip = routineText(card);
-  return h(
-    "span",
-    { class: "routine-mark", role: "img", title: tip, "aria-label": tip },
-    h("span", { class: "routine-icon", "aria-hidden": "true" }, "\u21bb"),
-    h("span", { class: "routine-round" }, String(round)),
+  return withTip(
+    h(
+      "span",
+      { class: "routine-mark", role: "img", "aria-label": tip },
+      h("span", { class: "routine-icon", "aria-hidden": "true" }, "\u21bb"),
+      h("span", { class: "routine-round" }, String(round)),
+    ),
+    tip,
+    { named: true, fixed: true },
   );
 }
 
@@ -688,42 +869,126 @@ export function waitMark(card) {
   );
 }
 
+// What a card waits on, as one glyph on its tile: an hourglass, with the
+// count when it waits on more than one card, in the alarm colour once a
+// dependency was closed (the card will not be dispatched); waitMark's lines
+// are its tip and its name.
+export function waitBadge(card) {
+  const lines = waitMark(card);
+  if (!lines) return null;
+  const waiting = card.waitingOn;
+  const closed = new Set(card.closedDeps ?? []);
+  const label = waiting
+    .map((key) =>
+      t(closed.has(key) ? "board.depClosed" : "board.waitingOn", {
+        key: shortKey(key),
+      }),
+    )
+    .join(t("list.sep"));
+  const stuck = waiting.some((key) => closed.has(key));
+  return withTip(
+    h(
+      "span",
+      {
+        class: stuck ? "wait-badge wait-badge-closed" : "wait-badge",
+        role: "img",
+        "aria-label": label,
+      },
+      icon("wait"),
+      waiting.length > 1 &&
+        h(
+          "span",
+          { class: "wait-count", "aria-hidden": "true" },
+          String(waiting.length),
+        ),
+    ),
+    lines,
+    { named: true, fixed: true },
+  );
+}
+
 // A card filed beneath a parent the hierarchy does not allow, before the server
 // enforced it: always shown, with the server's reason as its tip.
 export function hierarchyMark(card) {
   if (!card.hierarchyViolation) return null;
-  return h(
-    "span",
-    {
-      class: "hierarchy-mark",
-      title: card.hierarchyViolation,
-      "aria-label": t("board.misplacedTip", {
-        reason: card.hierarchyViolation,
-      }),
-    },
-    t("board.misplaced"),
+  return withTip(
+    h(
+      "span",
+      {
+        class: "hierarchy-mark",
+        "aria-label": t("board.misplacedTip", {
+          reason: card.hierarchyViolation,
+        }),
+      },
+      t("board.misplaced"),
+    ),
+    card.hierarchyViolation,
+    { named: true, fixed: true },
+  );
+}
+
+// The card's parent, when it has one: a link to it showing the parent's type
+// icon in its colour, with its type, short key and subject in the tip.
+// parentOf(key) → the parent card when the board holds it; without it the
+// mark is a plain up arrow named by the key alone.
+export function parentMark(card, parentOf = () => null, workspace = null) {
+  if (!card.parent) return null;
+  const parent = parentOf(card.parent);
+  const label = t("board.parent", {
+    parent: parent
+      ? `${LABELS[parent.type]} ${shortKey(parent)} · ${parent.subject}`
+      : shortKey(card.parent),
+  });
+  return withTip(
+    h(
+      "a",
+      {
+        class: parent ? `type type-${parent.type} tile-parent` : "tile-parent",
+        href: cardHash(card.parent, workspace),
+        draggable: "false",
+        "aria-label": label,
+      },
+      icon(parent?.type ?? "up"),
+    ),
+    label,
+    { named: true, fixed: true },
+  );
+}
+
+// A movable tile's handle: dots at its left edge that show on hover and
+// focus, saying the card drags (and which keys move it). The whole tile drags;
+// the grip only shows where to take it. Screen readers have the keys already.
+export function gripMark() {
+  return withTip(
+    h("span", { class: "tile-grip", "aria-hidden": "true" }, icon("grip")),
+    t("board.grip"),
+    { named: true, fixed: true },
   );
 }
 
 // The tile's type as its icon alone, named for screen readers and on hover.
 function tileType(card) {
   const name = t("board.typeMark", { type: LABELS[card.type] });
-  return h(
-    "span",
-    {
-      class: `type type-${card.type} tile-type`,
-      role: "img",
-      title: name,
-      "aria-label": name,
-    },
-    icon(card.type),
+  return withTip(
+    h(
+      "span",
+      {
+        class: `type type-${card.type} tile-type`,
+        role: "img",
+        "aria-label": name,
+      },
+      icon(card.type),
+    ),
+    name,
+    { named: true, fixed: true },
   );
 }
 
-// The tile's detail (waits, full key) in a tip that floats beside the tile,
-// so the tile keeps its size on hover and focus. It opens on hover, on
-// keyboard focus of the subject and on a long press.
-export function tileTip(card) {
+// The tile's detail (its full key and, on a card that moves, the keys that
+// move it) in a tip that floats beside the tile, so the tile keeps its size on
+// hover and focus. It opens on hover, on keyboard focus of the subject and on a
+// long press.
+export function tileTip(card, movable = false) {
   return h(
     "span",
     {
@@ -731,15 +996,23 @@ export function tileTip(card) {
       class: "tip tile-tip tip-fixed",
       role: "tooltip",
     },
-    waitMark(card),
     h("span", { class: "tile-tip-key" }, card.key),
+    movable && h("span", { class: "tile-tip-keys" }, t("board.keys")),
   );
 }
 
-// A tile shows its subject, type, short key, agent and model, pick badge and
-// menu, always the same; the rest is in its tip (tileTip).
+// A tile shows its subject, type, short key, parent, agent and model, pick
+// badge and menu, always the same; the rest is in its tip (tileTip).
+// opts.parentOf(key) finds the parent card (see parentMark); an epic or story
+// shows opts.blockedBelow(key), its blocked cards, linking to opts.blockedHref.
 export function cardFace(card, opts = {}) {
-  const { movable = false, workspace = null } = opts;
+  const {
+    movable = false,
+    workspace = null,
+    parentOf,
+    blockedBelow,
+    blockedHref,
+  } = opts;
   const pick = activePick(card);
   return h(
     "li",
@@ -754,7 +1027,6 @@ export function cardFace(card, opts = {}) {
         class: "card-subject",
         href: cardHash(card.key, workspace),
         draggable: "false",
-        title: movable ? t("board.keys") : null,
         "aria-describedby": `tile-tip-${card.key}`,
         "aria-keyshortcuts": movable
           ? "Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
@@ -767,13 +1039,17 @@ export function cardFace(card, opts = {}) {
       "span",
       { class: "tile-foot" },
       tileType(card),
-      h("span", { class: "tile-key", title: card.key }, shortKey(card)),
+      h("span", { class: "tile-key" }, shortKey(card)),
+      parentMark(card, parentOf, workspace),
+      waitBadge(card),
+      blockedBadge(blockedBelow?.(card.key), blockedHref),
       routineMark(card),
       assignMark(card),
       pick && pickBadge(card, pick),
       actionsMenu(card, opts),
     ),
-    tileTip(card),
+    tileTip(card, movable),
+    movable && gripMark(),
   );
 }
 
@@ -786,26 +1062,54 @@ export const SIDE_TIP_MAX = 8;
 // The Blocked link's tip: a line per blocked card with its key, the cause's
 // label and the one-line summary of why.
 export function blockedTip(blocked, id) {
-  const shown = blocked.slice(0, SIDE_TIP_MAX);
-  const rest = blocked.length - shown.length;
-  const el = tip(
-    [
-      shown.map((c) =>
-        h(
-          "span",
-          { class: "side-tip-line", dataset: { key: c.key } },
-          h("span", { class: "side-tip-key" }, shortKey(c)),
-          " ",
-          blockTipBody(c),
-        ),
-      ),
-      rest > 0 &&
-        h("span", { class: "side-tip-more" }, t("status.more", { n: rest })),
-    ],
-    { id, "aria-hidden": "true" },
-  );
+  const el = tip(blockedLines(blocked), { id, "aria-hidden": "true" });
   el.className = "tip side-tip";
   return el;
+}
+
+// A line per blocked card, its key, cause and why, up to SIDE_TIP_MAX; the
+// rest are counted.
+export function blockedLines(blocked) {
+  const shown = blocked.slice(0, SIDE_TIP_MAX);
+  const rest = blocked.length - shown.length;
+  return [
+    shown.map((c) =>
+      h(
+        "span",
+        { class: "side-tip-line", dataset: { key: c.key } },
+        h("span", { class: "side-tip-key" }, shortKey(c)),
+        " ",
+        blockTipBody(c),
+      ),
+    ),
+    rest > 0 &&
+      h("span", { class: "side-tip-more" }, t("status.more", { n: rest })),
+  ];
+}
+
+// An epic's or story's blocked cards below it, which leave the columns: a red
+// count on its tile, a link to the Blocked view, their reasons in its tip.
+export function blockedBadge(blocked, href) {
+  if (!blocked?.length) return null;
+  return withTip(
+    h(
+      "a",
+      {
+        class: "blocked-badge",
+        href,
+        draggable: "false",
+        "aria-label": tn("board.blockedBelow", blocked.length),
+      },
+      icon("blocked"),
+      h(
+        "span",
+        { class: "blocked-count", "aria-hidden": "true" },
+        String(blocked.length),
+      ),
+    ),
+    blockedLines(blocked),
+    { fixed: true, tipClass: "side-tip" },
+  );
 }
 
 // blocked: the blocked cards, whose reasons the Blocked link shows on hover,
@@ -889,11 +1193,14 @@ export function searchHits(cards, query) {
   );
 }
 
-// The board's search box: it finds a card by CO-86, 86 or its full key, or by
-// words of its subject. onSearch(query) runs as it changes.
+// The board's search: a magnifier that opens its box (it stays open while it
+// has focus or text, see .board-search in toolbar.css). It finds a card by
+// CO-86, 86 or its full key, or by words of its subject. onSearch(query) runs
+// as it changes.
 export function searchBox(query, onSearch) {
   const input = h("input", {
     type: "search",
+    id: "board-search-input",
     class: "board-search-input",
     value: query,
     placeholder: t("board.search.placeholder"),
@@ -905,6 +1212,15 @@ export function searchBox(query, onSearch) {
   return h(
     "div",
     { class: "board-search", role: "search" },
+    withTip(
+      h(
+        "label",
+        { class: "board-search-icon", for: "board-search-input" },
+        icon("search"),
+      ),
+      t("board.search"),
+      { named: true },
+    ),
     input,
     h("span", {
       class: "visually-hidden search-status",
@@ -914,7 +1230,23 @@ export function searchBox(query, onSearch) {
   );
 }
 
+// The location hash with `name=value`, or without `name` when value is blank.
+export function withParam(hash, name, value) {
+  const at = hash.indexOf("?");
+  const path = at === -1 ? hash : hash.slice(0, at);
+  const params = new URLSearchParams(at === -1 ? "" : hash.slice(at + 1));
+  if (String(value ?? "").trim()) params.set(name, value);
+  else params.delete(name);
+  const rest = params.toString().replaceAll("%2C", ",");
+  return rest ? `${path}?${rest}` : path;
+}
+
+// The location hash with the search as its `q=`, or without one when empty.
+export const withSearch = (hash, query) => withParam(hash, "q", query);
+
 // Hides the tiles of `root` a search does not match → how many still show.
+// Each column then counts the tiles it shows, and one whose every tile is
+// hidden says so.
 export function applySearch(root, cards, query) {
   const hits = searchHits(cards, query);
   const on = String(query ?? "").trim() !== "";
@@ -923,6 +1255,20 @@ export function applySearch(root, cards, query) {
     const hit = !on || hits.has(el.dataset.key);
     el.hidden = !hit;
     if (hit) shown++;
+  }
+  for (const pile of root.querySelectorAll(".pile")) {
+    const tiles = pile.querySelectorAll(".board-card");
+    const seen = tiles.filter((el) => !el.hidden).length;
+    const count = pile.querySelector(".pile-title .count");
+    if (count) count.textContent = String(on ? seen : tiles.length);
+    const miss = pile.querySelector(".search-miss");
+    if (miss) miss.hidden = !(on && seen === 0 && tiles.length > 0);
+    // The phone's picker counts the same tiles.
+    const status = pile.querySelector(".stack")?.dataset.status;
+    const option = status
+      ? root.querySelector(`.column-option[data-status="${status}"] .count`)
+      : null;
+    if (option) option.textContent = String(on ? seen : tiles.length);
   }
   const status = root.querySelector(".search-status");
   if (status) status.textContent = on ? tn("board.search.hits", shown) : "";
@@ -938,6 +1284,7 @@ export function boardBar({
   go,
   search = null,
   workspace = null,
+  choices = null,
 }) {
   return subbar(
     chips(
@@ -956,6 +1303,8 @@ export function boardBar({
         ),
       typeMark,
     ),
+    choices &&
+      filterMenu(filter, choices, (next) => go(boardHash(next, workspace))),
     search,
     sideLinks(sideCounts(side), filter, null, workspace, blockedOf(side)),
   );
@@ -1064,24 +1413,32 @@ export function confirmCloseMerged(dialog, { api, toast }, { repo, count }) {
   return form;
 }
 
-function columnPicker(cards, onPick) {
+// The phone's column picker: one row of the six columns, each its icon and
+// count, named in its tip, so all six fit a 360px screen. `current` is the
+// column on screen; onPick(status) shows another.
+export function columnPicker(cards, onPick, current = column) {
   return h(
     "fieldset",
     { class: "column-picker" },
     h("legend", { class: "visually-hidden" }, t("board.column")),
     columnCounts(cards).map(({ status, count }) =>
-      h(
-        "label",
-        { class: `column-option column-${status}` },
-        h("input", {
-          type: "radio",
-          name: "column",
-          value: status,
-          checked: status === column,
-          onChange: () => onPick(status),
-        }),
-        h("span", { class: "column-name" }, LABELS[status]),
-        h("span", { class: "count" }, count),
+      withTip(
+        h(
+          "label",
+          { class: `column-option column-${status}`, dataset: { status } },
+          h("input", {
+            type: "radio",
+            name: "column",
+            value: status,
+            checked: status === current,
+            "aria-label": LABELS[status],
+            onChange: () => onPick(status),
+          }),
+          icon(EMPTY[status]),
+          h("span", { class: "count" }, count),
+        ),
+        LABELS[status],
+        { named: true, fixed: true },
       ),
     ),
   );
@@ -1098,6 +1455,9 @@ export function pile(
     below,
     single,
     workspace = null,
+    parentOf,
+    blockedBelow,
+    blockedHref,
   },
 ) {
   const id = `pile-${status}`;
@@ -1120,6 +1480,9 @@ export function pile(
         below: below(c.key),
         onRun,
         workspace,
+        parentOf,
+        blockedBelow,
+        blockedHref,
       }),
     ),
   );
@@ -1131,6 +1494,12 @@ export function pile(
   ].filter(Boolean);
   const hint =
     collapsible && h("p", { class: "fold-hint" }, foldHint(cards.length));
+  // A search that hides every tile of the column says so (applySearch).
+  const miss = h(
+    "p",
+    { class: "empty search-miss", hidden: true },
+    t("board.empty.filtered"),
+  );
   const count = h("span", { class: "count" }, cards.length);
   const panel = h(
     "section",
@@ -1161,6 +1530,7 @@ export function pile(
       onCloseMerged && closeMergedButton(cards.length, onCloseMerged),
     ),
     hint,
+    miss,
     body,
   );
   function setOpen(open) {
@@ -1367,8 +1737,16 @@ export function render(root, ctx) {
   let searched = [];
   // Repaints the search hits and the notice; draw() sets it for its board.
   let refresh = () => {};
+  // The search is kept in the URL as typed, without a new history entry.
+  const keepSearch = () =>
+    globalThis.history?.replaceState(
+      history.state,
+      "",
+      withSearch(location.hash, query),
+    );
   const search = searchBox(query, (q) => {
     query = q;
+    keepSearch();
     refresh();
   });
   // A hidden tab keeps its last draw, so on return the cards glide from
@@ -1387,8 +1765,14 @@ export function render(root, ctx) {
     landing = { key, left: box.left, top: box.top, at: Date.now() };
   }
 
+  // The phone's column is kept in the URL's column=, as the search is.
   function pickColumn(status) {
     column = status;
+    globalThis.history?.replaceState(
+      history.state,
+      "",
+      withParam(location.hash, "column", status),
+    );
     for (const el of root.querySelectorAll(".pile"))
       el.classList.toggle(
         "is-current",
@@ -1405,10 +1789,15 @@ export function render(root, ctx) {
   // redraw it causes uses them, not one for another change while in flight.
   function onRun(key, run) {
     const call = run === "queue" ? api.queueCard : api.unqueueCard;
+    const all = shown?.all ?? [];
+    const card = all.find((c) => c.key === key) ?? { key };
+    const place = placeTarget(all, key);
     call(key).then(
       (moved) => {
         focus = { key, control: "menu" };
-        toast(queuedText(run, moved.length));
+        toast(queuedText(run, moved.length), "info", {
+          undo: undoQueue({ api, toast }, card, run, place, moved),
+        });
       },
       (err) => toast(sentence(err.message), "error"),
     );
@@ -1424,14 +1813,20 @@ export function render(root, ctx) {
   }
   function onCarry(card, action, to, target) {
     if (action === "queue" || action === "unqueue") moved = card.key;
-    held.hold(carry({ api, toast, go }, card, action, to, target));
+    const place = placeTarget(shown?.all ?? [], card.key);
+    held.hold(carry({ api, toast, go, place }, card, action, to, target));
   }
 
   function onMove(key, target, button) {
+    const place = placeTarget(shown?.all ?? [], key);
     api.moveCard(key, target).then(
       () => {
         focus = { key, control: button?.dataset.move ?? null, announce: true };
         moved = key;
+        if (place)
+          toast(t("board.moved", { key: shortKey(key) }), "info", {
+            undo: undoMove({ api, toast }, key, place),
+          });
       },
       (err) => toast(sentence(err.message), "error"),
     );
@@ -1480,9 +1875,12 @@ export function render(root, ctx) {
           // Every card, so an epic's menu sees descendants the filter hides.
           all = await api.listCards({ repo: f.repo });
         }
-        const cards = f.type.length
-          ? all.filter((c) => f.type.includes(c.type))
-          : all;
+        const family = familyOf(f, nestedUnder(all));
+        const cards = all.filter(
+          (c) =>
+            (!f.type.length || f.type.includes(c.type)) &&
+            matchesFilter(c, f, family),
+        );
         const side = cards.filter((c) => SIDE_STATUSES.includes(c.status));
         return { repos, f, all, cards, side };
       },
@@ -1516,8 +1914,11 @@ export function render(root, ctx) {
       const input = search.querySelector(".board-search-input");
       query = "";
       input.value = "";
-      if (f.type.length) go(boardHash({ repo: f.repo }, workspace));
-      else refresh();
+      if (isFiltered(f)) go(boardHash({ repo: f.repo }, workspace));
+      else {
+        keepSearch();
+        refresh();
+      }
       input.focus();
     };
     const closeMerged = () =>
@@ -1528,6 +1929,11 @@ export function render(root, ctx) {
       );
     const single = narrow.matches;
     const below = nestedUnder(all);
+    const byKey = new Map(all.map((c) => [c.key, c]));
+    const parentOf = (key) => byKey.get(key);
+    const blockedBelow = (key) =>
+      below(key).filter((c) => c.status === "blocked");
+    const blockedHref = sideHash("blocked", f, workspace);
     const total = all.filter((c) => BOARD_STATUSES.includes(c.status)).length;
     const board = h(
       "main",
@@ -1538,12 +1944,15 @@ export function render(root, ctx) {
           cards.filter((c) => c.status === s),
           {
             onAdd: s === "initial" ? create : null,
-            filtered: f.type.length > 0,
+            filtered: isFiltered(f),
             onRun,
             onCloseMerged: s === "merged" ? closeMerged : null,
             below,
             single,
             workspace,
+            parentOf,
+            blockedBelow,
+            blockedHref,
           },
         ),
       ),
@@ -1570,7 +1979,7 @@ export function render(root, ctx) {
     let showing = null;
     refresh = () => {
       const shown = applySearch(root, searched, query);
-      const filtered = f.type.length > 0 || query.trim() !== "";
+      const filtered = isFiltered(f) || query.trim() !== "";
       const kind = noticeKind({ total, shown, filtered });
       // Each keystroke of a missing search keeps the notice it shows: no
       // replayed entrance, no repeated announcement.
@@ -1591,7 +2000,14 @@ export function render(root, ctx) {
       if (picker) veil(picker, kind !== null);
     };
     root.append(
-      boardBar({ filter: f, side, go, search, workspace }),
+      boardBar({
+        filter: f,
+        side,
+        go,
+        search,
+        workspace,
+        choices: filterChoices(all),
+      }),
       ...[
         authNotice(current, {
           next: boardHash(f, workspace),

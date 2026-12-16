@@ -405,6 +405,60 @@ const ICONS = {
     ["rect", { x: 2.25, y: 2.25, width: 11.5, height: 11.5, rx: 2 }],
     ["path", { d: "M5.25 8.25l1.9 1.9 3.6-4", "stroke-linejoin": "round" }],
   ],
+  // Grip: two columns of three dots, a handle to drag by.
+  grip: [
+    ["circle", { cx: 6, cy: 4, r: 1, fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: 10, cy: 4, r: 1, fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: 6, cy: 8, r: 1, fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: 10, cy: 8, r: 1, fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: 6, cy: 12, r: 1, fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: 10, cy: 12, r: 1, fill: "currentColor", stroke: "none" }],
+  ],
+  // Undo: an arrow turning back on itself.
+  undo: [
+    ["path", { d: "M5.5 3.25L2.75 6l2.75 2.75", "stroke-linejoin": "round" }],
+    ["path", { d: "M2.75 6h6.75a3.75 3.75 0 0 1 0 7.5H6.5" }],
+  ],
+  // Filter: a funnel.
+  filter: [
+    [
+      "path",
+      { d: "M2 2.75h12L9.5 8.25v4.5l-3 1.5v-6z", "stroke-linejoin": "round" },
+    ],
+  ],
+  // Search: a magnifying glass.
+  search: [
+    ["circle", { cx: 7, cy: 7, r: 4.25 }],
+    ["path", { d: "M10.25 10.25l3.5 3.5" }],
+  ],
+  // Wait: an hourglass, its two bulbs between a top and a bottom bar.
+  wait: [
+    ["path", { d: "M4 2h8M4 14h8" }],
+    [
+      "path",
+      {
+        d: "M5 2v1.75a3 3 0 0 0 1.2 2.4L8 7.5l1.8-1.35A3 3 0 0 0 11 3.75V2",
+        "stroke-linejoin": "round",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M5 14v-1.75a3 3 0 0 1 1.2-2.4L8 8.5l1.8 1.35a3 3 0 0 1 1.2 2.4V14",
+        "stroke-linejoin": "round",
+      },
+    ],
+  ],
+  // Model: a chip with pins on its four sides.
+  model: [
+    ["rect", { x: 4.25, y: 4.25, width: 7.5, height: 7.5, rx: 1.25 }],
+    [
+      "path",
+      {
+        d: "M6.5 4.25V2M9.5 4.25V2M6.5 14v-2.25M9.5 14v-2.25M4.25 6.5H2M4.25 9.5H2M14 6.5h-2.25M14 9.5h-2.25",
+      },
+    ],
+  ],
   // Bug: a beetle, its head, six legs and the split of its wings.
   bug: [
     ["rect", { x: 4.5, y: 5.5, width: 7, height: 8.75, rx: 3.5 }],
@@ -559,6 +613,19 @@ const SOLID = {
   epic: { fill: [0] },
   story: { fill: [0], cut: [1] },
   task: { fill: [0], cut: [1] },
+  grip: { fill: [0, 1, 2, 3, 4, 5] },
+  undo: {
+    fill: [DISC],
+    cut: [
+      ["path", { d: "M6.75 5.25L5 7l1.75 1.75" }],
+      ["path", { d: "M5 7h3.5a1.75 1.75 0 0 1 0 3.5H7.5" }],
+    ],
+    skip: [0, 1],
+  },
+  filter: { fill: [0] },
+  search: { fill: [0] },
+  wait: { fill: [1, 2] },
+  model: { fill: [0] },
   bug: { fill: [0, 1], cut: [3] },
 };
 
@@ -653,16 +720,69 @@ export function setIcon(host, name, active) {
 // The one tooltip. Its host shows it on hover and keyboard focus, as long as
 // the tip is the host's direct child (see .tip in css/toolbar.css).
 export function tip(text, attrs = {}) {
-  return h("span", { ...attrs, class: "tip", role: "tooltip" }, text);
+  const { class: extra, ...rest } = attrs;
+  return h(
+    "span",
+    { ...rest, class: extra ? `tip ${extra}` : "tip", role: "tooltip" },
+    text,
+  );
+}
+
+let tipCount = 0;
+
+// A fresh id for a tip that describes its host.
+const nextTipId = () => `tip-${++tipCount}`;
+
+// Hangs the one tooltip on `host` where a native title would go: a title shows
+// late, never on keyboard focus and in the browser's own style, while the tip
+// shows at once on hover, on focus and on a long press, like every other. The
+// tip is hidden from assistive tech: a host whose name already says the text
+// (`named`) needs nothing more, any other is described by it. A `fixed` tip
+// escapes a scrolling column (a board tile); `tipClass` styles the tip (a
+// list of lines, say). No text, no tip. → host
+export function withTip(
+  host,
+  text,
+  { named = false, fixed = false, tipClass = "" } = {},
+) {
+  if (text == null || text === "") return host;
+  const id = named ? null : nextTipId();
+  host.className = host.className ? `${host.className} tip-host` : "tip-host";
+  if (host.dataset) host.dataset.holdTip = "";
+  if (id) {
+    const was = host.getAttribute?.("aria-describedby");
+    host.setAttribute("aria-describedby", was ? `${was} ${id}` : id);
+  }
+  host.append(
+    tip(text, {
+      id,
+      class: [fixed && "tip-fixed", tipClass].filter(Boolean).join(" ") || null,
+      "aria-hidden": "true",
+    }),
+  );
+  return host;
 }
 
 // A labelled icon control. The tip repeats the accessible name (or says
 // more, with `tip`) for sighted hover and focus; it is hidden from assistive
 // tech so the name is read once. It is always the control's last child.
+// A control that writes its name out (.icon-button-labelled) can still say
+// more on hover with `hint`, a tip before it that also describes the control.
 export function iconAction(
   tag,
-  { name, label, tip: text = label, className = "", type, active, ...rest },
+  {
+    name,
+    label,
+    tip: text = label,
+    hint,
+    className = "",
+    type,
+    active,
+    ...rest
+  },
 ) {
+  const hintId = hint ? nextTipId() : null;
+  const described = [rest["aria-describedby"], hintId].filter(Boolean);
   return h(
     tag,
     {
@@ -670,8 +790,10 @@ export function iconAction(
       ...(tag === "button" ? { type: type ?? "button" } : {}),
       class: className ? `icon-button ${className}` : "icon-button",
       "aria-label": label,
+      "aria-describedby": described.length ? described.join(" ") : null,
     },
     icon(name, { active }),
+    hint && tip(hint, { id: hintId, class: "tip-hint", "aria-hidden": "true" }),
     tip(text, { "aria-hidden": "true" }),
   );
 }

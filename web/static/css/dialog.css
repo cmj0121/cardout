@@ -323,7 +323,7 @@
   margin-left: auto;
 }
 
-/* The card's next step stands apart from the icon row, its name written out. */
+/* The card's next step stands apart from the icon row: the accent stamp. */
 .card-actions .card-next {
   margin-left: var(--space-4);
 }

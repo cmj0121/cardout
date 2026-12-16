@@ -156,9 +156,11 @@ body:has(.load-error) {
     visibility 0s linear 120ms;
 }
 
-/* A status's name hosts the tip saying what the status means. */
+/* A status's name hosts the tip saying what the status means, and withTip()
+   (dom.js) makes any element a host in place of a native title. */
 .stage,
-.pile-toggle {
+.pile-toggle,
+.tip-host {
   position: relative;
 }
 
@@ -290,7 +292,8 @@ body:has(.load-error) {
   cursor: default;
 }
 
-/* A page's one call to action: the icon with its name written out. */
+/* A page's one call to action: the icon with its name written out; a hint
+   (.tip-hint) still floats on hover, as any tip. */
 .icon-button-labelled {
   width: auto;
   height: auto;
@@ -301,7 +304,7 @@ body:has(.load-error) {
   font-weight: 600;
 }
 
-.icon-button-labelled > .tip {
+.icon-button-labelled > .tip:not(.tip-hint) {
   position: static;
   translate: none;
   max-width: none;
@@ -396,20 +399,112 @@ body:has(.load-error) {
   gap: var(--space-2);
 }
 
+/* The filter: a funnel, solid with a count while any filter is on, that
+   opens a popover of pickers. */
+.filter-button {
+  position: relative;
+}
+
+.filter-on {
+  color: var(--ink);
+}
+
+.filter-count {
+  position: absolute;
+  top: -0.15rem;
+  right: -0.25rem;
+  min-width: 1.15rem;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pile);
+  background: var(--card-back);
+  color: var(--on-accent);
+  font-size: var(--text-1);
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-menu {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 15rem;
+  padding: var(--space-5);
+}
+
+.filter-field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-2);
+  color: var(--muted);
+}
+
+.filter-select {
+  width: 100%;
+  max-width: 18rem;
+  font: inherit;
+  font-size: var(--text-3);
+  color: var(--ink);
+}
+
+.filter-menu .menu-list:empty {
+  display: none;
+}
+
+/* The search is a magnifier until it is used: its box opens while it has
+   focus (a click on the magnifier, Tab or /) or holds a search, and folds
+   back to the icon when left empty. */
 .board-search {
-  flex: 0 1 14rem;
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
   min-width: 0;
 }
 
+.board-search-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.board-search-icon:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+
 .board-search-input {
-  width: 100%;
+  width: 0;
+  min-width: 0;
   font: inherit;
   font-size: var(--text-3);
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--edge);
+  padding: var(--space-2) 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
-  background: var(--card);
+  background: none;
   color: var(--ink);
+  transition:
+    width 160ms ease,
+    padding 160ms ease;
+}
+
+.board-search:focus-within .board-search-input,
+.board-search-input:not(:placeholder-shown) {
+  width: 14rem;
+  max-width: 100%;
+  padding-inline: var(--space-4);
+  border-color: var(--edge);
+  background: var(--card);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-search-input {
+    transition: none;
+  }
 }
 
 .board-card[hidden] {

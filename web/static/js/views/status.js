@@ -1,6 +1,6 @@
 // The Blocked and Closed views: the cards waiting on a person, grouped by
 // cause, with replies, retries, batch actions and the recent run reports.
-import { clear, h, iconAction } from "../lib/dom.js";
+import { clear, h, iconAction, withTip } from "../lib/dom.js";
 import {
   blockEvent,
   blockSummary,
@@ -187,18 +187,8 @@ export function replyForm(
         ),
       ]
     : [
-        send(
-          "queue",
-          t("status.approve"),
-          "icon-button-primary icon-button-labelled",
-          "queued",
-        ),
-        send(
-          "unqueue",
-          t("status.reject"),
-          "icon-button-secondary icon-button-labelled",
-          "initial",
-        ),
+        send("queue", t("status.approve"), "icon-button-primary", "queued"),
+        send("unqueue", t("status.reject"), "icon-button-secondary", "initial"),
       ];
   const close = iconAction("button", {
     name: "archive",
@@ -210,7 +200,7 @@ export function replyForm(
     iconAction("button", {
       name: "check",
       label: t("status.saveAc"),
-      className: "icon-button-secondary icon-button-labelled reply-save-ac",
+      className: "icon-button-secondary reply-save-ac",
     });
   const note = ac && h("p", { class: "reply-note", "aria-live": "polite" });
   const buttons = [...sends, close];
@@ -286,7 +276,7 @@ export function retryForm(card, { onSend, onCancel, text: typed = "" }) {
     : iconAction("button", {
         name: "retry",
         label: t("status.retrySend"),
-        className: "icon-button-primary icon-button-labelled reply-send",
+        className: "icon-button-primary reply-send",
         dataset: { to: "queued" },
       });
   const close = iconAction("button", {
@@ -362,17 +352,19 @@ export function limitMeta(card, limits = null) {
           : t(`status.limit.${hit.cause}`, { count: hit.count, max: hit.max }),
       ),
     href &&
-      h(
-        "a",
-        {
-          class: "limit-pr",
-          href,
-          title: href,
-          rel: "noopener noreferrer",
-          target: "_blank",
-          draggable: "false",
-        },
-        number ? t("status.prNumber", { number }) : t("status.pr"),
+      withTip(
+        h(
+          "a",
+          {
+            class: "limit-pr",
+            href,
+            rel: "noopener noreferrer",
+            target: "_blank",
+            draggable: "false",
+          },
+          number ? t("status.prNumber", { number }) : t("status.pr"),
+        ),
+        href,
       ),
   );
 }
@@ -408,7 +400,7 @@ export function blockedRow(
           draggable: "false",
         }),
       typeMark(card.type),
-      h("span", { class: "tile-key", title: card.key }, shortKey(card)),
+      withTip(h("span", { class: "tile-key" }, shortKey(card)), card.key),
       h(
         "span",
         {
@@ -417,10 +409,13 @@ export function blockedRow(
         },
         causeLabel(card.blockCause),
       ),
-      h(
-        "time",
-        { class: "blocked-when", datetime: at, title: absoluteTime(at) },
-        t("status.blockedAt", { when: relativeTime(at) }),
+      withTip(
+        h(
+          "time",
+          { class: "blocked-when", datetime: at },
+          t("status.blockedAt", { when: relativeTime(at) }),
+        ),
+        absoluteTime(at),
       ),
     ),
     h(
@@ -445,9 +440,8 @@ export function blockedRow(
               key: shortKey(card),
             }),
             tip: t(limited ? "status.retry" : "status.reply"),
-            // The row's one next step, its name written out.
-            className:
-              "unblock-button icon-button-primary icon-button-labelled",
+            // The row's one next step: the accent icon, named in its tip.
+            className: "unblock-button icon-button-primary",
             "aria-expanded": "false",
             draggable: "false",
           })
@@ -455,8 +449,7 @@ export function blockedRow(
             name: "unblock",
             label: t("card.unblockTitle", { key: shortKey(card) }),
             tip: t("menu.unblock"),
-            className:
-              "unblock-button icon-button-primary icon-button-labelled",
+            className: "unblock-button icon-button-primary",
             href: unblockHash(card),
             draggable: "false",
           }),
@@ -831,19 +824,19 @@ function batchBar(group, actions) {
     iconAction("button", {
       name: "check",
       label: t("batch.all"),
-      className: "icon-button-secondary icon-button-labelled batch-all",
+      className: "icon-button-secondary batch-all",
     }),
     iconAction("button", {
       name: "unfilter",
       label: t("batch.clear"),
-      className: "icon-button-secondary icon-button-labelled batch-clear",
+      className: "icon-button-secondary batch-clear",
       disabled: true,
     }),
     actions.map((a) =>
       iconAction("button", {
         name: a.icon,
         label: a.label,
-        className: "icon-button-primary icon-button-labelled batch-action",
+        className: "icon-button-primary batch-action",
         dataset: { action: a.name },
         disabled: true,
       }),
@@ -1026,10 +1019,9 @@ function stackedReport(rows) {
         h(
           "li",
           { class: "batch-stacked-row", dataset: { key, base } },
-          h(
-            "a",
-            { class: "tile-key", href: `#/card/${key}`, title: key },
-            shortKey(key),
+          withTip(
+            h("a", { class: "tile-key", href: `#/card/${key}` }, shortKey(key)),
+            key,
           ),
           h(
             "span",
@@ -1047,10 +1039,9 @@ function runCard(c) {
   return h(
     "li",
     { class: "run-card", dataset: { outcome: c.outcome } },
-    h(
-      "a",
-      { class: "tile-key", href: `#/card/${c.key}`, title: c.key },
-      shortKey(c.key),
+    withTip(
+      h("a", { class: "tile-key", href: `#/card/${c.key}` }, shortKey(c.key)),
+      c.key,
     ),
     h("span", { class: "run-outcome" }, c.outcome),
     c.reason ? h("span", { class: "run-card-reason" }, c.reason) : null,
@@ -1067,10 +1058,13 @@ export function runReport(run) {
       "p",
       { class: "run-head" },
       h("span", { class: "run-name" }, run.run),
-      h(
-        "time",
-        { class: "run-when", datetime: run.at, title: absoluteTime(run.at) },
-        relativeTime(run.at),
+      withTip(
+        h(
+          "time",
+          { class: "run-when", datetime: run.at },
+          relativeTime(run.at),
+        ),
+        absoluteTime(run.at),
       ),
     ),
     h("p", { class: "run-reason" }, t("runs.reason", { reason: run.reason })),

@@ -351,7 +351,7 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
         name: "deal",
         label: t("create.submit"),
         className: "icon-button-primary icon-button-labelled",
-        title: t("create.submitTip"),
+        hint: t("create.submitTip"),
       }),
     ),
   );

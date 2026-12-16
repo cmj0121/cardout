@@ -16,6 +16,7 @@ import {
   assignMark,
   routineMark,
   hierarchyMark,
+  waitBadge,
   waitMark,
   tileTip,
   boardHash,
@@ -40,7 +41,18 @@ import {
   boardNotice,
   noticeKind,
   applySearch,
+  familyOf,
+  filterChoices,
+  filterMenu,
+  isFiltered,
+  matchesFilter,
+  placeTarget,
+  undoMove,
+  undoQueue,
+  columnPicker,
+  withParam,
   searchBox,
+  withSearch,
   searchHits,
   notifyToggle,
   subbar,
@@ -67,18 +79,20 @@ import {
   SIDE_TIP_MAX,
   blockedOf,
   LABELS,
+  parentMark,
   pile,
   render,
   stageName,
   stageTip,
   toggleFilter,
   typeMark,
+  blockedBadge,
 } from "../../static/js/views/board.js";
 import { BOARD_STATUSES, SIDE_STATUSES } from "../../static/js/lib/model.js";
 import { setLocale, t } from "../../static/js/lib/i18n.js";
 import en from "../../static/js/locales/en.js";
 import zhTW from "../../static/js/locales/zh-TW.js";
-import { settle } from "../support/helpers.js";
+import { ownText, settle, tipOf } from "../support/helpers.js";
 
 const repos = [
   { hash: "3F9A1B2C", name: "cmj/cardout" },
@@ -106,7 +120,13 @@ test("parseBoardQuery keeps known types in canonical order and ignores status", 
       q("repo=A7C04E91&status=merged,initial&type=bug,bogus,epic"),
       repos,
     ),
-    { repo: "A7C04E91", type: ["epic", "bug"] },
+    {
+      repo: "A7C04E91",
+      type: ["epic", "bug"],
+      agent: "",
+      picked: "",
+      parent: "",
+    },
   );
 });
 
@@ -116,11 +136,223 @@ test("parseBoardQuery treats missing, unknown-only or full type lists as all", (
 });
 
 test("boardHash round-trips through parseBoardQuery", () => {
-  const f = { repo: "A7C04E91", type: ["story", "bug"] };
+  const f = {
+    repo: "A7C04E91",
+    type: ["story", "bug"],
+    agent: "",
+    picked: "",
+    parent: "",
+  };
   const hash = boardHash(f);
   assert.equal(hash, "#/board?repo=A7C04E91&type=story,bug");
   assert.deepEqual(parseBoardQuery(q(hash.split("?")[1]), repos), f);
+  const narrow = {
+    ...f,
+    agent: "codex",
+    picked: "yes",
+    parent: "CO-A7C04E91-3",
+  };
+  const wide = boardHash(narrow);
+  assert.equal(
+    wide,
+    "#/board?repo=A7C04E91&type=story,bug&agent=codex&picked=yes&parent=CO-A7C04E91-3",
+  );
+  assert.deepEqual(parseBoardQuery(q(wide.split("?")[1]), repos), narrow);
+  assert.equal(parseBoardQuery(q("picked=maybe"), repos).picked, "", "unknown");
   assert.equal(boardHash({ repo: "3F9A1B2C" }), "#/board?repo=3F9A1B2C");
+});
+
+test("matchesFilter keeps one agent's cards, picked or not, and one parent's family", () => {
+  const now = new Date("2026-12-01T10:00:00Z");
+  const pick = (agent) => ({
+    agent,
+    at: "2026-12-01T09:00:00Z",
+    leaseUntil: "2026-12-01T11:00:00Z",
+  });
+  const epic = { key: "E", type: "epic" };
+  const story = { key: "S", type: "story", parent: "E" };
+  const task = { key: "T", type: "task", parent: "S", agent: "codex" };
+  const loose = { key: "L", type: "task", pick: pick("claude-1") };
+  const below = nestedUnder([epic, story, task, loose]);
+  const any = { type: [], agent: "", picked: "", parent: "" };
+  const keep = (f) =>
+    [epic, story, task, loose]
+      .filter((c) => matchesFilter(c, f, familyOf(f, below), now))
+      .map((c) => c.key);
+  assert.deepEqual(keep(any), ["E", "S", "T", "L"]);
+  assert.deepEqual(keep({ ...any, agent: "codex" }), ["T"], "assigned");
+  assert.deepEqual(keep({ ...any, agent: "claude-1" }), ["L"], "picking");
+  assert.deepEqual(keep({ ...any, picked: "yes" }), ["L"]);
+  assert.deepEqual(keep({ ...any, picked: "no" }), ["E", "S", "T"]);
+  assert.deepEqual(
+    keep({ ...any, parent: "E" }),
+    ["E", "S", "T"],
+    "at any depth",
+  );
+  assert.deepEqual(keep({ ...any, parent: "S" }), ["S", "T"]);
+  assert.deepEqual(keep({ ...any, parent: "E", agent: "codex" }), ["T"]);
+  const lapsed = new Date("2026-12-01T12:00:00Z");
+  assert.equal(
+    matchesFilter(loose, { ...any, picked: "yes" }, null, lapsed),
+    false,
+  );
+  assert.equal(familyOf(any, below), null);
+  assert.deepEqual([...familyOf({ ...any, parent: "S" }, below)], ["S", "T"]);
+});
+
+test("isFiltered is on for a type, agent, pick state or parent", () => {
+  const any = { type: [], agent: "", picked: "", parent: "" };
+  assert.equal(isFiltered(any), false);
+  assert.equal(isFiltered({ ...any, type: ["bug"] }), true);
+  assert.equal(isFiltered({ ...any, agent: "codex" }), true);
+  assert.equal(isFiltered({ ...any, picked: "no" }), true);
+  assert.equal(isFiltered({ ...any, parent: "E" }), true);
+});
+
+test("filterChoices lists each agent once and the open epics and stories in board order", () => {
+  const now = new Date("2026-12-01T10:00:00Z");
+  const cards = [
+    { key: "E", type: "epic", status: "processing", agent: "grok" },
+    { key: "S", type: "story", status: "closed" },
+    { key: "S2", type: "story", status: "queued" },
+    {
+      key: "T",
+      type: "task",
+      status: "processing",
+      agent: "codex",
+      pick: { agent: "codex", at: "x", leaseUntil: "2026-12-01T11:00:00Z" },
+    },
+    {
+      key: "B",
+      type: "bug",
+      status: "processing",
+      pick: { agent: "claude-1", at: "x", leaseUntil: "2026-12-01T11:00:00Z" },
+    },
+  ];
+  const c = filterChoices(cards, now);
+  assert.deepEqual(c.agents, ["claude-1", "codex", "grok"]);
+  assert.deepEqual(
+    c.parents.map((p) => p.key),
+    ["E", "S2"],
+  );
+});
+
+test("filterMenu is a funnel of three pickers, solid with a count while a filter is on", () => {
+  const { uninstall } = installDom();
+  try {
+    const f = { repo: "3F9A1B2C", type: [], agent: "", picked: "", parent: "" };
+    const choices = {
+      agents: ["codex"],
+      parents: [{ key: FULL86, shortKey: "CO-86", subject: "Short keys" }],
+    };
+    const picked = [];
+    const off = filterMenu(f, choices, (next) => picked.push(next));
+    const button = off.querySelector(".menu-button");
+    assert.equal(button.getAttribute("aria-label"), "Filter cards");
+    assert.equal(button.className, "menu-button icon-button filter-button");
+    assert.equal(button.querySelector(".filter-count"), null);
+    const selects = off.querySelectorAll(".filter-select");
+    assert.deepEqual(
+      selects.map((el) => el.getAttribute("name")),
+      ["agent", "picked", "parent"],
+    );
+    assert.deepEqual(
+      selects[2].querySelectorAll("option").map((o) => o.textContent),
+      ["Any", "CO-86 · Short keys"],
+    );
+    assert.equal(off.querySelector(".filter-clear"), null);
+    selects[0].value = "codex";
+    selects[0].dispatchEvent({ type: "change" });
+    assert.deepEqual(picked, [{ ...f, agent: "codex" }]);
+
+    const on = filterMenu(
+      { ...f, agent: "codex", parent: FULL86 },
+      choices,
+      (next) => picked.push(next),
+    );
+    const solid = on.querySelector(".menu-button");
+    assert.equal(
+      solid.getAttribute("aria-label"),
+      "Filter cards: 2 filters on",
+    );
+    assert.match(solid.className, /filter-on/);
+    assert.equal(solid.querySelector(".filter-count").textContent, "2");
+    assert.match(solid.children[0].attrs.class, /icon-solid/);
+    const lost = filterMenu({ ...f, agent: "gone" }, choices, () => {});
+    const agent = lost.querySelector(".filter-select");
+    assert.equal(agent.value, "gone", "a URL value the board no longer offers");
+    assert.deepEqual(
+      agent.querySelectorAll("option").map((o) => o.textContent),
+      ["Any", "codex", "gone"],
+    );
+    on.querySelector(".filter-clear").click();
+    assert.deepEqual(picked.at(-1), { ...f });
+  } finally {
+    uninstall();
+  }
+});
+
+test("withParam sets or drops one parameter of the hash", () => {
+  assert.equal(
+    withParam("#/board?repo=A", "column", "merged"),
+    "#/board?repo=A&column=merged",
+  );
+  assert.equal(
+    withParam("#/board?repo=A&column=queued", "column", "merged"),
+    "#/board?repo=A&column=merged",
+  );
+  assert.equal(withParam("#/board?column=queued", "column", ""), "#/board");
+  assert.equal(
+    withParam("#/board", "column", "initial"),
+    "#/board?column=initial",
+  );
+});
+
+test("columnPicker shows each column as its icon and count, named in its tip", () => {
+  const { uninstall } = installDom();
+  try {
+    const picked = [];
+    const cards = [
+      { key: "A", status: "queued" },
+      { key: "B", status: "queued" },
+      { key: "C", status: "merged" },
+    ];
+    const el = columnPicker(cards, (s) => picked.push(s), "queued");
+    const options = el.querySelectorAll(".column-option");
+    assert.deepEqual(
+      options.map((o) => o.dataset.status),
+      ["initial", "queued", "planning", "processing", "verifying", "merged"],
+    );
+    const queued = options[1];
+    assert.equal(queued.querySelector(".column-name"), null, "no text label");
+    assert.equal(queued.children[1].attrs.class, "icon icon-tray");
+    assert.equal(queued.querySelector(".count").textContent, "2");
+    assert.equal(tipOf(queued), "Queued");
+    const radio = queued.querySelector("input");
+    assert.equal(radio.getAttribute("aria-label"), "Queued");
+    assert.equal(radio.getAttribute("checked"), "");
+    assert.equal(
+      options[0].querySelector("input").getAttribute("checked"),
+      null,
+    );
+    options[5].querySelector("input").dispatchEvent({ type: "change" });
+    assert.deepEqual(picked, ["merged"]);
+  } finally {
+    uninstall();
+  }
+});
+
+test("afterCreate drops the agent, pick and parent filters a new card may miss", () => {
+  const went = [];
+  const f = {
+    repo: "A7C04E91",
+    type: ["task"],
+    agent: "codex",
+    picked: "",
+    parent: "",
+  };
+  afterCreate(f, (hash) => went.push(hash))({ repo: "A7C04E91", type: "task" });
+  assert.deepEqual(went, ["#/board?repo=A7C04E91&type=task"]);
 });
 
 test("afterCreate opens the board of a new card the filter would hide", () => {
@@ -826,7 +1058,88 @@ test("carry queues the card, then places it at the drop position", async () => {
   ]);
   await carry(ctx, c(ctx, 1), "queue", "queued", { after: k(2) });
   assert.deepEqual(await order("queued"), [2, 1, 3]);
-  assert.deepEqual(toasts, [["Card queued"]]);
+  assert.deepEqual(
+    toasts.map(([text]) => text),
+    ["Card queued"],
+  );
+});
+
+test("placeTarget names the neighbour that puts a card back in its column", () => {
+  const cards = [
+    { key: "A", status: "queued" },
+    { key: "X", status: "initial" },
+    { key: "B", status: "queued" },
+    { key: "C", status: "queued" },
+  ];
+  assert.deepEqual(placeTarget(cards, "A"), { before: "B" });
+  assert.deepEqual(placeTarget(cards, "B"), { before: "C" });
+  assert.deepEqual(placeTarget(cards, "C"), { after: "B" }, "the last");
+  assert.equal(placeTarget(cards, "X"), null, "alone in its column");
+  assert.equal(placeTarget(cards, "nope"), null);
+});
+
+test("a queue's Undo unqueues the card and puts it back in its place", async () => {
+  const { ctx, toasts, order } = carryCtx([
+    [1, "initial"],
+    [2, "initial"],
+    [3, "queued"],
+  ]);
+  const place = placeTarget(
+    await ctx.api.listCards({ repo: "3F9A1B2C" }),
+    k(1),
+  );
+  assert.deepEqual(place, { before: k(2) });
+  await carry({ ...ctx, place }, c(ctx, 1), "queue", "queued", { after: k(3) });
+  assert.deepEqual(await order("queued"), [3, 1]);
+  const [[text, kind, { undo }]] = toasts;
+  assert.equal(text, "Card queued");
+  assert.equal(kind, "info");
+  await undo();
+  assert.deepEqual(await order("queued"), [3]);
+  assert.deepEqual(await order("initial"), [1, 2], "back above 2");
+});
+
+test("undoQueue queues back an unqueued card; a refusal toasts why", async () => {
+  const { ctx, toasts, order } = carryCtx([[1, "queued"]]);
+  const moved = await ctx.api.unqueueCard(k(1));
+  await undoQueue(ctx, c(ctx, 1), "unqueue", null, moved)();
+  assert.deepEqual(await order("queued"), [1]);
+  await undoQueue(ctx, c(ctx, 1), "unqueue", null, moved)();
+  assert.equal(toasts.at(-1)[1], "error", "already queued: refused");
+});
+
+test("an epic's Undo takes back only the cards its unqueue moved", async () => {
+  const { ctx, toasts, order } = carryCtx([
+    [1, "initial", "epic"],
+    [2, "queued"],
+  ]);
+  for (const subject of ["was queued", "stayed initial"])
+    await ctx.api.createCard({
+      repo: "3F9A1B2C",
+      type: "task",
+      subject,
+      parent: k(1),
+    });
+  await ctx.api.queueCard(k(3));
+  const epic = { ...c(ctx, 1), derived: true };
+  await carry(ctx, epic, "unqueue", "initial", null);
+  assert.ok(!(await order("queued")).includes(3));
+  await toasts[0][2].undo();
+  assert.ok((await order("queued")).includes(3), "3 is queued again");
+  assert.ok((await order("initial")).includes(4), "4 stays in initial");
+});
+
+test("undoMove moves a card back; a refusal toasts why", async () => {
+  const { ctx, toasts, order } = carryCtx([
+    [1, "queued"],
+    [2, "queued"],
+  ]);
+  await ctx.api.moveCard(k(1), { after: k(2) });
+  assert.deepEqual(await order("queued"), [2, 1]);
+  await undoMove(ctx, k(1), { before: k(2) })();
+  assert.deepEqual(await order("queued"), [1, 2]);
+  await undoMove(ctx, k(1), { before: "CO-3F9A1B2C-99" })();
+  assert.equal(toasts.at(-1)[1], "error");
 });
 
 test("carry unqueues the card, and keeps its rank with no target", async () => {
@@ -836,7 +1149,10 @@ test("carry unqueues the card, and keeps its rank with no target", async () => {
   ]);
   await carry(a.ctx, c(a.ctx, 2), "unqueue", "initial", { before: k(1) });
   assert.deepEqual(await a.order("initial"), [2, 1]);
-  assert.deepEqual(a.toasts, [["Card unqueued"]]);
+  assert.deepEqual(
+    a.toasts.map(([text]) => text),
+    ["Card unqueued"],
+  );
 
   const b = carryCtx([[1, "queued"]]);
   await carry(b.ctx, c(b.ctx, 1), "unqueue", "initial", null);
@@ -891,7 +1207,10 @@ test("carry queues an epic's descendants and leaves the epic's rank alone", asyn
   });
   const epic = { ...c(ctx, 1), derived: true };
   await carry(ctx, epic, "queue", "queued", { after: k(2) });
-  assert.deepEqual(toasts, [["Card queued"]]);
+  assert.deepEqual(
+    toasts.map(([text]) => text),
+    ["Card queued"],
+  );
   assert.ok(!ctx.api.calls.some((x) => x.method === "moveCard"));
   // The epic now reads queued but keeps its rank ahead of 2.
   assert.deepEqual(await order("queued"), [1, 2, 3]);
@@ -903,7 +1222,10 @@ test("carry queues an empty story and places it like a task", async () => {
     [2, "queued"],
   ]);
   await carry(ctx, c(ctx, 1), "queue", "queued", { after: k(2) });
-  assert.deepEqual(toasts, [["Card queued"]]);
+  assert.deepEqual(
+    toasts.map(([text]) => text),
+    ["Card queued"],
+  );
   assert.deepEqual(await order("queued"), [2, 1]);
 });
 
@@ -1055,6 +1377,8 @@ const findAll = (node, keep, out = []) => {
   return out;
 };
 const cls = (node) => node.className || node.attrs?.class || "";
+// Whether a node carries class c among others (a tip host adds tip-host).
+const has = (node, c) => cls(node).split(" ").includes(c);
 const badgeOf = (face) =>
   findAll(face, (n) => cls(n) === "pick-badge")[0] ?? null;
 
@@ -1077,14 +1401,12 @@ test("cardFace's pick badge shows the agent's logo and name and names the agent"
     const badge = badgeOf(face);
     assert.equal(badge.attrs["aria-label"], `Picked by ${agent}`);
     assert.equal(badge.attrs.role, "img");
-    const [logo, name] = badge.children;
+    const [logo, ...rest] = badge.children;
     assert.equal(logo.attrs.class, `agent-logo agent-${kind}`);
-    assert.equal(cls(name), "pick-agent");
-    assert.equal(name.textContent, agent);
-    assert.equal(
-      name.attrs["aria-hidden"],
-      "true",
-      "the badge's label names it",
+    assert.deepEqual(
+      rest.map(cls),
+      ["tip"],
+      "the logo alone: the label and the tip name the agent",
     );
     const [tip] = findAll(badge, (n) => cls(n) === "tip");
     assert.equal(badge.attrs["aria-describedby"], tip.attrs.id);
@@ -1531,7 +1853,7 @@ test("cardFace shows the card's agent and model only when they are set", () => {
     status: "queued",
     subject: "s",
   };
-  const marks = (face) => findAll(face, (n) => cls(n) === "assign-mark");
+  const marks = (face) => findAll(face, (n) => has(n, "assign-mark"));
   assert.equal(marks(cardFace(base)).length, 0);
   assert.equal(
     marks(cardFace({ ...base, agent: null, model: null })).length,
@@ -1540,20 +1862,81 @@ test("cardFace shows the card's agent and model only when they are set", () => {
   assert.equal(assignMark(base), null);
 
   const [both] = marks(cardFace({ ...base, agent: "codex", model: "gpt-5" }));
-  assert.equal(both.attrs.title, "For codex agents, model gpt-5");
+  assert.equal(tipOf(both), "For codex agents, model gpt-5");
   assert.deepEqual(
-    both.children.map((n) => [cls(n), n.children[0].text]),
-    [
-      ["assign-agent", "codex"],
-      ["assign-model", "gpt-5"],
-    ],
+    both.children.filter((n) => !has(n, "tip")).map(cls),
+    ["agent-logo agent-codex"],
+    "the agent's logo alone; the model is in the tip",
   );
   const [model] = marks(cardFace({ ...base, model: "haiku" }));
-  assert.equal(model.attrs.title, "model haiku");
+  assert.equal(tipOf(model), "model haiku");
   assert.deepEqual(
-    findAll(model, (n) => cls(n) === "assign-agent"),
-    [],
+    model.children.filter((n) => !has(n, "tip")).map(cls),
+    ["icon icon-model"],
+    "a model alone shows the chip",
   );
+});
+
+test("parentMark links a card to its parent, an icon in the parent's colour", () => {
+  faceDocument();
+  const epic = {
+    key: "CO-3F9A1B2C-12",
+    type: "epic",
+    status: "processing",
+    subject: "Ship the board",
+  };
+  const child = {
+    key: "CO-3F9A1B2C-13",
+    type: "story",
+    status: "queued",
+    subject: "s",
+    parent: epic.key,
+  };
+  const parentOf = (key) => (key === epic.key ? epic : undefined);
+  assert.equal(parentMark({ ...child, parent: null }, parentOf), null);
+
+  const mark = parentMark(child, parentOf);
+  assert.equal(mark.tag, "a");
+  assert.equal(mark.attrs.href, "#/card/CO-3F9A1B2C-12");
+  assert.equal(mark.attrs.draggable, "false");
+  assert.equal(cls(mark), "type type-epic tile-parent tip-host");
+  assert.equal(mark.attrs["aria-label"], "Parent: Epic CO-12 · Ship the board");
+  assert.equal(tipOf(mark), "Parent: Epic CO-12 · Ship the board");
+  assert.equal(ownText(mark), "", "an icon alone on the tile");
+  assert.equal(findAll(mark, (n) => cls(n) === "icon icon-epic").length, 1);
+  const [tipEl] = findAll(mark, (n) => has(n, "tip"));
+  assert.ok(has(tipEl, "tip-fixed"), "it escapes the scrolling column");
+
+  const far = parentMark(child);
+  assert.equal(cls(far), "tile-parent tip-host");
+  assert.equal(far.attrs["aria-label"], "Parent: CO-12");
+  assert.equal(findAll(far, (n) => cls(n) === "icon icon-up").length, 1);
+
+  const face = cardFace(child, { parentOf });
+  const foot = findAll(face, (n) => cls(n) === "tile-foot")[0];
+  assert.deepEqual(
+    foot.children.slice(0, 3).map(cls),
+    [
+      "type type-story tile-type tip-host",
+      "tile-key",
+      "type type-epic tile-parent tip-host",
+    ],
+    "the parent sits right after the key",
+  );
+  assert.equal(
+    findAll(cardFace({ ...child, parent: null }), (n) => has(n, "tile-parent"))
+      .length,
+    0,
+  );
+  setLocale("zh-TW");
+  try {
+    assert.equal(
+      parentMark(child, parentOf).attrs["aria-label"],
+      "上層：Epic CO-12 · Ship the board",
+    );
+  } finally {
+    setLocale("en");
+  }
 });
 
 test("cardFace marks a routine task with ↻ and the round it is on", () => {
@@ -1564,12 +1947,12 @@ test("cardFace marks a routine task with ↻ and the round it is on", () => {
     status: "queued",
     subject: "Weekly Dependabot",
   };
-  const marks = (face) => findAll(face, (n) => cls(n) === "routine-mark");
+  const marks = (face) => findAll(face, (n) => has(n, "routine-mark"));
   assert.equal(marks(cardFace(base)).length, 0);
   assert.equal(routineMark({ ...base, routine: false, round: 3 }), null);
 
   const [first] = marks(cardFace({ ...base, routine: true, round: 0 }));
-  assert.equal(first.textContent, "\u21bb1");
+  assert.equal(ownText(first), "\u21bb1");
   assert.equal(
     first.attrs["aria-label"],
     "Routine task, round 1, 0 rounds done",
@@ -1580,9 +1963,9 @@ test("cardFace marks a routine task with ↻ and the round it is on", () => {
     findAll(third, (n) => cls(n) === "routine-round")[0].textContent,
     "3",
   );
-  assert.equal(third.attrs.title, "Routine task, round 3, 2 rounds done");
+  assert.equal(tipOf(third), "Routine task, round 3, 2 rounds done");
   assert.equal(
-    routineMark({ ...base, routine: true, round: 1 }).attrs.title,
+    tipOf(routineMark({ ...base, routine: true, round: 1 })),
     "Routine task, round 2, 1 round done",
   );
 });
@@ -1599,7 +1982,7 @@ test("the routine badge reads in zh-TW", () => {
       routine: true,
       round: 1,
     });
-    assert.equal(mark.attrs.title, "例行任務，第 2 輪、已完成 1 輪");
+    assert.equal(tipOf(mark), "例行任務，第 2 輪、已完成 1 輪");
   } finally {
     setLocale("en");
   }
@@ -1624,13 +2007,13 @@ test("cardFace marks a card misplaced in the hierarchy, with the reason as its t
     status: "initial",
     subject: "s",
   };
-  const marks = (face) => findAll(face, (n) => cls(n) === "hierarchy-mark");
+  const marks = (face) => findAll(face, (n) => has(n, "hierarchy-mark"));
   assert.equal(hierarchyMark(base), null);
   assert.equal(hierarchyMark({ ...base, hierarchyViolation: null }), null);
   assert.equal(marks(cardFace(base)).length, 0);
   const reason = "a task can sit only beneath a story, not beneath an epic";
   const [mark] = marks(cardFace({ ...base, hierarchyViolation: reason }));
-  assert.equal(mark.attrs.title, reason);
+  assert.equal(tipOf(mark), reason);
   assert.equal(mark.children[0].text, "Misplaced in the hierarchy");
   assert.equal(
     mark.attrs["aria-label"],
@@ -1668,6 +2051,47 @@ test("cardFace marks what a card waits on, and a closed dependency as the reason
       ["wait-dep", "Waiting on CO-5"],
       ["wait-dep wait-closed", "CO-6 was closed"],
     ],
+  );
+});
+
+test("waitBadge is an hourglass on the tile, its count past one, alarm once a dependency closed", () => {
+  faceDocument();
+  const base = {
+    key: "CO-3F9A1B2C-7",
+    type: "task",
+    status: "queued",
+    subject: "s",
+  };
+  const badges = (face) => findAll(face, (n) => has(n, "wait-badge"));
+  assert.equal(waitBadge(base), null);
+  assert.equal(waitBadge({ ...base, waitingOn: [] }), null);
+  assert.equal(badges(cardFace(base)).length, 0);
+
+  const one = waitBadge({ ...base, waitingOn: ["CO-3F9A1B2C-5"] });
+  assert.equal(cls(one), "wait-badge tip-host");
+  assert.equal(one.attrs.role, "img");
+  assert.equal(one.attrs["aria-label"], "Waiting on CO-5");
+  assert.equal(findAll(one, (n) => cls(n) === "icon icon-wait").length, 1);
+  assert.deepEqual(
+    findAll(one, (n) => cls(n) === "wait-count"),
+    [],
+  );
+  assert.equal(tipOf(one), "Waiting on CO-5");
+  const [tipEl] = findAll(one, (n) => has(n, "tip"));
+  assert.ok(has(tipEl, "tip-fixed"), "it escapes the scrolling column");
+
+  const [stuck] = badges(
+    cardFace({
+      ...base,
+      waitingOn: ["CO-3F9A1B2C-5", "CO-3F9A1B2C-6"],
+      closedDeps: ["CO-3F9A1B2C-6"],
+    }),
+  );
+  assert.equal(cls(stuck), "wait-badge wait-badge-closed tip-host");
+  assert.equal(stuck.attrs["aria-label"], "Waiting on CO-5, CO-6 was closed");
+  assert.equal(
+    findAll(stuck, (n) => cls(n) === "wait-count")[0].textContent,
+    "2",
   );
 });
 
@@ -1739,6 +2163,36 @@ test("announce writes into one polite live region kept across calls", () => {
 // A full key; a named constant keeps secret scanners quiet.
 const FULL86 = "CO-3F9A1B2C-86";
 
+test("a movable tile's tip names the keys that move it; the subject has no title", () => {
+  faceDocument();
+  const card = { key: FULL86, type: "task", status: "queued", subject: "s" };
+  const keysOf = (face) =>
+    findAll(face, (n) => cls(n) === "tile-tip-keys").map((n) => n.textContent);
+  const moving = cardFace(card, { movable: true });
+  const subject = findAll(moving, (n) => cls(n) === "card-subject")[0];
+  assert.equal(subject.attrs.title, undefined);
+  assert.equal(keysOf(moving).length, 1);
+  assert.match(keysOf(moving)[0], /Alt/);
+  assert.deepEqual(keysOf(cardFace(card)), [], "a fixed card has no keys");
+});
+
+test("a movable tile carries a grip that shows where to drag it; a fixed one has none", () => {
+  faceDocument();
+  const card = { key: FULL86, type: "task", status: "queued", subject: "s" };
+  const grips = (face) => findAll(face, (n) => has(n, "tile-grip"));
+  const [grip] = grips(cardFace(card, { movable: true }));
+  assert.equal(
+    grip.attrs["aria-hidden"],
+    "true",
+    "the keys are named elsewhere",
+  );
+  assert.equal(findAll(grip, (n) => cls(n) === "icon icon-grip").length, 1);
+  assert.match(tipOf(grip), /^Drag to move the card/);
+  const [tipEl] = findAll(grip, (n) => has(n, "tip"));
+  assert.ok(has(tipEl, "tip-fixed"));
+  assert.deepEqual(grips(cardFace(card)), []);
+});
+
 test("a tile shows the short key CO-<ID> and keeps the full key for its link and data", () => {
   faceDocument();
   const face = cardFace({
@@ -1750,7 +2204,11 @@ test("a tile shows the short key CO-<ID> and keeps the full key for its link and
   });
   const key = findAll(face, (n) => cls(n) === "tile-key")[0];
   assert.equal(key.textContent, "CO-86");
-  assert.equal(key.attrs.title, FULL86);
+  assert.equal(key.attrs.title, undefined, "the tile's tip holds the full key");
+  assert.equal(
+    findAll(face, (n) => cls(n) === "tile-tip-key")[0].textContent,
+    FULL86,
+  );
   assert.equal(face.dataset.key, FULL86);
   const link = findAll(face, (n) => cls(n) === "card-subject")[0];
   assert.equal(link.attrs.href, "#/card/CO-3F9A1B2C-86");
@@ -1774,6 +2232,19 @@ test("the board bar holds the search box between the type filter and the off-boa
   const input = findAll(search, (n) => n.tag === "input")[0];
   assert.equal(input.attrs.type, "search");
   assert.equal(input.attrs["aria-label"], "Search cards");
+  assert.equal(input.attrs.id, "board-search-input");
+  const [magnifier] = search.children;
+  assert.equal(magnifier.tag, "label");
+  assert.equal(
+    magnifier.attrs.for,
+    "board-search-input",
+    "a click opens the box",
+  );
+  assert.equal(tipOf(magnifier), "Search cards");
+  assert.equal(
+    findAll(magnifier, (n) => cls(n) === "icon icon-search").length,
+    1,
+  );
   assert.equal(input.value ?? input.attrs.value, "CO-86");
   input.value = "86";
   input.listeners.input();
@@ -1790,6 +2261,141 @@ test("searchHits keeps the cards a search names by CO-<ID>, ID or subject", () =
   assert.deepEqual([...searchHits(SEARCHED, "86")], [FULL86]);
   assert.deepEqual([...searchHits(SEARCHED, "search")], ["CO-3F9A1B2C-8"]);
   assert.equal(searchHits(SEARCHED, "").size, 2);
+});
+
+test("withSearch writes the search into the hash's q=, and drops it when empty", () => {
+  assert.equal(
+    withSearch("#/board?repo=AB", "CO-86"),
+    "#/board?repo=AB&q=CO-86",
+  );
+  assert.equal(
+    withSearch("#/board?repo=AB&q=old", "new"),
+    "#/board?repo=AB&q=new",
+  );
+  assert.equal(withSearch("#/board?repo=AB&q=old", "  "), "#/board?repo=AB");
+  assert.equal(withSearch("#/board", "x y"), "#/board?q=x+y");
+  assert.equal(withSearch("#/board?q=x", ""), "#/board");
+  assert.equal(
+    withSearch("#/board?repo=AB&type=task,bug", "s"),
+    "#/board?repo=AB&type=task,bug&q=s",
+  );
+});
+
+test("a search counts each column's shown tiles and marks a column it empties", async () => {
+  const b = await boardWith(
+    [1, 2, 3].map((id) => ({
+      id,
+      key: k(id),
+      repo: "3F9A1B2C",
+      type: "task",
+      subject: id === 3 ? "needle" : `card ${id}`,
+      status: id === 3 ? "initial" : "queued",
+    })),
+  );
+  try {
+    const pile = (s) => b.root.querySelector(`.pile-${s}`);
+    const count = (s) =>
+      pile(s).querySelector(".pile-title .count").textContent;
+    const miss = (s) => pile(s).querySelector(".search-miss");
+    assert.equal(count("queued"), "2");
+    assert.equal(miss("queued").hidden, true);
+    const input = b.root.querySelector(".board-search-input");
+    input.value = "needle";
+    input.dispatchEvent({ type: "input" });
+    assert.equal(count("initial"), "1");
+    assert.equal(count("queued"), "0");
+    assert.equal(miss("queued").hidden, false, "its every tile is hidden");
+    assert.equal(miss("queued").textContent, "No cards match this filter");
+    assert.equal(
+      miss("planning").hidden,
+      true,
+      "an empty column says nothing more",
+    );
+    input.value = "";
+    input.dispatchEvent({ type: "input" });
+    assert.equal(count("queued"), "2");
+    assert.equal(miss("queued").hidden, true);
+  } finally {
+    b.done();
+  }
+});
+
+test("the search is kept in the URL as typed, with no new history entry", async () => {
+  const replaced = [];
+  globalThis.history = {
+    state: null,
+    replaceState: (state, _title, url) => replaced.push(url),
+  };
+  globalThis.location = { hash: "#/board?repo=3F9A1B2C" };
+  const b = await boardWith([
+    {
+      id: 1,
+      key: k(1),
+      repo: "3F9A1B2C",
+      type: "task",
+      subject: "card 1",
+      status: "queued",
+    },
+  ]);
+  try {
+    const input = b.root.querySelector(".board-search-input");
+    input.value = "card";
+    input.dispatchEvent({ type: "input" });
+    assert.deepEqual(replaced, ["#/board?repo=3F9A1B2C&q=card"]);
+    globalThis.location.hash = replaced.at(-1);
+    input.value = "";
+    input.dispatchEvent({ type: "input" });
+    assert.deepEqual(replaced.at(-1), "#/board?repo=3F9A1B2C");
+  } finally {
+    b.done();
+    delete globalThis.history;
+    delete globalThis.location;
+  }
+});
+
+test("a phone's column pick is kept in column=, and its counts follow the search", async () => {
+  const replaced = [];
+  globalThis.history = {
+    state: null,
+    replaceState: (state, _title, url) => replaced.push(url),
+  };
+  globalThis.location = { hash: "#/board?repo=3F9A1B2C" };
+  const card = (id, status) => ({
+    id,
+    key: k(id),
+    repo: "3F9A1B2C",
+    type: "task",
+    subject: `card ${id}`,
+    status,
+  });
+  const b = await boardWith(
+    [card(1, "queued"), card(2, "queued"), card(3, "initial")],
+    "repo=3F9A1B2C",
+    { narrow: true },
+  );
+  try {
+    const option = (status) =>
+      b.root.querySelector(`.column-option[data-status="${status}"]`);
+    assert.equal(option("queued").querySelector(".count").textContent, "2");
+    option("queued").querySelector("input").dispatchEvent({ type: "change" });
+    assert.deepEqual(replaced, ["#/board?repo=3F9A1B2C&column=queued"]);
+    assert.ok(
+      b.root.querySelector(".pile-queued").classList.contains("is-current"),
+    );
+    globalThis.location.hash = replaced.at(-1);
+    const input = b.root.querySelector(".board-search-input");
+    input.value = "card 1";
+    input.dispatchEvent({ type: "input" });
+    assert.equal(option("queued").querySelector(".count").textContent, "1");
+    assert.equal(option("initial").querySelector(".count").textContent, "0");
+    input.value = "";
+    input.dispatchEvent({ type: "input" });
+    assert.equal(option("queued").querySelector(".count").textContent, "2");
+  } finally {
+    b.done();
+    delete globalThis.history;
+    delete globalThis.location;
+  }
 });
 
 test("applySearch hides the tiles a search misses and says how many match", () => {
@@ -2473,26 +3079,29 @@ test("a tile always shows its type and agent; its waits and full key are in its 
   assert.deepEqual(
     foot.children.map((n) => cls(n)),
     [
-      "type type-task tile-type",
+      "type type-task tile-type tip-host",
       "tile-key",
-      "assign-mark",
+      "wait-badge tip-host",
+      "assign-mark tip-host",
       "pick-badge",
       "menu-button icon-button tile-menu-button",
       "menu-panel tile-menu",
     ],
   );
-  const [type, , assign] = foot.children;
+  const [type, , wait, assign] = foot.children;
+  assert.equal(wait.attrs["aria-label"], "Waiting on CO-85");
   assert.equal(type.attrs.role, "img");
   assert.equal(type.attrs["aria-label"], "Type: Task");
-  assert.equal(type.attrs.title, "Type: Task");
-  assert.equal(type.textContent, "", "the type shows as its icon only");
+  assert.equal(type.attrs.title, undefined, "no native title");
+  assert.equal(tipOf(type), "Type: Task");
+  assert.equal(ownText(type), "", "the type shows as its icon only");
   assert.equal(findAll(type, (n) => cls(n) === "icon icon-task").length, 1);
   assert.equal(assign.attrs.role, "img");
   assert.equal(assign.attrs["aria-label"], "For codex agents, model gpt-5");
-  assert.deepEqual(
-    assign.children.map((n) => n.attrs.title),
-    ["codex", "gpt-5"],
-    "a truncated agent or model keeps its full text as a title",
+  assert.equal(
+    tipOf(assign),
+    "For codex agents, model gpt-5",
+    "a truncated agent or model keeps its full text in the tip",
   );
 
   const tipEl = face.children[2];
@@ -2500,11 +3109,11 @@ test("a tile always shows its type and agent; its waits and full key are in its 
   assert.equal(tipEl.attrs.id, `tile-tip-${FULL86}`);
   assert.deepEqual(
     tipEl.children.map((n) => cls(n)),
-    ["wait-mark", "tile-tip-key"],
+    ["tile-tip-key"],
+    "the waits moved to their own badge",
   );
-  assert.doesNotMatch(tipEl.textContent, /Task|codex|gpt-5/);
-  assert.match(tipEl.textContent, /Waiting on CO-85/);
-  assert.equal(tipEl.children[1].textContent, FULL86);
+  assert.doesNotMatch(tipEl.textContent, /Task|codex|gpt-5|Waiting/);
+  assert.equal(tipEl.children[0].textContent, FULL86);
   const subject = face.children[0];
   assert.equal(subject.attrs["aria-describedby"], `tile-tip-${FULL86}`);
   assert.equal(face.dataset.holdTip, "", "a long press opens the tip");
@@ -2523,17 +3132,11 @@ test("a tile names its type and agent in zh-TW too", () => {
       agent: "codex",
       waitingOn: ["CO-3F9A1B2C-85"],
     });
-    const [type, , assign] = face.children[1].children;
+    const [type, , wait, assign] = face.children[1].children;
     assert.equal(type.attrs["aria-label"], `類型：${zhTW["label.story"]}`);
+    assert.equal(wait.attrs["aria-label"], "等待 CO-85");
+    assert.match(tipOf(wait), /等待 CO-85/);
     assert.equal(assign.attrs["aria-label"], "指定給 codex agent");
-    const tipEl = tileTip({
-      key: FULL86,
-      type: "story",
-      status: "queued",
-      subject: "s",
-      waitingOn: ["CO-3F9A1B2C-85"],
-    });
-    assert.match(tipEl.textContent, /等待 CO-85/);
   } finally {
     setLocale("en");
   }
@@ -2554,10 +3157,15 @@ test("the stylesheet never toggles a tile's layout on hover or focus", () => {
     css,
     /\.board-card:has\(\.card-subject:focus-visible\) > \.tile-tip \{\s*opacity: 1;\s*visibility: visible;/,
   );
+  assert.doesNotMatch(
+    css,
+    /\.assign-mark code|\.pick-agent/,
+    "the agent and model show as glyphs, never as text on the tile",
+  );
   assert.match(
     css,
-    /\.tile-foot \.assign-mark code \{[^}]*white-space: nowrap;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/,
-    "a long agent or model is cut short on the tile, never wrapped",
+    /\.tile-foot:has\(> \.tile-parent\) > \.tile-key \{\s*flex: none;/,
+    "the parent sits right by the key",
   );
 });
 
@@ -2581,8 +3189,19 @@ test("the stylesheet floats the notice over blurred columns, inside the stage, p
   );
 });
 
-async function boardWith(cards) {
+async function boardWith(
+  cards,
+  query = "repo=3F9A1B2C",
+  { narrow = false } = {},
+) {
   const { doc, uninstall } = installDom();
+  // A phone-wide screen: one column at a time, under the column picker.
+  if (narrow)
+    globalThis.window.matchMedia = () => ({
+      matches: true,
+      addEventListener() {},
+      removeEventListener() {},
+    });
   const api = createFakeApi({
     repos: [{ hash: "3F9A1B2C", name: "cmj/cardout" }],
     cards,
@@ -2593,7 +3212,7 @@ async function boardWith(cards) {
   const stop = render(root, {
     api,
     session: null,
-    route: { query: new URLSearchParams("repo=3F9A1B2C") },
+    route: { query: new URLSearchParams(query) },
     go: (hash) => went.push(hash),
     toast() {},
   });
@@ -2608,6 +3227,41 @@ async function boardWith(cards) {
     },
   };
 }
+
+test("a board opened with parent= shows that card's family alone, under a solid funnel", async () => {
+  const card = (id, extra) => ({
+    id,
+    key: k(id),
+    repo: "3F9A1B2C",
+    type: "task",
+    subject: `card ${id}`,
+    status: "queued",
+    ...extra,
+  });
+  const b = await boardWith(
+    [
+      card(1, { type: "story", status: "processing" }),
+      card(2, { parent: k(1) }),
+      card(3),
+    ],
+    `repo=3F9A1B2C&parent=${k(1)}`,
+  );
+  try {
+    const keys = b.root
+      .querySelectorAll(".board-card")
+      .map((el) => el.dataset.key);
+    assert.deepEqual(keys.sort(), [k(1), k(2)]);
+    const funnel = b.root.querySelector(".filter-button");
+    assert.match(funnel.className, /filter-on/);
+    assert.equal(funnel.querySelector(".filter-count").textContent, "1");
+    const parent = b.root.querySelector(".filter-select[name=parent]");
+    assert.equal(parent.value, k(1));
+    b.root.querySelector(".filter-clear").click();
+    assert.deepEqual(b.went, ["#/board?repo=3F9A1B2C"]);
+  } finally {
+    b.done();
+  }
+});
 
 const veiled = (el) =>
   el.classList.contains("board-veiled") && el.getAttribute("inert") === "";
@@ -2684,6 +3338,81 @@ test("a search that misses veils the columns under Clear filter and the count, w
   } finally {
     b.done();
   }
+});
+
+test("blockedBadge counts an epic's blocked cards in red, links to Blocked and lists why", () => {
+  const { uninstall } = installDom();
+  try {
+    const href = "#/status/blocked?repo=3F9A1B2C";
+    assert.equal(blockedBadge([], href), null);
+    assert.equal(blockedBadge(undefined, href), null);
+    const blocked = [1, 2].map((i) => ({
+      key: `CO-3F9A1B2C-${i}`,
+      status: "blocked",
+      blockCause: "question",
+      lastBlock: { at: "2026-11-23T09:00:00Z", text: `Why ${i}?` },
+    }));
+    const badge = blockedBadge(blocked, href);
+    assert.equal(badge.tag, "a");
+    assert.equal(badge.className, "blocked-badge tip-host");
+    assert.equal(badge.getAttribute("href"), href);
+    assert.equal(badge.getAttribute("draggable"), "false");
+    assert.equal(badge.getAttribute("aria-label"), "2 blocked cards below");
+    assert.equal(badge.children[0].attrs.class, "icon icon-blocked");
+    assert.equal(badge.querySelector(".blocked-count").textContent, "2");
+    const tipEl = badge.querySelector(".tip");
+    assert.equal(tipEl.className, "tip tip-fixed side-tip");
+    assert.equal(
+      badge.getAttribute("aria-describedby"),
+      tipEl.id,
+      "the reasons describe the link",
+    );
+    assert.deepEqual(
+      tipEl.querySelectorAll(".side-tip-line").map((l) => l.textContent),
+      ["CO-1 Question for a human Why 1?", "CO-2 Question for a human Why 2?"],
+    );
+    assert.equal(
+      blockedBadge(blocked.slice(0, 1), href).getAttribute("aria-label"),
+      "1 blocked card below",
+    );
+  } finally {
+    uninstall();
+  }
+});
+
+test("an epic's tile shows the blocked badge for the blocked cards nested under it", () => {
+  faceDocument();
+  const epic = {
+    key: "CO-3F9A1B2C-1",
+    type: "epic",
+    status: "processing",
+    subject: "e",
+  };
+  const story = {
+    ...epic,
+    key: "CO-3F9A1B2C-2",
+    type: "story",
+    parent: epic.key,
+  };
+  const stuck = {
+    key: "CO-3F9A1B2C-3",
+    type: "task",
+    status: "blocked",
+    subject: "t",
+    parent: story.key,
+    blockCause: "question",
+  };
+  const below = nestedUnder([epic, story, stuck]);
+  const blockedBelow = (key) =>
+    below(key).filter((c) => c.status === "blocked");
+  const opts = { blockedBelow, blockedHref: "#/status/blocked?repo=3F9A1B2C" };
+  const badges = (face) => findAll(face, (n) => has(n, "blocked-badge"));
+  const [badge] = badges(cardFace(epic, opts));
+  assert.equal(badge.attrs.href, "#/status/blocked?repo=3F9A1B2C");
+  assert.equal(badge.attrs["aria-label"], "1 blocked card below");
+  assert.equal(badges(cardFace(story, opts)).length, 1, "at any depth");
+  assert.equal(badges(cardFace(stuck, opts)).length, 0);
+  assert.equal(badges(cardFace(epic)).length, 0, "nothing to look up");
 });
 
 test("the Blocked link lists each blocked card's key, cause and summary on hover", () => {

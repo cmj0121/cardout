@@ -18,7 +18,7 @@ import {
   render,
   tokenText,
 } from "../../static/js/views/admin.js";
-import { settleAll as settle } from "../support/helpers.js";
+import { ownText, settleAll as settle } from "../support/helpers.js";
 
 afterEach(() => setLocale("en"));
 
@@ -288,7 +288,7 @@ test("Repositories lists every workspace's, with read status and a deactivated l
   assert.match(rows[0].textContent, /acme/);
   assert.equal(rows[0].querySelector(".read-badge").textContent, "Read");
   assert.equal(rows[0].querySelector(".admin-flag"), null);
-  assert.equal(rows[1].querySelector(".read-badge").textContent, "Unreadable");
+  assert.equal(ownText(rows[1].querySelector(".read-badge")), "Unreadable");
   assert.match(rows[1].textContent, /GitHub answered 404/);
   assert.match(rows[1].textContent, /Never/);
   assert.match(rows[1].querySelector(".admin-flag").textContent, /deactivated/);
