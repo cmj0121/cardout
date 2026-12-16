@@ -425,8 +425,13 @@ body:has(.load-error) {
   font-variant-numeric: tabular-nums;
 }
 
-.filter-menu {
+/* Laid out only while open: a display of its own would beat the browser's
+   display: none for a closed popover, and show the panel all the time. */
+.filter-menu:popover-open {
   display: grid;
+}
+
+.filter-menu {
   gap: var(--space-4);
   min-width: 15rem;
   padding: var(--space-5);
