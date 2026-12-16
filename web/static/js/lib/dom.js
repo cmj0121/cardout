@@ -405,6 +405,16 @@ const ICONS = {
     ["rect", { x: 2.25, y: 2.25, width: 11.5, height: 11.5, rx: 2 }],
     ["path", { d: "M5.25 8.25l1.9 1.9 3.6-4", "stroke-linejoin": "round" }],
   ],
+  // Model: a chip with pins on its four sides.
+  model: [
+    ["rect", { x: 4.25, y: 4.25, width: 7.5, height: 7.5, rx: 1.25 }],
+    [
+      "path",
+      {
+        d: "M6.5 4.25V2M9.5 4.25V2M6.5 14v-2.25M9.5 14v-2.25M4.25 6.5H2M4.25 9.5H2M14 6.5h-2.25M14 9.5h-2.25",
+      },
+    ],
+  ],
   // Bug: a beetle, its head, six legs and the split of its wings.
   bug: [
     ["rect", { x: 4.5, y: 5.5, width: 7, height: 8.75, rx: 3.5 }],
@@ -559,6 +569,7 @@ const SOLID = {
   epic: { fill: [0] },
   story: { fill: [0], cut: [1] },
   task: { fill: [0], cut: [1] },
+  model: { fill: [0] },
   bug: { fill: [0, 1], cut: [3] },
 };
 

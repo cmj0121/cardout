@@ -109,7 +109,7 @@ const TEXT_PAIRS = [
   ...each(
     ["quiet"],
     ["bg", "card", "picked-face", "panel"],
-    ".tile-key, .tile-menu-button, .assign-mark code",
+    ".tile-key, .tile-menu-button, .assign-mark",
   ),
   ...each(
     ["card-back"],

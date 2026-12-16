@@ -71,10 +71,10 @@ repository first.
 - The bell opts in to a browser notification while the tab is hidden: the browser asks for permission only when
   you click it, and an opted-in tab keeps its live connection while hidden. The bell is greyed out when the browser
   blocks notifications and absent when it has none.
-- A tile shows the card's type, short key and subject, a pick mark (the agent's logo and name) while an agent has
-  picked it — hover for "picked at … by …" — and a `⋯` action menu. A card for one agent or model shows them, and
-  a card that depends on another shows "Waiting on `CO-<ID>`" until that card passes or merges ("… was closed" when
-  it was closed having neither passed nor merged).
+- A tile shows the card's type, short key and subject, a pick mark (the agent's logo) while an agent has picked it —
+  hover for "picked at … by …" — and a `⋯` action menu. A card for one agent or model shows the agent's logo, or a
+  chip for a model alone, with both named in its tip. A card that depends on another shows "Waiting on `CO-<ID>`"
+  until that card passes or merges ("… was closed" when it was closed having neither passed nor merged).
 - The board, the card modal, its activity and its dialogs show a card by its short key `CO-<ID>` (`CO-86` for
   `CO-3F9A1B2C-86`); the full key stays in the URL, and the modal shows it beside a button that copies it.
   `#/card/CO-<ID>` opens the card in the repository of its `?repo=`, else of the board you came from, else the only

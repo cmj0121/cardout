@@ -1079,14 +1079,12 @@ test("cardFace's pick badge shows the agent's logo and name and names the agent"
     const badge = badgeOf(face);
     assert.equal(badge.attrs["aria-label"], `Picked by ${agent}`);
     assert.equal(badge.attrs.role, "img");
-    const [logo, name] = badge.children;
+    const [logo, ...rest] = badge.children;
     assert.equal(logo.attrs.class, `agent-logo agent-${kind}`);
-    assert.equal(cls(name), "pick-agent");
-    assert.equal(name.textContent, agent);
-    assert.equal(
-      name.attrs["aria-hidden"],
-      "true",
-      "the badge's label names it",
+    assert.deepEqual(
+      rest.map(cls),
+      ["tip"],
+      "the logo alone: the label and the tip name the agent",
     );
     const [tip] = findAll(badge, (n) => cls(n) === "tip");
     assert.equal(badge.attrs["aria-describedby"], tip.attrs.id);
@@ -1544,19 +1542,16 @@ test("cardFace shows the card's agent and model only when they are set", () => {
   const [both] = marks(cardFace({ ...base, agent: "codex", model: "gpt-5" }));
   assert.equal(tipOf(both), "For codex agents, model gpt-5");
   assert.deepEqual(
-    both.children
-      .filter((n) => !has(n, "tip"))
-      .map((n) => [cls(n), n.children[0].text]),
-    [
-      ["assign-agent", "codex"],
-      ["assign-model", "gpt-5"],
-    ],
+    both.children.filter((n) => !has(n, "tip")).map(cls),
+    ["agent-logo agent-codex"],
+    "the agent's logo alone; the model is in the tip",
   );
   const [model] = marks(cardFace({ ...base, model: "haiku" }));
   assert.equal(tipOf(model), "model haiku");
   assert.deepEqual(
-    findAll(model, (n) => cls(n) === "assign-agent"),
-    [],
+    model.children.filter((n) => !has(n, "tip")).map(cls),
+    ["icon icon-model"],
+    "a model alone shows the chip",
   );
 });
 
@@ -2576,10 +2571,10 @@ test("the stylesheet never toggles a tile's layout on hover or focus", () => {
     css,
     /\.board-card:has\(\.card-subject:focus-visible\) > \.tile-tip \{\s*opacity: 1;\s*visibility: visible;/,
   );
-  assert.match(
+  assert.doesNotMatch(
     css,
-    /\.tile-foot \.assign-mark code \{[^}]*white-space: nowrap;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/,
-    "a long agent or model is cut short on the tile, never wrapped",
+    /\.assign-mark code|\.pick-agent/,
+    "the agent and model show as glyphs, never as text on the tile",
   );
 });
 

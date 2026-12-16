@@ -59,19 +59,17 @@
   margin-right: calc(-1 * var(--space-3));
 }
 
+/* The agent and model: one quiet glyph, both named in its tip. */
 .assign-mark {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  color: var(--quiet);
 }
 
-.assign-mark code {
-  padding: 1px var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--panel);
-  font-size: var(--text-1);
-  color: var(--quiet);
-  overflow-wrap: anywhere;
+.assign-mark .icon,
+.assign-mark .agent-logo {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
 }
 
 .wait-mark {
@@ -177,20 +175,9 @@
   color: var(--quiet);
 }
 
-/* The agent and model sit on one line by the pick badge; a long one is cut
-   short, its full text in its title. */
+/* The agent and model sit by the pick badge, never cut short. */
 .tile-foot > .assign-mark {
-  flex: 0 1 auto;
-  flex-wrap: nowrap;
-  min-width: 0;
-}
-
-.tile-foot .assign-mark code {
-  min-width: 0;
-  max-width: 10rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
 }
 
 /* The pick badge sits by the menu, its tip opening leftward across the tile
@@ -226,16 +213,6 @@
   border-radius: var(--radius-sm);
   background: none;
   color: var(--quiet);
-}
-
-.pick-agent {
-  max-width: 6.5rem;
-  overflow: hidden;
-  font-size: var(--text-2);
-  font-weight: 600;
-  color: var(--card-back);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tile-menu-button {

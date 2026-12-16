@@ -615,15 +615,15 @@ function pickBadge(card, pick) {
       "aria-label": t("board.pickedBy", { agent: pick.agent }),
       "aria-describedby": id,
     },
-    // Who is on it, in words beside its logo, not a glyph to decode.
+    // Who is on it, as its logo; its name is in the label and the tip.
     agentLogo(pick.agent),
-    h("span", { class: "pick-agent", "aria-hidden": "true" }, pick.agent),
     tip(h("time", { datetime: pick.at }, pickTip(pick)), { id }),
   );
 }
 
 // The card's agent and model, when set: who may pick it and what it runs on.
-// Its tip says both in full, for a tile that cuts them short.
+// One quiet glyph, the agent's logo (a chip for a model alone), with both
+// named in full in its tip.
 export function assignMark(card) {
   if (!card.agent && !card.model) return null;
   const tip = [
@@ -636,8 +636,7 @@ export function assignMark(card) {
     h(
       "span",
       { class: "assign-mark", role: "img", "aria-label": tip },
-      card.agent && h("code", { class: "assign-agent" }, card.agent),
-      card.model && h("code", { class: "assign-model" }, card.model),
+      card.agent ? agentLogo(card.agent) : icon("model"),
     ),
     tip,
     { named: true, fixed: true },
