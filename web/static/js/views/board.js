@@ -570,26 +570,77 @@ export function actionHash(key, action, to) {
   return `#/card/${key}?${q}`;
 }
 
+// Where `key` sits in its column of `cards` (board order), as the move that
+// puts it back there: before the card below it, else after the card above
+// it; null when it is alone or not there.
+export function placeTarget(cards, key) {
+  const card = cards.find((c) => c.key === key);
+  if (!card) return null;
+  const column = cards
+    .filter((c) => c.status === card.status)
+    .map((c) => c.key);
+  const at = column.indexOf(key);
+  if (at < column.length - 1) return { before: column[at + 1] };
+  if (at > 0) return { after: column[at - 1] };
+  return null;
+}
+
+// Takes back a Queue or Unqueue (`action`) of `card` that moved the cards
+// `moved` (their keys, as api.js returns them, or the cards): the opposite call on each
+// of them alone, so an epic's cards that stayed put stay put, then, for a
+// task, bug or empty goal, the move back to `place` (placeTarget). A refusal
+// toasts why.
+export function undoQueue({ api, toast }, card, action, place, moved) {
+  return async () => {
+    const back = action === "queue" ? api.unqueueCard : api.queueCard;
+    try {
+      for (const m of moved) await back(m.key ?? m);
+      if (place && leaf(card)) await api.moveCard(card.key, place);
+    } catch (err) {
+      toast(sentence(err.message), "error");
+    }
+  };
+}
+
+// Takes back a move of `key` within its column: the move back to `place`.
+export function undoMove({ api, toast }, key, place) {
+  return async () => {
+    try {
+      await api.moveCard(key, place);
+    } catch (err) {
+      toast(sentence(err.message), "error");
+    }
+  };
+}
+
 // Carries out a drop of `card` that dropAction allowed. Close and unblock
 // open their form, which asks for the reason; queue and unqueue act at once,
 // then place a task, bug or empty goal at the drop `target` (rank is global)
 // when there is one. An epic or story with cards only moves its descendants,
-// so it keeps its place.
-export async function carry({ api, toast, go }, card, action, to, target) {
+// so it keeps its place. A queue or unqueue offers Undo, back to `place`.
+export async function carry(
+  { api, toast, go, place = null },
+  card,
+  action,
+  to,
+  target,
+) {
   const { key } = card;
   if (action === "close" || action === "unblock")
     return go(actionHash(key, action, action === "unblock" ? to : null));
   const call = action === "queue" ? api.queueCard : api.unqueueCard;
-  let done;
+  let moved;
   try {
-    done = queuedText(action, (await call(key)).length);
+    moved = await call(key);
   } catch (err) {
     return toast(sentence(err.message), "error");
   }
-  if (!target || !leaf(card)) return toast(done);
+  const done = queuedText(action, moved.length);
+  const undo = undoQueue({ api, toast }, card, action, place, moved);
+  if (!target || !leaf(card)) return toast(done, "info", { undo });
   try {
     await api.moveCard(key, target);
-    toast(done);
+    toast(done, "info", { undo });
   } catch (err) {
     toast(
       t("board.notPlaced", { done, reason: sentence(err.message) }),
@@ -1702,10 +1753,15 @@ export function render(root, ctx) {
   // redraw it causes uses them, not one for another change while in flight.
   function onRun(key, run) {
     const call = run === "queue" ? api.queueCard : api.unqueueCard;
+    const all = shown?.all ?? [];
+    const card = all.find((c) => c.key === key) ?? { key };
+    const place = placeTarget(all, key);
     call(key).then(
       (moved) => {
         focus = { key, control: "menu" };
-        toast(queuedText(run, moved.length));
+        toast(queuedText(run, moved.length), "info", {
+          undo: undoQueue({ api, toast }, card, run, place, moved),
+        });
       },
       (err) => toast(sentence(err.message), "error"),
     );
@@ -1721,14 +1777,20 @@ export function render(root, ctx) {
   }
   function onCarry(card, action, to, target) {
     if (action === "queue" || action === "unqueue") moved = card.key;
-    held.hold(carry({ api, toast, go }, card, action, to, target));
+    const place = placeTarget(shown?.all ?? [], card.key);
+    held.hold(carry({ api, toast, go, place }, card, action, to, target));
   }
 
   function onMove(key, target, button) {
+    const place = placeTarget(shown?.all ?? [], key);
     api.moveCard(key, target).then(
       () => {
         focus = { key, control: button?.dataset.move ?? null, announce: true };
         moved = key;
+        if (place)
+          toast(t("board.moved", { key: shortKey(key) }), "info", {
+            undo: undoMove({ api, toast }, key, place),
+          });
       },
       (err) => toast(sentence(err.message), "error"),
     );

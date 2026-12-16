@@ -68,6 +68,9 @@
   overflow-wrap: anywhere;
 }
 
+/* Undo and Dismiss: two small icons at the toast's end; Undo, its one
+   action, in ink. */
+.icon-button.toast-undo,
 .icon-button.toast-dismiss {
   display: inline-grid;
   flex: none;
@@ -82,12 +85,20 @@
   cursor: pointer;
 }
 
+.icon-button.toast-undo {
+  margin-right: calc(-1 * var(--space-4));
+  color: var(--ink);
+}
+
+.icon-button.toast-undo:hover,
+.icon-button.toast-undo:focus-visible,
 .icon-button.toast-dismiss:hover,
 .icon-button.toast-dismiss:focus-visible {
   background: color-mix(in srgb, var(--ink) 10%, transparent);
   color: var(--ink);
 }
 
+.toast-undo:focus-visible,
 .toast-dismiss:focus-visible {
   outline: 2px solid var(--card-back);
   outline-offset: 1px;

@@ -132,6 +132,11 @@ repository first.
   story between `initial` and `queued`, or every such card under an epic or story that has cards; the detail's tip
   says how many cards each would move. Dragging one of those cards between the two columns does the same. A queued
   empty goal waits for an agent to plan it into stories or tasks.
+- On the board, a queue or unqueue (from the tile's menu, a drag or `Alt+←`/`→`) and a move within a column (a drag,
+  `Alt+↑`/`↓` or the menu's Move up and Move down) toast what happened with an **Undo** icon. Undo takes the change
+  back: the opposite queue call and, for a task, bug or empty goal, the move to where it was, before the card that was
+  below it. The toast stays as long as a notice, and only the newest one offers Undo, so it always takes back the last
+  change; a refused undo toasts why.
 - The Merged column's header has an archive button, "Close all merged cards", while the column has a card. It asks
   first, saying how many cards it will close, then closes every merged card of the repository; their merge records
   stay in each card's activity log. A single merged card closes from its `⋯` menu like any other (see

@@ -106,6 +106,10 @@
 - 卡片的 `⋯` 選單與 card 詳細頁中的 **Queue** 與 **Unqueue**，會將 task、bug 或空的 epic 或 story 在 `initial` 與
   `queued` 之間移動，或移動已有 card 的 epic 或 story 底下所有這樣的 card；詳細頁的說明會指出每個動作將移動幾張 card。
   在這兩欄之間拖放這些 card 效果相同。排入佇列的空目標會等待 agent 將它規劃成 story 或 task。
+- 在看板上排入或移出佇列（從卡片選單、拖放或 `Alt+←`／`→`），以及在同一欄內移動（拖放、`Alt+↑`／`↓` 或選單的上移、下移）
+  後，通知會附上 **復原** 圖示。復原會撤銷這次變更：呼叫相反的佇列動作，task、bug 或空目標還會移回原本的位置（原本
+  在它下方那張 card 之前）。這個通知與 notice 停留一樣久，且只有最新的一個提供復原，因此復原的永遠是最後一次變更；
+  復原被拒絕時會以通知說明原因。
 - Merged 欄中有 card 時，欄標題會出現封存按鈕「Close all merged cards」。它會先詢問並說明將關閉幾張 card，
   再關閉該儲存庫所有 merged card；merge 紀錄仍保留在每張 card 的活動紀錄中。單張 merged card 則和其他 card 一樣
   從 `⋯` 選單關閉（見[生命週期](lifecycle.zh-TW.md#關閉-merged-card)）。

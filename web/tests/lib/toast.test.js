@@ -179,3 +179,32 @@ test("a new region is made when the old one left the page", () => {
   assert.notEqual(region(), first);
   assert.equal(shown().length, 1);
 });
+
+test("a toast with undo offers an Undo icon that closes it and takes the change back", () => {
+  let undone = 0;
+  toast("Card queued", "info", { undo: () => undone++ });
+  const el = shown()[0];
+  const button = el.find("toast-undo");
+  assert.equal(button.tag, "button");
+  assert.equal(button.attrs["aria-label"], "Undo");
+  assert.equal(button.children[0].attrs.class, "icon icon-undo");
+  button.fire("click");
+  assert.equal(undone, 1);
+  assert.equal(el.dataset.leaving, "", "it closes");
+  toast("Card created");
+  assert.equal(shown().at(-1).find("toast-undo"), null, "only with undo");
+});
+
+test("an undo toast stays as long as a notice, and only the newest offers Undo", () => {
+  toast("Moved CO-1", "info", { undo: () => {} });
+  const first = shown()[0];
+  toast("Moved CO-1", "info", { undo: () => {} });
+  assert.equal(first.dataset.leaving, "", "a newer undo closes the older");
+  mock.timers.tick(LEAVE_MS);
+  assert.equal(shown().length, 1);
+  mock.timers.tick(TOAST_MS);
+  assert.equal(shown().length, 1, "still there after TOAST_MS");
+  mock.timers.tick(NOTICE_MS - TOAST_MS);
+  mock.timers.tick(LEAVE_MS);
+  assert.equal(shown().length, 0);
+});

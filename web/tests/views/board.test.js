@@ -46,6 +46,9 @@ import {
   filterMenu,
   isFiltered,
   matchesFilter,
+  placeTarget,
+  undoMove,
+  undoQueue,
   searchBox,
   withSearch,
   searchHits,
@@ -1003,7 +1006,88 @@ test("carry queues the card, then places it at the drop position", async () => {
   ]);
   await carry(ctx, c(ctx, 1), "queue", "queued", { after: k(2) });
   assert.deepEqual(await order("queued"), [2, 1, 3]);
-  assert.deepEqual(toasts, [["Card queued"]]);
+  assert.deepEqual(
+    toasts.map(([text]) => text),
+    ["Card queued"],
+  );
+});
+
+test("placeTarget names the neighbour that puts a card back in its column", () => {
+  const cards = [
+    { key: "A", status: "queued" },
+    { key: "X", status: "initial" },
+    { key: "B", status: "queued" },
+    { key: "C", status: "queued" },
+  ];
+  assert.deepEqual(placeTarget(cards, "A"), { before: "B" });
+  assert.deepEqual(placeTarget(cards, "B"), { before: "C" });
+  assert.deepEqual(placeTarget(cards, "C"), { after: "B" }, "the last");
+  assert.equal(placeTarget(cards, "X"), null, "alone in its column");
+  assert.equal(placeTarget(cards, "nope"), null);
+});
+
+test("a queue's Undo unqueues the card and puts it back in its place", async () => {
+  const { ctx, toasts, order } = carryCtx([
+    [1, "initial"],
+    [2, "initial"],
+    [3, "queued"],
+  ]);
+  const place = placeTarget(
+    await ctx.api.listCards({ repo: "3F9A1B2C" }),
+    k(1),
+  );
+  assert.deepEqual(place, { before: k(2) });
+  await carry({ ...ctx, place }, c(ctx, 1), "queue", "queued", { after: k(3) });
+  assert.deepEqual(await order("queued"), [3, 1]);
+  const [[text, kind, { undo }]] = toasts;
+  assert.equal(text, "Card queued");
+  assert.equal(kind, "info");
+  await undo();
+  assert.deepEqual(await order("queued"), [3]);
+  assert.deepEqual(await order("initial"), [1, 2], "back above 2");
+});
+
+test("undoQueue queues back an unqueued card; a refusal toasts why", async () => {
+  const { ctx, toasts, order } = carryCtx([[1, "queued"]]);
+  const moved = await ctx.api.unqueueCard(k(1));
+  await undoQueue(ctx, c(ctx, 1), "unqueue", null, moved)();
+  assert.deepEqual(await order("queued"), [1]);
+  await undoQueue(ctx, c(ctx, 1), "unqueue", null, moved)();
+  assert.equal(toasts.at(-1)[1], "error", "already queued: refused");
+});
+
+test("an epic's Undo takes back only the cards its unqueue moved", async () => {
+  const { ctx, toasts, order } = carryCtx([
+    [1, "initial", "epic"],
+    [2, "queued"],
+  ]);
+  for (const subject of ["was queued", "stayed initial"])
+    await ctx.api.createCard({
+      repo: "3F9A1B2C",
+      type: "task",
+      subject,
+      parent: k(1),
+    });
+  await ctx.api.queueCard(k(3));
+  const epic = { ...c(ctx, 1), derived: true };
+  await carry(ctx, epic, "unqueue", "initial", null);
+  assert.ok(!(await order("queued")).includes(3));
+  await toasts[0][2].undo();
+  assert.ok((await order("queued")).includes(3), "3 is queued again");
+  assert.ok((await order("initial")).includes(4), "4 stays in initial");
+});
+
+test("undoMove moves a card back; a refusal toasts why", async () => {
+  const { ctx, toasts, order } = carryCtx([
+    [1, "queued"],
+    [2, "queued"],
+  ]);
+  await ctx.api.moveCard(k(1), { after: k(2) });
+  assert.deepEqual(await order("queued"), [2, 1]);
+  await undoMove(ctx, k(1), { before: k(2) })();
+  assert.deepEqual(await order("queued"), [1, 2]);
+  await undoMove(ctx, k(1), { before: "CO-3F9A1B2C-99" })();
+  assert.equal(toasts.at(-1)[1], "error");
 });
 
 test("carry unqueues the card, and keeps its rank with no target", async () => {
@@ -1013,7 +1097,10 @@ test("carry unqueues the card, and keeps its rank with no target", async () => {
   ]);
   await carry(a.ctx, c(a.ctx, 2), "unqueue", "initial", { before: k(1) });
   assert.deepEqual(await a.order("initial"), [2, 1]);
-  assert.deepEqual(a.toasts, [["Card unqueued"]]);
+  assert.deepEqual(
+    a.toasts.map(([text]) => text),
+    ["Card unqueued"],
+  );
 
   const b = carryCtx([[1, "queued"]]);
   await carry(b.ctx, c(b.ctx, 1), "unqueue", "initial", null);
@@ -1068,7 +1155,10 @@ test("carry queues an epic's descendants and leaves the epic's rank alone", asyn
   });
   const epic = { ...c(ctx, 1), derived: true };
   await carry(ctx, epic, "queue", "queued", { after: k(2) });
-  assert.deepEqual(toasts, [["Card queued"]]);
+  assert.deepEqual(
+    toasts.map(([text]) => text),
+    ["Card queued"],
+  );
   assert.ok(!ctx.api.calls.some((x) => x.method === "moveCard"));
   // The epic now reads queued but keeps its rank ahead of 2.
   assert.deepEqual(await order("queued"), [1, 2, 3]);
@@ -1080,7 +1170,10 @@ test("carry queues an empty story and places it like a task", async () => {
     [2, "queued"],
   ]);
   await carry(ctx, c(ctx, 1), "queue", "queued", { after: k(2) });
-  assert.deepEqual(toasts, [["Card queued"]]);
+  assert.deepEqual(
+    toasts.map(([text]) => text),
+    ["Card queued"],
+  );
   assert.deepEqual(await order("queued"), [2, 1]);
 });
 

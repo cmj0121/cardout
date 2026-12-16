@@ -405,6 +405,11 @@ const ICONS = {
     ["rect", { x: 2.25, y: 2.25, width: 11.5, height: 11.5, rx: 2 }],
     ["path", { d: "M5.25 8.25l1.9 1.9 3.6-4", "stroke-linejoin": "round" }],
   ],
+  // Undo: an arrow turning back on itself.
+  undo: [
+    ["path", { d: "M5.5 3.25L2.75 6l2.75 2.75", "stroke-linejoin": "round" }],
+    ["path", { d: "M2.75 6h6.75a3.75 3.75 0 0 1 0 7.5H6.5" }],
+  ],
   // Filter: a funnel.
   filter: [
     [
@@ -599,6 +604,14 @@ const SOLID = {
   epic: { fill: [0] },
   story: { fill: [0], cut: [1] },
   task: { fill: [0], cut: [1] },
+  undo: {
+    fill: [DISC],
+    cut: [
+      ["path", { d: "M6.75 5.25L5 7l1.75 1.75" }],
+      ["path", { d: "M5 7h3.5a1.75 1.75 0 0 1 0 3.5H7.5" }],
+    ],
+    skip: [0, 1],
+  },
   filter: { fill: [0] },
   search: { fill: [0] },
   wait: { fill: [1, 2] },
