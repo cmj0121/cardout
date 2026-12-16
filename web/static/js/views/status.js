@@ -1,6 +1,6 @@
 // The Blocked and Closed views: the cards waiting on a person, grouped by
 // cause, with replies, retries, batch actions and the recent run reports.
-import { clear, h, iconAction } from "../lib/dom.js";
+import { clear, h, iconAction, withTip } from "../lib/dom.js";
 import {
   blockEvent,
   blockSummary,
@@ -362,17 +362,19 @@ export function limitMeta(card, limits = null) {
           : t(`status.limit.${hit.cause}`, { count: hit.count, max: hit.max }),
       ),
     href &&
-      h(
-        "a",
-        {
-          class: "limit-pr",
-          href,
-          title: href,
-          rel: "noopener noreferrer",
-          target: "_blank",
-          draggable: "false",
-        },
-        number ? t("status.prNumber", { number }) : t("status.pr"),
+      withTip(
+        h(
+          "a",
+          {
+            class: "limit-pr",
+            href,
+            rel: "noopener noreferrer",
+            target: "_blank",
+            draggable: "false",
+          },
+          number ? t("status.prNumber", { number }) : t("status.pr"),
+        ),
+        href,
       ),
   );
 }
@@ -408,7 +410,7 @@ export function blockedRow(
           draggable: "false",
         }),
       typeMark(card.type),
-      h("span", { class: "tile-key", title: card.key }, shortKey(card)),
+      withTip(h("span", { class: "tile-key" }, shortKey(card)), card.key),
       h(
         "span",
         {
@@ -417,10 +419,13 @@ export function blockedRow(
         },
         causeLabel(card.blockCause),
       ),
-      h(
-        "time",
-        { class: "blocked-when", datetime: at, title: absoluteTime(at) },
-        t("status.blockedAt", { when: relativeTime(at) }),
+      withTip(
+        h(
+          "time",
+          { class: "blocked-when", datetime: at },
+          t("status.blockedAt", { when: relativeTime(at) }),
+        ),
+        absoluteTime(at),
       ),
     ),
     h(
@@ -1026,10 +1031,9 @@ function stackedReport(rows) {
         h(
           "li",
           { class: "batch-stacked-row", dataset: { key, base } },
-          h(
-            "a",
-            { class: "tile-key", href: `#/card/${key}`, title: key },
-            shortKey(key),
+          withTip(
+            h("a", { class: "tile-key", href: `#/card/${key}` }, shortKey(key)),
+            key,
           ),
           h(
             "span",
@@ -1047,10 +1051,9 @@ function runCard(c) {
   return h(
     "li",
     { class: "run-card", dataset: { outcome: c.outcome } },
-    h(
-      "a",
-      { class: "tile-key", href: `#/card/${c.key}`, title: c.key },
-      shortKey(c.key),
+    withTip(
+      h("a", { class: "tile-key", href: `#/card/${c.key}` }, shortKey(c.key)),
+      c.key,
     ),
     h("span", { class: "run-outcome" }, c.outcome),
     c.reason ? h("span", { class: "run-card-reason" }, c.reason) : null,
@@ -1067,10 +1070,13 @@ export function runReport(run) {
       "p",
       { class: "run-head" },
       h("span", { class: "run-name" }, run.run),
-      h(
-        "time",
-        { class: "run-when", datetime: run.at, title: absoluteTime(run.at) },
-        relativeTime(run.at),
+      withTip(
+        h(
+          "time",
+          { class: "run-when", datetime: run.at },
+          relativeTime(run.at),
+        ),
+        absoluteTime(run.at),
       ),
     ),
     h("p", { class: "run-reason" }, t("runs.reason", { reason: run.reason })),

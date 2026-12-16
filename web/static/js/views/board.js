@@ -12,6 +12,7 @@ import {
   modalFocus,
   setIcon,
   tip,
+  withTip,
 } from "../lib/dom.js";
 import {
   afterCarry,
@@ -622,7 +623,7 @@ function pickBadge(card, pick) {
 }
 
 // The card's agent and model, when set: who may pick it and what it runs on.
-// Each keeps its full text as a title, for a tile that cuts it short.
+// Its tip says both in full, for a tile that cuts them short.
 export function assignMark(card) {
   if (!card.agent && !card.model) return null;
   const tip = [
@@ -631,13 +632,15 @@ export function assignMark(card) {
   ]
     .filter(Boolean)
     .join(t("list.sep"));
-  return h(
-    "span",
-    { class: "assign-mark", role: "img", title: tip, "aria-label": tip },
-    card.agent &&
-      h("code", { class: "assign-agent", title: card.agent }, card.agent),
-    card.model &&
-      h("code", { class: "assign-model", title: card.model }, card.model),
+  return withTip(
+    h(
+      "span",
+      { class: "assign-mark", role: "img", "aria-label": tip },
+      card.agent && h("code", { class: "assign-agent" }, card.agent),
+      card.model && h("code", { class: "assign-model" }, card.model),
+    ),
+    tip,
+    { named: true, fixed: true },
   );
 }
 
@@ -654,11 +657,15 @@ export function routineMark(card) {
   if (!card.routine) return null;
   const round = (card.round ?? 0) + 1;
   const tip = routineText(card);
-  return h(
-    "span",
-    { class: "routine-mark", role: "img", title: tip, "aria-label": tip },
-    h("span", { class: "routine-icon", "aria-hidden": "true" }, "\u21bb"),
-    h("span", { class: "routine-round" }, String(round)),
+  return withTip(
+    h(
+      "span",
+      { class: "routine-mark", role: "img", "aria-label": tip },
+      h("span", { class: "routine-icon", "aria-hidden": "true" }, "\u21bb"),
+      h("span", { class: "routine-round" }, String(round)),
+    ),
+    tip,
+    { named: true, fixed: true },
   );
 }
 
@@ -692,38 +699,45 @@ export function waitMark(card) {
 // enforced it: always shown, with the server's reason as its tip.
 export function hierarchyMark(card) {
   if (!card.hierarchyViolation) return null;
-  return h(
-    "span",
-    {
-      class: "hierarchy-mark",
-      title: card.hierarchyViolation,
-      "aria-label": t("board.misplacedTip", {
-        reason: card.hierarchyViolation,
-      }),
-    },
-    t("board.misplaced"),
+  return withTip(
+    h(
+      "span",
+      {
+        class: "hierarchy-mark",
+        "aria-label": t("board.misplacedTip", {
+          reason: card.hierarchyViolation,
+        }),
+      },
+      t("board.misplaced"),
+    ),
+    card.hierarchyViolation,
+    { named: true, fixed: true },
   );
 }
 
 // The tile's type as its icon alone, named for screen readers and on hover.
 function tileType(card) {
   const name = t("board.typeMark", { type: LABELS[card.type] });
-  return h(
-    "span",
-    {
-      class: `type type-${card.type} tile-type`,
-      role: "img",
-      title: name,
-      "aria-label": name,
-    },
-    icon(card.type),
+  return withTip(
+    h(
+      "span",
+      {
+        class: `type type-${card.type} tile-type`,
+        role: "img",
+        "aria-label": name,
+      },
+      icon(card.type),
+    ),
+    name,
+    { named: true, fixed: true },
   );
 }
 
-// The tile's detail (waits, full key) in a tip that floats beside the tile,
-// so the tile keeps its size on hover and focus. It opens on hover, on
-// keyboard focus of the subject and on a long press.
-export function tileTip(card) {
+// The tile's detail (waits, full key and, on a card that moves, the keys that
+// move it) in a tip that floats beside the tile, so the tile keeps its size on
+// hover and focus. It opens on hover, on keyboard focus of the subject and on a
+// long press.
+export function tileTip(card, movable = false) {
   return h(
     "span",
     {
@@ -733,6 +747,7 @@ export function tileTip(card) {
     },
     waitMark(card),
     h("span", { class: "tile-tip-key" }, card.key),
+    movable && h("span", { class: "tile-tip-keys" }, t("board.keys")),
   );
 }
 
@@ -754,7 +769,6 @@ export function cardFace(card, opts = {}) {
         class: "card-subject",
         href: cardHash(card.key, workspace),
         draggable: "false",
-        title: movable ? t("board.keys") : null,
         "aria-describedby": `tile-tip-${card.key}`,
         "aria-keyshortcuts": movable
           ? "Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight"
@@ -767,13 +781,13 @@ export function cardFace(card, opts = {}) {
       "span",
       { class: "tile-foot" },
       tileType(card),
-      h("span", { class: "tile-key", title: card.key }, shortKey(card)),
+      h("span", { class: "tile-key" }, shortKey(card)),
       routineMark(card),
       assignMark(card),
       pick && pickBadge(card, pick),
       actionsMenu(card, opts),
     ),
-    tileTip(card),
+    tileTip(card, movable),
   );
 }
 

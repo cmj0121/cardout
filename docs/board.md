@@ -27,7 +27,7 @@ repository first.
   `Alt+←`/`Alt+→` moves it to the column beside it when a drop there is allowed (`initial` ⇄ `queued`, for an empty
   epic or story too); a refused move calls nothing and says why. Focus stays on the card, and a screen reader hears
   its new column and place.
-  Hovering the card's subject shows these keys.
+  The tile's tip, open on hover or on focus of its subject, lists these keys.
 - `j` and `k` move focus to the next and previous card, column by column and top to bottom, skipping cards a
   search hides; `Enter` opens the card whose tile holds focus (a focused link or button keeps its own `Enter`). In an
   open card, `c` opens the comment box. A live redraw keeps focus on the same card, and `?` lists every key.
@@ -35,6 +35,9 @@ repository first.
   always shows an accent ring with at least 3:1 contrast on its background. A dialog keeps Tab inside it while open,
   and on close focus returns to the control that opened it. With reduced motion set in the system, nothing on the
   page animates or transitions.
+- The board is icons first: a control, mark or short value names itself in one tooltip, the same everywhere, that
+  opens at once on hover, on a control's keyboard focus and on a long press on a touch screen; the board sets no
+  native browser `title`. A primary action that writes its name out says more in the same tooltip.
 - Every `⋯` menu (a card's actions, More actions and the account menu) is one WAI-ARIA menu button: Enter, Space or
   `↓` opens it on its first item (`↑` on its last), the arrow keys, Home and End move between items, Escape or
   picking an item closes it with focus back on its button, and Tab out of it closes it. A live redraw keeps focus

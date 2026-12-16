@@ -15,7 +15,7 @@ import {
   render,
   repoRows,
 } from "../../static/js/views/overview.js";
-import { settle } from "../support/helpers.js";
+import { ownText, settle, tipOf } from "../support/helpers.js";
 
 // A DOM node with what the overview touches; focus() marks the active one.
 class Node {
@@ -182,7 +182,8 @@ test("the table has a repo column and the seven counts, one row per repo", () =>
   const name = find(row, (n) => n.tag === "th");
   assert.equal(name.attrs.scope, "row");
   assert.equal(name.children[0].attrs.href, `#/board?repo=${A}`);
-  assert.equal(name.textContent, "cmj/cardout");
+  assert.equal(ownText(name.children[0]), "cmj/cardout");
+  assert.equal(tipOf(name.children[0]), "Open the cmj/cardout board");
   const links = byClass(row, "overview-count");
   assert.deepEqual(
     links.map((l) => [l.textContent, l.attrs.href]),

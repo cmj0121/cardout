@@ -78,7 +78,7 @@ import { BOARD_STATUSES, SIDE_STATUSES } from "../../static/js/lib/model.js";
 import { setLocale, t } from "../../static/js/lib/i18n.js";
 import en from "../../static/js/locales/en.js";
 import zhTW from "../../static/js/locales/zh-TW.js";
-import { settle } from "../support/helpers.js";
+import { ownText, settle, tipOf } from "../support/helpers.js";
 
 const repos = [
   { hash: "3F9A1B2C", name: "cmj/cardout" },
@@ -1055,6 +1055,8 @@ const findAll = (node, keep, out = []) => {
   return out;
 };
 const cls = (node) => node.className || node.attrs?.class || "";
+// Whether a node carries class c among others (a tip host adds tip-host).
+const has = (node, c) => cls(node).split(" ").includes(c);
 const badgeOf = (face) =>
   findAll(face, (n) => cls(n) === "pick-badge")[0] ?? null;
 
@@ -1531,7 +1533,7 @@ test("cardFace shows the card's agent and model only when they are set", () => {
     status: "queued",
     subject: "s",
   };
-  const marks = (face) => findAll(face, (n) => cls(n) === "assign-mark");
+  const marks = (face) => findAll(face, (n) => has(n, "assign-mark"));
   assert.equal(marks(cardFace(base)).length, 0);
   assert.equal(
     marks(cardFace({ ...base, agent: null, model: null })).length,
@@ -1540,16 +1542,18 @@ test("cardFace shows the card's agent and model only when they are set", () => {
   assert.equal(assignMark(base), null);
 
   const [both] = marks(cardFace({ ...base, agent: "codex", model: "gpt-5" }));
-  assert.equal(both.attrs.title, "For codex agents, model gpt-5");
+  assert.equal(tipOf(both), "For codex agents, model gpt-5");
   assert.deepEqual(
-    both.children.map((n) => [cls(n), n.children[0].text]),
+    both.children
+      .filter((n) => !has(n, "tip"))
+      .map((n) => [cls(n), n.children[0].text]),
     [
       ["assign-agent", "codex"],
       ["assign-model", "gpt-5"],
     ],
   );
   const [model] = marks(cardFace({ ...base, model: "haiku" }));
-  assert.equal(model.attrs.title, "model haiku");
+  assert.equal(tipOf(model), "model haiku");
   assert.deepEqual(
     findAll(model, (n) => cls(n) === "assign-agent"),
     [],
@@ -1564,12 +1568,12 @@ test("cardFace marks a routine task with ↻ and the round it is on", () => {
     status: "queued",
     subject: "Weekly Dependabot",
   };
-  const marks = (face) => findAll(face, (n) => cls(n) === "routine-mark");
+  const marks = (face) => findAll(face, (n) => has(n, "routine-mark"));
   assert.equal(marks(cardFace(base)).length, 0);
   assert.equal(routineMark({ ...base, routine: false, round: 3 }), null);
 
   const [first] = marks(cardFace({ ...base, routine: true, round: 0 }));
-  assert.equal(first.textContent, "\u21bb1");
+  assert.equal(ownText(first), "\u21bb1");
   assert.equal(
     first.attrs["aria-label"],
     "Routine task, round 1, 0 rounds done",
@@ -1580,9 +1584,9 @@ test("cardFace marks a routine task with ↻ and the round it is on", () => {
     findAll(third, (n) => cls(n) === "routine-round")[0].textContent,
     "3",
   );
-  assert.equal(third.attrs.title, "Routine task, round 3, 2 rounds done");
+  assert.equal(tipOf(third), "Routine task, round 3, 2 rounds done");
   assert.equal(
-    routineMark({ ...base, routine: true, round: 1 }).attrs.title,
+    tipOf(routineMark({ ...base, routine: true, round: 1 })),
     "Routine task, round 2, 1 round done",
   );
 });
@@ -1599,7 +1603,7 @@ test("the routine badge reads in zh-TW", () => {
       routine: true,
       round: 1,
     });
-    assert.equal(mark.attrs.title, "例行任務，第 2 輪、已完成 1 輪");
+    assert.equal(tipOf(mark), "例行任務，第 2 輪、已完成 1 輪");
   } finally {
     setLocale("en");
   }
@@ -1624,13 +1628,13 @@ test("cardFace marks a card misplaced in the hierarchy, with the reason as its t
     status: "initial",
     subject: "s",
   };
-  const marks = (face) => findAll(face, (n) => cls(n) === "hierarchy-mark");
+  const marks = (face) => findAll(face, (n) => has(n, "hierarchy-mark"));
   assert.equal(hierarchyMark(base), null);
   assert.equal(hierarchyMark({ ...base, hierarchyViolation: null }), null);
   assert.equal(marks(cardFace(base)).length, 0);
   const reason = "a task can sit only beneath a story, not beneath an epic";
   const [mark] = marks(cardFace({ ...base, hierarchyViolation: reason }));
-  assert.equal(mark.attrs.title, reason);
+  assert.equal(tipOf(mark), reason);
   assert.equal(mark.children[0].text, "Misplaced in the hierarchy");
   assert.equal(
     mark.attrs["aria-label"],
@@ -1739,6 +1743,19 @@ test("announce writes into one polite live region kept across calls", () => {
 // A full key; a named constant keeps secret scanners quiet.
 const FULL86 = "CO-3F9A1B2C-86";
 
+test("a movable tile's tip names the keys that move it; the subject has no title", () => {
+  faceDocument();
+  const card = { key: FULL86, type: "task", status: "queued", subject: "s" };
+  const keysOf = (face) =>
+    findAll(face, (n) => cls(n) === "tile-tip-keys").map((n) => n.textContent);
+  const moving = cardFace(card, { movable: true });
+  const subject = findAll(moving, (n) => cls(n) === "card-subject")[0];
+  assert.equal(subject.attrs.title, undefined);
+  assert.equal(keysOf(moving).length, 1);
+  assert.match(keysOf(moving)[0], /Alt/);
+  assert.deepEqual(keysOf(cardFace(card)), [], "a fixed card has no keys");
+});
+
 test("a tile shows the short key CO-<ID> and keeps the full key for its link and data", () => {
   faceDocument();
   const face = cardFace({
@@ -1750,7 +1767,11 @@ test("a tile shows the short key CO-<ID> and keeps the full key for its link and
   });
   const key = findAll(face, (n) => cls(n) === "tile-key")[0];
   assert.equal(key.textContent, "CO-86");
-  assert.equal(key.attrs.title, FULL86);
+  assert.equal(key.attrs.title, undefined, "the tile's tip holds the full key");
+  assert.equal(
+    findAll(face, (n) => cls(n) === "tile-tip-key")[0].textContent,
+    FULL86,
+  );
   assert.equal(face.dataset.key, FULL86);
   const link = findAll(face, (n) => cls(n) === "card-subject")[0];
   assert.equal(link.attrs.href, "#/card/CO-3F9A1B2C-86");
@@ -2473,9 +2494,9 @@ test("a tile always shows its type and agent; its waits and full key are in its 
   assert.deepEqual(
     foot.children.map((n) => cls(n)),
     [
-      "type type-task tile-type",
+      "type type-task tile-type tip-host",
       "tile-key",
-      "assign-mark",
+      "assign-mark tip-host",
       "pick-badge",
       "menu-button icon-button tile-menu-button",
       "menu-panel tile-menu",
@@ -2484,15 +2505,16 @@ test("a tile always shows its type and agent; its waits and full key are in its 
   const [type, , assign] = foot.children;
   assert.equal(type.attrs.role, "img");
   assert.equal(type.attrs["aria-label"], "Type: Task");
-  assert.equal(type.attrs.title, "Type: Task");
-  assert.equal(type.textContent, "", "the type shows as its icon only");
+  assert.equal(type.attrs.title, undefined, "no native title");
+  assert.equal(tipOf(type), "Type: Task");
+  assert.equal(ownText(type), "", "the type shows as its icon only");
   assert.equal(findAll(type, (n) => cls(n) === "icon icon-task").length, 1);
   assert.equal(assign.attrs.role, "img");
   assert.equal(assign.attrs["aria-label"], "For codex agents, model gpt-5");
-  assert.deepEqual(
-    assign.children.map((n) => n.attrs.title),
-    ["codex", "gpt-5"],
-    "a truncated agent or model keeps its full text as a title",
+  assert.equal(
+    tipOf(assign),
+    "For codex agents, model gpt-5",
+    "a truncated agent or model keeps its full text in the tip",
   );
 
   const tipEl = face.children[2];

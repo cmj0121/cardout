@@ -156,9 +156,11 @@ body:has(.load-error) {
     visibility 0s linear 120ms;
 }
 
-/* A status's name hosts the tip saying what the status means. */
+/* A status's name hosts the tip saying what the status means, and withTip()
+   (dom.js) makes any element a host in place of a native title. */
 .stage,
-.pile-toggle {
+.pile-toggle,
+.tip-host {
   position: relative;
 }
 
@@ -290,7 +292,8 @@ body:has(.load-error) {
   cursor: default;
 }
 
-/* A page's one call to action: the icon with its name written out. */
+/* A page's one call to action: the icon with its name written out; a hint
+   (.tip-hint) still floats on hover, as any tip. */
 .icon-button-labelled {
   width: auto;
   height: auto;
@@ -301,7 +304,7 @@ body:has(.load-error) {
   font-weight: 600;
 }
 
-.icon-button-labelled > .tip {
+.icon-button-labelled > .tip:not(.tip-hint) {
   position: static;
   translate: none;
   max-width: none;

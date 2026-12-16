@@ -26,7 +26,7 @@ import {
   unblockHash,
 } from "../../static/js/views/status.js";
 import { createBatch } from "../../static/js/views/batch.js";
-import { settle as tick, walker } from "../support/helpers.js";
+import { ownText, settle as tick, tipOf, walker } from "../support/helpers.js";
 
 const ev = (at, kind, extra = {}) => ({
   at,
@@ -201,14 +201,15 @@ test("a run report shows its name, time, reason, text and each card", () => {
   assert.equal(text(find(el, "run-name")[0]), "nightly");
   const [when] = find(el, "run-when");
   assert.equal(when.attrs.datetime, RUN.at);
-  assert.ok(when.attrs.title);
+  assert.equal(when.attrs.title, undefined, "no native title");
+  assert.ok(text(find(when, "tip")[0]));
   assert.equal(text(find(el, "run-reason")[0]), "Ended: backlog empty");
   assert.match(text(find(el, "run-text")[0]), /Two cards worked/);
   const cards = find(el, "run-card");
   assert.deepEqual(
     cards.map((c) => [
       c.dataset.outcome,
-      text(find(c, "tile-key")[0]),
+      ownText(find(c, "tile-key")[0]),
       find(c, "tile-key")[0].attrs.href,
       text(find(c, "run-outcome")[0]),
       find(c, "run-card-reason").map(text).join(""),
@@ -2258,11 +2259,12 @@ test("a limit row with a pr links to it; an unsafe or missing pr shows no link",
       pr.getAttribute("href"),
       "https://github.com/cmj0121/cardout/pull/42",
     );
-    assert.equal(pr.textContent, "PR #42");
+    assert.equal(ownText(pr), "PR #42");
+    assert.equal(tipOf(pr), "https://github.com/cmj0121/cardout/pull/42");
     assert.equal(pr.getAttribute("target"), "_blank");
     assert.equal(pr.getAttribute("rel"), "noopener noreferrer");
     assert.equal(
-      link("https://git.example/merge-requests/7").textContent,
+      ownText(link("https://git.example/merge-requests/7")),
       "Pull request",
     );
     assert.equal(link("javascript:alert(1)"), null);

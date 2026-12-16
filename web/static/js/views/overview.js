@@ -1,6 +1,6 @@
 // Every repository at a glance: one row each with its task and bug counts and
 // its blocked cards, shown only while the server has two or more repos.
-import { clear, h, iconAction, relabel } from "../lib/dom.js";
+import { clear, h, iconAction, relabel, withTip } from "../lib/dom.js";
 import { t } from "../lib/i18n.js";
 import { LABELS, boardHash, loadOrShow, sideHash } from "./board.js";
 import { noReason } from "./status.js";
@@ -147,14 +147,16 @@ export function repoRows(repo, { open = false, onToggle = () => !open } = {}) {
       h(
         "th",
         { class: "overview-name", scope: "row" },
-        h(
-          "a",
-          {
-            href: boardHash({ repo: repo.hash }),
-            title: t("overview.open", { repo: repo.name }),
-            dataset: { focus: `${repo.hash}:name` },
-          },
-          repo.name,
+        withTip(
+          h(
+            "a",
+            {
+              href: boardHash({ repo: repo.hash }),
+              dataset: { focus: `${repo.hash}:name` },
+            },
+            repo.name,
+          ),
+          t("overview.open", { repo: repo.name }),
         ),
       ),
       cells,

@@ -24,13 +24,15 @@
   會顯示該狀態代表什麼、誰會移動 card 與下一步，內容依 [生命週期](lifecycle.zh-TW.md)。螢幕閱讀器會把它讀成名稱的描述。
 - 鍵盤也能做到：focus 在 card 上時，`Alt+↑`／`Alt+↓` 在同一欄內移動，`Alt+←`／`Alt+→` 在拖放允許時移到旁邊的欄
   （`initial` ⇄ `queued`，空的 epic 或 story 亦同）；不允許的移動不會呼叫 API，並提示原因。移動後 focus 仍在該 card，螢幕閱讀器會讀出新的欄與位置。
-  滑過 card 標題即可看到這些快捷鍵。
+  滑過 card 或 focus 在標題上時，tile 的 tooltip 會列出這些快捷鍵。
 - `j`／`k` 依欄位由左至右、欄內由上而下把 focus 移到下一張／上一張 card，略過搜尋隱藏的 card；`Enter` 開啟 focus
   所在的 card（focus 在連結或按鈕上時保留它們自己的 `Enter`）。開啟的 card 內按 `c` 開啟留言框。即時重繪後 focus
   仍在同一張 card，`?` 會列出所有快捷鍵。
 - 每個檢視都能只用鍵盤操作：Tab 與 Shift+Tab 依閱讀順序走到每個控制項，取得 focus 的控制項一律顯示強調色外框，
   與背景的對比至少 3:1。dialog 開啟時 Tab 不會離開 dialog，關閉後 focus 回到開啟它的控制項。系統設定減少動態效果時，
   頁面上沒有任何動畫或轉場。
+- 看板以圖示為主：每個控制項、標記或縮短的值都用同一種 tooltip 說明自己，滑過、控制項取得鍵盤 focus 或在觸控螢幕上
+  長按時立即顯示；看板不使用瀏覽器原生的 `title`。直接寫出名稱的主要按鈕，也用同一種 tooltip 提供更多說明。
 - 每個 `⋯` menu（card 的操作、More actions 與帳號 menu）都是同一個 WAI-ARIA menu button：Enter、Space 或 `↓`
   開啟並停在第一項（`↑` 停在最後一項），方向鍵、Home、End 在項目間移動，Escape 或選擇項目後收合並回到它的按鈕，
   Tab 離開即收合。即時重繪後 focus 仍在按鈕上。

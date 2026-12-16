@@ -653,16 +653,60 @@ export function setIcon(host, name, active) {
 // The one tooltip. Its host shows it on hover and keyboard focus, as long as
 // the tip is the host's direct child (see .tip in css/toolbar.css).
 export function tip(text, attrs = {}) {
-  return h("span", { ...attrs, class: "tip", role: "tooltip" }, text);
+  const { class: extra, ...rest } = attrs;
+  return h(
+    "span",
+    { ...rest, class: extra ? `tip ${extra}` : "tip", role: "tooltip" },
+    text,
+  );
+}
+
+let tipCount = 0;
+
+// A fresh id for a tip that describes its host.
+const nextTipId = () => `tip-${++tipCount}`;
+
+// Hangs the one tooltip on `host` where a native title would go: a title shows
+// late, never on keyboard focus and in the browser's own style, while the tip
+// shows at once on hover, on focus and on a long press, like every other. The
+// tip is hidden from assistive tech: a host whose name already says the text
+// (`named`) needs nothing more, any other is described by it. A `fixed` tip
+// escapes a scrolling column (a board tile). No text, no tip. → host
+export function withTip(host, text, { named = false, fixed = false } = {}) {
+  if (text == null || text === "") return host;
+  const id = named ? null : nextTipId();
+  host.className = host.className ? `${host.className} tip-host` : "tip-host";
+  if (host.dataset) host.dataset.holdTip = "";
+  if (id) {
+    const was = host.getAttribute?.("aria-describedby");
+    host.setAttribute("aria-describedby", was ? `${was} ${id}` : id);
+  }
+  host.append(
+    tip(text, { id, class: fixed ? "tip-fixed" : null, "aria-hidden": "true" }),
+  );
+  return host;
 }
 
 // A labelled icon control. The tip repeats the accessible name (or says
 // more, with `tip`) for sighted hover and focus; it is hidden from assistive
 // tech so the name is read once. It is always the control's last child.
+// A control that writes its name out (.icon-button-labelled) can still say
+// more on hover with `hint`, a tip before it that also describes the control.
 export function iconAction(
   tag,
-  { name, label, tip: text = label, className = "", type, active, ...rest },
+  {
+    name,
+    label,
+    tip: text = label,
+    hint,
+    className = "",
+    type,
+    active,
+    ...rest
+  },
 ) {
+  const hintId = hint ? nextTipId() : null;
+  const described = [rest["aria-describedby"], hintId].filter(Boolean);
   return h(
     tag,
     {
@@ -670,8 +714,10 @@ export function iconAction(
       ...(tag === "button" ? { type: type ?? "button" } : {}),
       class: className ? `icon-button ${className}` : "icon-button",
       "aria-label": label,
+      "aria-describedby": described.length ? described.join(" ") : null,
     },
     icon(name, { active }),
+    hint && tip(hint, { id: hintId, class: "tip-hint", "aria-hidden": "true" }),
     tip(text, { "aria-hidden": "true" }),
   );
 }

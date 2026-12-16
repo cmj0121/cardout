@@ -18,7 +18,7 @@ import {
   sourceForm,
   tokenForm,
 } from "../../static/js/views/repo-form.js";
-import { settle, walker } from "../support/helpers.js";
+import { ownText, settle, tipOf, walker } from "../support/helpers.js";
 
 class FakeNode {
   constructor(tag) {
@@ -303,8 +303,9 @@ test("readState names each read status; the board flags only stuck repos", () =>
   );
   assert.equal(link.tag, "a");
   assert.equal(link.attrs.href, "#/x");
-  assert.equal(link.attrs.title, "auth: 401");
-  assert.equal(link.className, "read-badge read-alarm");
+  assert.equal(link.attrs.title, undefined, "no native title");
+  assert.equal(tipOf(link), "auth: 401");
+  assert.equal(link.className, "read-badge read-alarm tip-host");
   assert.equal(readBadge(at("ok")).tag, "span");
 });
 

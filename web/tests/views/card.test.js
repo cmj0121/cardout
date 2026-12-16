@@ -43,7 +43,7 @@ import {
   withNextStep,
 } from "../../static/js/views/card.js";
 import { installDom } from "../support/fake-dom.js";
-import { settle } from "../support/helpers.js";
+import { ownText, settle, tipOf } from "../support/helpers.js";
 
 const claude = { kind: "agent", name: "claude-code" };
 
@@ -1093,7 +1093,10 @@ test("every action sits side by side in the toolbar, named and with a matching t
       ["queue"],
     );
     assert.match(items[6].className, /icon-button-labelled card-next/);
-    assert.match(items[6].attrs.title, /Agents can pick it/);
+    assert.equal(items[6].attrs.title, undefined, "no native title");
+    const hint = first(items[6], (n) => /tip-hint/.test(n.className ?? ""));
+    assert.match(text(hint), /Agents can pick it/);
+    assert.equal(items[6].attrs["aria-describedby"], hint.attrs.id);
     items[5].dispatch("click");
     assert.deepEqual(ran, ["close"]);
   }));
@@ -1645,12 +1648,18 @@ test("detail and a nested mini card mark a card misplaced in the hierarchy", () 
     const reason = "a story may not sit beneath a task";
     const card = { ...base, type: "story", hierarchyViolation: reason };
     const el = detail(card);
-    const mark = first(el, (n) => n.className === "hierarchy-mark");
-    assert.equal(text(mark), "Misplaced in the hierarchy");
-    assert.equal(mark.attrs.title, reason);
+    const mark = first(el, (n) => n.className === "hierarchy-mark tip-host");
+    assert.equal(ownText(mark), "Misplaced in the hierarchy");
+    assert.equal(mark.attrs.title, undefined, "no native title");
+    assert.equal(
+      text(first(mark, (n) => /^tip\b/.test(n.className ?? ""))),
+      reason,
+    );
     const row = first(el, (n) => n.className === "hierarchy-reason");
     assert.equal(text(row), reason);
-    assert.ok(first(miniCard(card), (n) => n.className === "hierarchy-mark"));
+    assert.ok(
+      first(miniCard(card), (n) => n.className === "hierarchy-mark tip-host"),
+    );
     const fine = { ...base, hierarchyViolation: null };
     assert.equal(
       first(detail(fine), (n) => /hierarchy/.test(n.className ?? "")),
@@ -1813,7 +1822,9 @@ test("detail and a nested mini card show a routine task's round", () =>
     const row = first(detail(card), (n) => n.className === "routine-text");
     assert.equal(text(row), "Routine task, round 2, 1 round done");
     assert.equal(
-      text(first(miniCard(card), (n) => n.className === "routine-mark")),
+      ownText(
+        first(miniCard(card), (n) => n.className === "routine-mark tip-host"),
+      ),
       "↻2",
     );
     assert.equal(

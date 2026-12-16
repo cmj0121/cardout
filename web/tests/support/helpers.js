@@ -39,3 +39,17 @@ export function fakeDocument(state = "visible") {
     },
   };
 }
+
+// Whether a fake node is the one tooltip (a .tip), whatever its node class.
+const isTip = (n) =>
+  /(^| )tip( |$)/.test(n?.className || n?.attrs?.class || "");
+
+// The text of the tip withTip() hung on `host` (dom.js), or undefined.
+export const tipOf = (host) => (host?.children ?? []).find(isTip)?.textContent;
+
+// A host's own text, without the tip it carries.
+export const ownText = (host) =>
+  (host?.children ?? [])
+    .filter((c) => !isTip(c))
+    .map((c) => c.textContent ?? c.text ?? "")
+    .join("");

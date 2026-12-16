@@ -11,6 +11,7 @@ import {
   modalFocus,
   relabel,
   setBusy,
+  withTip,
 } from "../lib/dom.js";
 import { agentLogo } from "../lib/agents.js";
 import { markdown, safeHref } from "../lib/markdown.js";
@@ -422,11 +423,14 @@ export function issueField(issue) {
 function statusValue(card) {
   const tipId = `stage-tip-${card.key}`;
   if (!card.derived) return status(card.status, tipId);
-  return h(
-    "span",
-    { class: "status-derived", title: derivedTip() },
-    status(card.status, tipId),
-    h("span", { class: "derived-note" }, t("card.derived")),
+  return withTip(
+    h(
+      "span",
+      { class: "status-derived" },
+      status(card.status, tipId),
+      h("span", { class: "derived-note" }, t("card.derived")),
+    ),
+    derivedTip(),
   );
 }
 
@@ -633,16 +637,15 @@ export function miniCard(card) {
       { class: "card-foot" },
       typeMark(card.type),
       pick &&
-        h(
-          "span",
-          {
-            class: "pick-mark",
-            role: "img",
-            "aria-label": pickTip(pick),
-            title: pickTip(pick),
-          },
-          icon("picked"),
-          agentLogo(pick.agent),
+        withTip(
+          h(
+            "span",
+            { class: "pick-mark", role: "img", "aria-label": pickTip(pick) },
+            icon("picked"),
+            agentLogo(pick.agent),
+          ),
+          pickTip(pick),
+          { named: true },
         ),
       status(card.status, `stage-tip-mini-${card.key}`),
     ),
@@ -802,9 +805,9 @@ export function actionBar(list, onAct) {
       iconAction("button", {
         name: a.icon,
         label: a.label,
-        // The next step shows its name; its longer tip moves to a title.
+        // The next step shows its name; its longer tip moves to a hint.
         tip: a.primary ? a.label : a.tip,
-        title: a.primary && a.tip ? a.tip : null,
+        hint: a.primary && a.tip ? a.tip : null,
         className: a.primary
           ? "icon-button-primary icon-button-labelled card-next"
           : "",

@@ -1,7 +1,7 @@
 // A repo's source: the register, source and token forms, how the server's last
 // read went, and the notice that asks for a sign-in or a new token.
 import { signInURL } from "../lib/auth.js";
-import { errorLine, h, iconAction, setBusy } from "../lib/dom.js";
+import { errorLine, h, iconAction, setBusy, withTip } from "../lib/dom.js";
 import { parseRepoURL } from "../lib/repourl.js";
 import { sentence, trackDirty } from "./create.js";
 import { t } from "../lib/i18n.js";
@@ -44,10 +44,13 @@ export function readState(repo) {
 // With href the badge links to where the problem is fixed (the board's use).
 export function readBadge(repo, href) {
   const s = readState(repo);
-  return h(
-    href ? "a" : "span",
-    { class: `read-badge read-${s.tone}`, href, title: s.detail },
-    s.label,
+  return withTip(
+    h(
+      href ? "a" : "span",
+      { class: `read-badge read-${s.tone}`, href },
+      s.label,
+    ),
+    s.detail,
   );
 }
 
