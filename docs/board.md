@@ -19,7 +19,8 @@ repository first.
   as kanban columns in one row; `merged` folds its cards by default (the header shows "N cards hidden", click to
   unfold). On a laptop-wide screen the six columns share the width, so `merged` is in view; below that the board
   scrolls sideways. Filter by type (a pressed type chip is raised, one let go of fades), and drag a card to reorder
-  it within its column.
+  it within its column: a grip of dots at a movable tile's left edge, shown on hover and focus (faintly always on a
+  touch screen), marks it as one to pick up, and its tooltip names the keys that move it too.
 - Every status name explains itself on hover or keyboard focus: each column header, a card's status tag and the
   Blocked and Closed views' titles show what the status means, who moves the card on and what comes next, as
   described in [Lifecycle](lifecycle.md). A screen reader reads it as the name's description.

@@ -2124,6 +2124,23 @@ test("a movable tile's tip names the keys that move it; the subject has no title
   assert.deepEqual(keysOf(cardFace(card)), [], "a fixed card has no keys");
 });
 
+test("a movable tile carries a grip that shows where to drag it; a fixed one has none", () => {
+  faceDocument();
+  const card = { key: FULL86, type: "task", status: "queued", subject: "s" };
+  const grips = (face) => findAll(face, (n) => has(n, "tile-grip"));
+  const [grip] = grips(cardFace(card, { movable: true }));
+  assert.equal(
+    grip.attrs["aria-hidden"],
+    "true",
+    "the keys are named elsewhere",
+  );
+  assert.equal(findAll(grip, (n) => cls(n) === "icon icon-grip").length, 1);
+  assert.match(tipOf(grip), /^Drag to move the card/);
+  const [tipEl] = findAll(grip, (n) => has(n, "tip"));
+  assert.ok(has(tipEl, "tip-fixed"));
+  assert.deepEqual(grips(cardFace(card)), []);
+});
+
 test("a tile shows the short key CO-<ID> and keeps the full key for its link and data", () => {
   faceDocument();
   const face = cardFace({

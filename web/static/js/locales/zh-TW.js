@@ -301,6 +301,7 @@ export default {
   "board.closeMerged.confirm.other": "關閉 {n} 張卡片",
   "board.closeMerged.done.one": "卡片已關閉",
   "board.closeMerged.done.other": "已關閉 {n} 張卡片",
+  "board.grip": "拖曳以移動卡片；也可用 Alt 加方向鍵移動",
   "board.keys": "Alt+↑／↓ 在同一欄內移動；Alt+←／→ 移到旁邊的欄",
   "board.place": "{column}，第 {n} 張，共 {count} 張",
   "board.cross.refused": "這張卡片不能移到 {column}",

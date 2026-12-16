@@ -405,6 +405,15 @@ const ICONS = {
     ["rect", { x: 2.25, y: 2.25, width: 11.5, height: 11.5, rx: 2 }],
     ["path", { d: "M5.25 8.25l1.9 1.9 3.6-4", "stroke-linejoin": "round" }],
   ],
+  // Grip: two columns of three dots, a handle to drag by.
+  grip: [
+    ["circle", { cx: 6, cy: 4, r: 1, fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: 10, cy: 4, r: 1, fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: 6, cy: 8, r: 1, fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: 10, cy: 8, r: 1, fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: 6, cy: 12, r: 1, fill: "currentColor", stroke: "none" }],
+    ["circle", { cx: 10, cy: 12, r: 1, fill: "currentColor", stroke: "none" }],
+  ],
   // Undo: an arrow turning back on itself.
   undo: [
     ["path", { d: "M5.5 3.25L2.75 6l2.75 2.75", "stroke-linejoin": "round" }],
@@ -604,6 +613,7 @@ const SOLID = {
   epic: { fill: [0] },
   story: { fill: [0], cut: [1] },
   task: { fill: [0], cut: [1] },
+  grip: { fill: [0, 1, 2, 3, 4, 5] },
   undo: {
     fill: [DISC],
     cut: [

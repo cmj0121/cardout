@@ -954,6 +954,17 @@ export function parentMark(card, parentOf = () => null, workspace = null) {
   );
 }
 
+// A movable tile's handle: dots at its left edge that show on hover and
+// focus, saying the card drags (and which keys move it). The whole tile drags;
+// the grip only shows where to take it. Screen readers have the keys already.
+export function gripMark() {
+  return withTip(
+    h("span", { class: "tile-grip", "aria-hidden": "true" }, icon("grip")),
+    t("board.grip"),
+    { named: true, fixed: true },
+  );
+}
+
 // The tile's type as its icon alone, named for screen readers and on hover.
 function tileType(card) {
   const name = t("board.typeMark", { type: LABELS[card.type] });
@@ -1037,6 +1048,7 @@ export function cardFace(card, opts = {}) {
       actionsMenu(card, opts),
     ),
     tileTip(card, movable),
+    movable && gripMark(),
   );
 }
 

@@ -308,6 +308,7 @@ export default {
   "board.closeMerged.confirm.other": "Close {n} cards",
   "board.closeMerged.done.one": "Card closed",
   "board.closeMerged.done.other": "{n} cards closed",
+  "board.grip": "Drag to move the card; Alt and the arrow keys move it too",
   "board.keys":
     "Alt+↑/↓ moves the card within its column; Alt+←/→ moves it to the column beside it",
   "board.place": "{column}, card {n} of {count}",
