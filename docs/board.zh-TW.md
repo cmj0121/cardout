@@ -63,7 +63,8 @@
   類型圖示（以上層的顏色），tooltip 列出上層的類型、key 與標題，點擊即開啟上層 card；
   依賴其他 card 的 card 會顯示沙漏圖示（依賴多張時附上數量），直到該 card 通過或 merged：
   tooltip 逐一列出「Waiting on `CO-<ID>`」；其中一張既沒通過也沒 merged 就被關閉時，圖示轉為紅色並顯示「… was closed」，
-  表示這張 card 不會被派工。
+  表示這張 card 不會被派工。底下（任何層級）有被 block 的 card 的 epic 或 story 會以紅色顯示其數量：tooltip 與 Blocked
+  連結一樣列出每張的 key、原因與說明，點擊即開啟 Blocked 檢視。
 - 看板、card modal、活動紀錄與各個小視窗以簡寫 `CO-<ID>` 顯示 card（`CO-3F9A1B2C-86` 顯示為 `CO-86`）；
   網址仍使用完整 key，modal 會顯示完整 key 並附複製按鈕。`#/card/CO-<ID>` 會在 `?repo=` 指定的 repo、
   否則在你來自的看板的 repo、再否則在唯一有該 ID 的 repo 中開啟該 card，並導向完整 key 的網址；完整 key 的網址照常可用。

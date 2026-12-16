@@ -817,9 +817,16 @@ export function tileTip(card, movable = false) {
 
 // A tile shows its subject, type, short key, parent, agent and model, pick
 // badge and menu, always the same; the rest is in its tip (tileTip).
-// opts.parentOf(key) finds the parent card (see parentMark).
+// opts.parentOf(key) finds the parent card (see parentMark); an epic or story
+// shows opts.blockedBelow(key), its blocked cards, linking to opts.blockedHref.
 export function cardFace(card, opts = {}) {
-  const { movable = false, workspace = null, parentOf } = opts;
+  const {
+    movable = false,
+    workspace = null,
+    parentOf,
+    blockedBelow,
+    blockedHref,
+  } = opts;
   const pick = activePick(card);
   return h(
     "li",
@@ -849,6 +856,7 @@ export function cardFace(card, opts = {}) {
       h("span", { class: "tile-key" }, shortKey(card)),
       parentMark(card, parentOf, workspace),
       waitBadge(card),
+      blockedBadge(blockedBelow?.(card.key), blockedHref),
       routineMark(card),
       assignMark(card),
       pick && pickBadge(card, pick),
@@ -867,26 +875,54 @@ export const SIDE_TIP_MAX = 8;
 // The Blocked link's tip: a line per blocked card with its key, the cause's
 // label and the one-line summary of why.
 export function blockedTip(blocked, id) {
-  const shown = blocked.slice(0, SIDE_TIP_MAX);
-  const rest = blocked.length - shown.length;
-  const el = tip(
-    [
-      shown.map((c) =>
-        h(
-          "span",
-          { class: "side-tip-line", dataset: { key: c.key } },
-          h("span", { class: "side-tip-key" }, shortKey(c)),
-          " ",
-          blockTipBody(c),
-        ),
-      ),
-      rest > 0 &&
-        h("span", { class: "side-tip-more" }, t("status.more", { n: rest })),
-    ],
-    { id, "aria-hidden": "true" },
-  );
+  const el = tip(blockedLines(blocked), { id, "aria-hidden": "true" });
   el.className = "tip side-tip";
   return el;
+}
+
+// A line per blocked card, its key, cause and why, up to SIDE_TIP_MAX; the
+// rest are counted.
+export function blockedLines(blocked) {
+  const shown = blocked.slice(0, SIDE_TIP_MAX);
+  const rest = blocked.length - shown.length;
+  return [
+    shown.map((c) =>
+      h(
+        "span",
+        { class: "side-tip-line", dataset: { key: c.key } },
+        h("span", { class: "side-tip-key" }, shortKey(c)),
+        " ",
+        blockTipBody(c),
+      ),
+    ),
+    rest > 0 &&
+      h("span", { class: "side-tip-more" }, t("status.more", { n: rest })),
+  ];
+}
+
+// An epic's or story's blocked cards below it, which leave the columns: a red
+// count on its tile, a link to the Blocked view, their reasons in its tip.
+export function blockedBadge(blocked, href) {
+  if (!blocked?.length) return null;
+  return withTip(
+    h(
+      "a",
+      {
+        class: "blocked-badge",
+        href,
+        draggable: "false",
+        "aria-label": tn("board.blockedBelow", blocked.length),
+      },
+      icon("blocked"),
+      h(
+        "span",
+        { class: "blocked-count", "aria-hidden": "true" },
+        String(blocked.length),
+      ),
+    ),
+    blockedLines(blocked),
+    { fixed: true, tipClass: "side-tip" },
+  );
 }
 
 // blocked: the blocked cards, whose reasons the Blocked link shows on hover,
@@ -1180,6 +1216,8 @@ export function pile(
     single,
     workspace = null,
     parentOf,
+    blockedBelow,
+    blockedHref,
   },
 ) {
   const id = `pile-${status}`;
@@ -1203,6 +1241,8 @@ export function pile(
         onRun,
         workspace,
         parentOf,
+        blockedBelow,
+        blockedHref,
       }),
     ),
   );
@@ -1613,6 +1653,9 @@ export function render(root, ctx) {
     const below = nestedUnder(all);
     const byKey = new Map(all.map((c) => [c.key, c]));
     const parentOf = (key) => byKey.get(key);
+    const blockedBelow = (key) =>
+      below(key).filter((c) => c.status === "blocked");
+    const blockedHref = sideHash("blocked", f, workspace);
     const total = all.filter((c) => BOARD_STATUSES.includes(c.status)).length;
     const board = h(
       "main",
@@ -1630,6 +1673,8 @@ export function render(root, ctx) {
             single,
             workspace,
             parentOf,
+            blockedBelow,
+            blockedHref,
           },
         ),
       ),

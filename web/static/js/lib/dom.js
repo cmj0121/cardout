@@ -701,8 +701,13 @@ const nextTipId = () => `tip-${++tipCount}`;
 // shows at once on hover, on focus and on a long press, like every other. The
 // tip is hidden from assistive tech: a host whose name already says the text
 // (`named`) needs nothing more, any other is described by it. A `fixed` tip
-// escapes a scrolling column (a board tile). No text, no tip. → host
-export function withTip(host, text, { named = false, fixed = false } = {}) {
+// escapes a scrolling column (a board tile); `tipClass` styles the tip (a
+// list of lines, say). No text, no tip. → host
+export function withTip(
+  host,
+  text,
+  { named = false, fixed = false, tipClass = "" } = {},
+) {
   if (text == null || text === "") return host;
   const id = named ? null : nextTipId();
   host.className = host.className ? `${host.className} tip-host` : "tip-host";
@@ -712,7 +717,11 @@ export function withTip(host, text, { named = false, fixed = false } = {}) {
     host.setAttribute("aria-describedby", was ? `${was} ${id}` : id);
   }
   host.append(
-    tip(text, { id, class: fixed ? "tip-fixed" : null, "aria-hidden": "true" }),
+    tip(text, {
+      id,
+      class: [fixed && "tip-fixed", tipClass].filter(Boolean).join(" ") || null,
+      "aria-hidden": "true",
+    }),
   );
   return host;
 }

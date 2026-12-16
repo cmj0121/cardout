@@ -442,6 +442,12 @@ test("withTip hangs the one tooltip on a host in place of a native title", () =>
   withTip(described, "more");
   assert.match(described.attrs["aria-describedby"], /^other tip-\d+$/);
 
+  const lines = withTip(h("a"), ["one", "two"], {
+    fixed: true,
+    tipClass: "side-tip",
+  });
+  assert.equal(lines.children[0].className, "tip tip-fixed side-tip");
+
   for (const empty of [null, undefined, ""]) {
     const bare = h("span", {}, "x");
     assert.equal(withTip(bare, empty), bare);

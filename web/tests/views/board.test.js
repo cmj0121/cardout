@@ -75,6 +75,7 @@ import {
   stageTip,
   toggleFilter,
   typeMark,
+  blockedBadge,
 } from "../../static/js/views/board.js";
 import { BOARD_STATUSES, SIDE_STATUSES } from "../../static/js/lib/model.js";
 import { setLocale, t } from "../../static/js/lib/i18n.js";
@@ -2807,6 +2808,81 @@ test("a search that misses veils the columns under Clear filter and the count, w
   } finally {
     b.done();
   }
+});
+
+test("blockedBadge counts an epic's blocked cards in red, links to Blocked and lists why", () => {
+  const { uninstall } = installDom();
+  try {
+    const href = "#/status/blocked?repo=3F9A1B2C";
+    assert.equal(blockedBadge([], href), null);
+    assert.equal(blockedBadge(undefined, href), null);
+    const blocked = [1, 2].map((i) => ({
+      key: `CO-3F9A1B2C-${i}`,
+      status: "blocked",
+      blockCause: "question",
+      lastBlock: { at: "2026-11-23T09:00:00Z", text: `Why ${i}?` },
+    }));
+    const badge = blockedBadge(blocked, href);
+    assert.equal(badge.tag, "a");
+    assert.equal(badge.className, "blocked-badge tip-host");
+    assert.equal(badge.getAttribute("href"), href);
+    assert.equal(badge.getAttribute("draggable"), "false");
+    assert.equal(badge.getAttribute("aria-label"), "2 blocked cards below");
+    assert.equal(badge.children[0].attrs.class, "icon icon-blocked");
+    assert.equal(badge.querySelector(".blocked-count").textContent, "2");
+    const tipEl = badge.querySelector(".tip");
+    assert.equal(tipEl.className, "tip tip-fixed side-tip");
+    assert.equal(
+      badge.getAttribute("aria-describedby"),
+      tipEl.id,
+      "the reasons describe the link",
+    );
+    assert.deepEqual(
+      tipEl.querySelectorAll(".side-tip-line").map((l) => l.textContent),
+      ["CO-1 Question for a human Why 1?", "CO-2 Question for a human Why 2?"],
+    );
+    assert.equal(
+      blockedBadge(blocked.slice(0, 1), href).getAttribute("aria-label"),
+      "1 blocked card below",
+    );
+  } finally {
+    uninstall();
+  }
+});
+
+test("an epic's tile shows the blocked badge for the blocked cards nested under it", () => {
+  faceDocument();
+  const epic = {
+    key: "CO-3F9A1B2C-1",
+    type: "epic",
+    status: "processing",
+    subject: "e",
+  };
+  const story = {
+    ...epic,
+    key: "CO-3F9A1B2C-2",
+    type: "story",
+    parent: epic.key,
+  };
+  const stuck = {
+    key: "CO-3F9A1B2C-3",
+    type: "task",
+    status: "blocked",
+    subject: "t",
+    parent: story.key,
+    blockCause: "question",
+  };
+  const below = nestedUnder([epic, story, stuck]);
+  const blockedBelow = (key) =>
+    below(key).filter((c) => c.status === "blocked");
+  const opts = { blockedBelow, blockedHref: "#/status/blocked?repo=3F9A1B2C" };
+  const badges = (face) => findAll(face, (n) => has(n, "blocked-badge"));
+  const [badge] = badges(cardFace(epic, opts));
+  assert.equal(badge.attrs.href, "#/status/blocked?repo=3F9A1B2C");
+  assert.equal(badge.attrs["aria-label"], "1 blocked card below");
+  assert.equal(badges(cardFace(story, opts)).length, 1, "at any depth");
+  assert.equal(badges(cardFace(stuck, opts)).length, 0);
+  assert.equal(badges(cardFace(epic)).length, 0, "nothing to look up");
 });
 
 test("the Blocked link lists each blocked card's key, cause and summary on hover", () => {

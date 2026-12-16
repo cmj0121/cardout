@@ -94,6 +94,31 @@
   font-weight: 600;
 }
 
+/* An epic's or story's blocked cards below it: a red count linking to the
+   Blocked view, their reasons in its tip. */
+.blocked-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-1);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--alarm);
+  text-decoration: none;
+}
+
+.blocked-badge:hover {
+  background: var(--panel);
+}
+
+.blocked-badge .icon {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+}
+
 /* The parent: its type's icon in its colour, a link to it. */
 .tile-parent {
   display: inline-flex;
