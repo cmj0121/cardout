@@ -26,7 +26,7 @@ import {
   unblockHash,
 } from "../../static/js/views/status.js";
 import { createBatch } from "../../static/js/views/batch.js";
-import { readStatic } from "../support/sources.js";
+import { readModules } from "../support/sources.js";
 import { ownText, settle as tick, tipOf, walker } from "../support/helpers.js";
 
 const ev = (at, kind, extra = {}) => ({
@@ -2776,11 +2776,28 @@ test("only one in-place form is open on the page across both groups", () => {
   }
 });
 
-test("the Blocked view and the card toolbar write no button's name out: icons named in tips", () => {
-  for (const path of ["js/views/status.js", "js/views/card.js"])
-    assert.doesNotMatch(
-      readStatic(path),
-      /icon-button-labelled/,
-      `${path} writes a button's name out`,
-    );
+// The buttons that still write their name out: a form's commit (create,
+// invite, save, rename, delete, confirm) and the one call to action of a
+// notice or an empty place (sign in, add a token, link the app, add a card,
+// clear the filter), where the words say what pressing it does. Every other
+// button is an icon named in its tip.
+const LABELLED = {
+  "js/views/admin-users.js": 2, // the confirmation's submit, danger or not
+  "js/views/admin.js": 1, // Save plan
+  "js/views/board.js": 2, // Clear filter, Add card
+  "js/views/create.js": 1, // Deal the card
+  "js/views/github-app.js": 1, // Install the app
+  "js/views/members.js": 1, // Invite
+  "js/views/repo-form.js": 4, // sign in, sign in again, add a token, link the app
+  "js/views/settings.js": 2, // Rename, Delete
+  "js/views/signin.js": 1, // Sign in with GitHub
+  "js/views/tokens.js": 1, // Create token
+  "js/views/workspace-import.js": 1, // Import
+};
+
+test("only a form's commit or a notice's call to action writes its name out", () => {
+  for (const [path, text] of readModules("js/views/")) {
+    const n = text.match(/icon-button-labelled/g)?.length ?? 0;
+    assert.equal(n, LABELLED[path] ?? 0, `${path} writes a button's name out`);
+  }
 });

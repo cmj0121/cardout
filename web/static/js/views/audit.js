@@ -77,7 +77,6 @@ export function pagedList({
     iconAction("button", {
       name: "retry",
       label: t("common.retry"),
-      className: "icon-button-labelled",
       onClick: () => page(null),
     }),
   );
@@ -85,7 +84,6 @@ export function pagedList({
   const more = iconAction("button", {
     name: "down",
     label: t("audit.more"),
-    className: "icon-button-labelled",
     hidden: true,
     onClick: () => page(next),
   });

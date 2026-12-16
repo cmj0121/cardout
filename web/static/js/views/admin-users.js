@@ -222,9 +222,7 @@ export function usersSection({
       const b = iconAction("button", {
         name: ACTIONS[action].icon,
         label: t(`admin.users.${action}`, { login }),
-        className: ACTIONS[action].danger
-          ? "icon-button-labelled admin-user-danger"
-          : "icon-button-labelled",
+        className: ACTIONS[action].danger ? "admin-user-danger" : "",
         dataset: { action },
         onClick: () => ask(action, user, b),
       });
@@ -373,7 +371,6 @@ export function confirmDialog(
   const cancel = iconAction("button", {
     name: "close",
     label: t("common.cancel"),
-    className: "icon-button-labelled",
     onClick: () => dialog.close(),
   });
   // While run() is in flight the question stays: Cancel is disabled and Escape refused.

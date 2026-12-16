@@ -14,7 +14,6 @@ export function workspaceExportSection({ api, toast, save = downloadBlob }) {
   const button = iconAction("button", {
     name: "download",
     label: t("wsExport.button"),
-    className: "icon-button-labelled",
     onClick: () => run(),
   });
 

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { parse } from "../../static/js/lib/router.js";
 import {
   NAV_VIEWS,
+  REPO_VIEWS,
   createNavbar,
   currentView,
   foldActions,
@@ -449,19 +450,58 @@ test("New card works on every view and only moves to the board from it", async (
   nav.stop();
 });
 
-test("with no repository the picker hides and New card is disabled", async () => {
-  const { nav, show, opened } = setup({ repos: [] });
+test("with no repository the picker hides and what needs one is off, the board the way in", async () => {
+  const { nav, show, opened, api } = setup({ repos: [] });
   await show("#/board");
   const picker = nav.el.children.find((n) => n.className === "repo-picker");
   assert.equal(picker.hidden, true);
-  const neu = walk(nav.el).find((n) => n.attrs["aria-label"] === "New card");
+  const neu = walk(nav.el).find(
+    (n) => n.attrs["aria-label"] === "New card: add a repository first",
+  );
   assert.equal(neu.attrs["aria-disabled"], "true");
+  assert.equal(
+    neu.children.at(-1).textContent,
+    "New card: add a repository first",
+  );
+  const view = (name) => walk(nav.el).find((n) => n.dataset?.view === name);
+  for (const name of REPO_VIEWS) {
+    const link = view(name);
+    assert.equal(link.attrs["aria-disabled"], "true", name);
+    let refused = 0;
+    link.listeners.click({
+      currentTarget: link,
+      preventDefault: () => refused++,
+    });
+    assert.equal(refused, 1, `${name} leads nowhere`);
+    assert.match(link.attrs["aria-label"], /: add a repository first$/);
+  }
+  assert.equal(view("board").attrs["aria-disabled"], undefined);
+  assert.equal(view("board").attrs.href, "#/board");
   neu.listeners.click();
   assert.equal(opened.length, 0);
   assert.equal(
     walk(nav.el).some((n) => /check-badge/.test(n.className)),
     false,
   );
+
+  // The first repository added: each control is back on, as a plain link.
+  api.repos = [REPOS[0]];
+  api.change();
+  await settle();
+  for (const name of REPO_VIEWS) {
+    const link = view(name);
+    assert.equal(link.attrs["aria-disabled"], undefined, name);
+    assert.match(link.attrs.href, /repo=3F9A1B2C/, name);
+    let refused = 0;
+    link.listeners.click({
+      currentTarget: link,
+      preventDefault: () => refused++,
+    });
+    assert.equal(refused, 0, `${name} goes there again`);
+  }
+  assert.equal(view("closed").attrs["aria-label"], "Closed");
+  const back = walk(nav.el).find((n) => n.attrs["aria-label"] === "New card");
+  assert.equal(back.attrs["aria-disabled"], undefined);
   nav.stop();
 });
 
