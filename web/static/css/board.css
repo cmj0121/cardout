@@ -353,12 +353,17 @@ body:has(.board) #app,
   min-height: 0;
 }
 
+/* Each child names its column too: with only a row, auto-placement would
+   put it beside the notice slot, which fills column 1, and squeeze the slot
+   to nothing in a column of its own. */
 .board-stage > .column-picker {
   grid-row: 1;
+  grid-column: 1;
 }
 
 .board-stage > .board {
   grid-row: 2;
+  grid-column: 1;
 }
 
 /* The slot holds the floating notice over the columns (empty when there

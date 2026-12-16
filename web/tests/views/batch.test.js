@@ -170,7 +170,7 @@ test("the results list names each card, its outcome and why it failed", () => {
         .textContent.startsWith("1 done, 1 failed"),
       true,
     );
-    const rows = el.querySelectorAll(".batch-result");
+    const rows = [...el.querySelectorAll(".batch-result")];
     assert.deepEqual(
       rows.map((r) => [r.dataset.key, r.dataset.ok]),
       [

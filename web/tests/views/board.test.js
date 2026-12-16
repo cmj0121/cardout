@@ -251,13 +251,13 @@ test("filterMenu is a funnel of three pickers, solid with a count while a filter
     assert.equal(button.getAttribute("aria-label"), "Filter cards");
     assert.equal(button.className, "menu-button icon-button filter-button");
     assert.equal(button.querySelector(".filter-count"), null);
-    const selects = off.querySelectorAll(".filter-select");
+    const selects = [...off.querySelectorAll(".filter-select")];
     assert.deepEqual(
       selects.map((el) => el.getAttribute("name")),
       ["agent", "picked", "parent"],
     );
     assert.deepEqual(
-      selects[2].querySelectorAll("option").map((o) => o.textContent),
+      [...selects[2].querySelectorAll("option")].map((o) => o.textContent),
       ["Any", "CO-86 · Short keys"],
     );
     assert.equal(off.querySelector(".filter-clear"), null);
@@ -282,7 +282,7 @@ test("filterMenu is a funnel of three pickers, solid with a count while a filter
     const agent = lost.querySelector(".filter-select");
     assert.equal(agent.value, "gone", "a URL value the board no longer offers");
     assert.deepEqual(
-      agent.querySelectorAll("option").map((o) => o.textContent),
+      [...agent.querySelectorAll("option")].map((o) => o.textContent),
       ["Any", "codex", "gone"],
     );
     on.querySelector(".filter-clear").click();
@@ -318,7 +318,7 @@ test("columnPicker shows each column as its icon and count, named in its tip", (
       { key: "C", status: "merged" },
     ];
     const el = columnPicker(cards, (s) => picked.push(s), "queued");
-    const options = el.querySelectorAll(".column-option");
+    const options = [...el.querySelectorAll(".column-option")];
     assert.deepEqual(
       options.map((o) => o.dataset.status),
       ["initial", "queued", "planning", "processing", "verifying", "merged"],
@@ -3247,9 +3247,9 @@ test("a board opened with parent= shows that card's family alone, under a solid 
     `repo=3F9A1B2C&parent=${k(1)}`,
   );
   try {
-    const keys = b.root
-      .querySelectorAll(".board-card")
-      .map((el) => el.dataset.key);
+    const keys = [...b.root.querySelectorAll(".board-card")].map(
+      (el) => el.dataset.key,
+    );
     assert.deepEqual(keys.sort(), [k(1), k(2)]);
     const funnel = b.root.querySelector(".filter-button");
     assert.match(funnel.className, /filter-on/);
@@ -3368,7 +3368,7 @@ test("blockedBadge counts an epic's blocked cards in red, links to Blocked and l
       "the reasons describe the link",
     );
     assert.deepEqual(
-      tipEl.querySelectorAll(".side-tip-line").map((l) => l.textContent),
+      [...tipEl.querySelectorAll(".side-tip-line")].map((l) => l.textContent),
       ["CO-1 Question for a human Why 1?", "CO-2 Question for a human Why 2?"],
     );
     assert.equal(

@@ -1257,7 +1257,7 @@ export function applySearch(root, cards, query) {
     if (hit) shown++;
   }
   for (const pile of root.querySelectorAll(".pile")) {
-    const tiles = pile.querySelectorAll(".board-card");
+    const tiles = [...pile.querySelectorAll(".board-card")];
     const seen = tiles.filter((el) => !el.hidden).length;
     const count = pile.querySelector(".pile-title .count");
     if (count) count.textContent = String(on ? seen : tiles.length);

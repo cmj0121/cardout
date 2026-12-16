@@ -132,7 +132,7 @@ function setup(overrides = {}) {
 
 const select = (form, name) => form.querySelector(`select[name=${name}]`);
 const options = (el) =>
-  el.querySelectorAll("option").map((o) => o.getAttribute("value"));
+  [...el.querySelectorAll("option")].map((o) => o.getAttribute("value"));
 const submitOf = (form) => form.querySelector("button[type=submit]");
 const change = async (el, value) => {
   el.value = value;
@@ -147,7 +147,7 @@ test("a lone card offers every other type, no mode, and previews itself", async 
     assert.equal(s.dialog.open, true);
     assert.deepEqual(options(select(form, "type")), ["epic", "story", "bug"]);
     assert.equal(select(form, "mode").closest(".field").hidden, true);
-    const rows = form.querySelectorAll(".convert-change");
+    const rows = [...form.querySelectorAll(".convert-change")];
     assert.deepEqual(
       rows.map((r) => r.dataset.key),
       [key(4)],
@@ -216,7 +216,7 @@ test("a refusal shows the server's reason and links the cards it names", async (
     const refused = form.querySelector(".convert-refused");
     assert.equal(refused.dataset.code, "forbidden");
     assert.match(refused.textContent, /^Cannot convert CO-3F9A1B2C-2 while/);
-    const links = refused.querySelectorAll("a");
+    const links = [...refused.querySelectorAll("a")];
     assert.deepEqual(
       links.map((a) => [a.getAttribute("href"), a.textContent]),
       [

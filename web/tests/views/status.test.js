@@ -694,7 +694,7 @@ function batchPage(actions = []) {
   };
   const checked = () =>
     sections
-      .flatMap((s) => s.querySelectorAll(".blocked-select"))
+      .flatMap((s) => [...s.querySelectorAll(".blocked-select")])
       .filter((b) => b.checked)
       .map((b) => b.closest(".blocked-row").dataset.key);
   return { batch, decision, limit, box, pick, checked };
@@ -903,8 +903,7 @@ test("render keeps a pick across a live redraw and drops one that left", async (
     await api.close(`CO-${R}-1`, "done elsewhere");
     await tick();
     await tick();
-    const picked = root
-      .querySelectorAll(".blocked-select")
+    const picked = [...root.querySelectorAll(".blocked-select")]
       .filter((b) => b.checked)
       .map((b) => b.closest(".blocked-row").dataset.key);
     assert.deepEqual(picked, [`CO-${R}-2`]);
@@ -1072,7 +1071,7 @@ test("a card handled elsewhere fails with its reason; the others still retry", a
       "Card is not blocked",
     );
     assert.deepEqual(
-      limit.querySelectorAll(".blocked-row").map((r) => r.dataset.key),
+      [...limit.querySelectorAll(".blocked-row")].map((r) => r.dataset.key),
       ["CO-AB12CD34-2"],
     );
   } finally {
@@ -1296,13 +1295,11 @@ test("close lists the stacked cards it blocked with their base, and the failures
       "Blocked because their base was closed",
     );
     assert.deepEqual(
-      results
-        .querySelectorAll(".batch-stacked-row")
-        .map((r) => [
-          r.dataset.key,
-          r.dataset.base,
-          r.querySelector(".batch-stacked-base").textContent,
-        ]),
+      [...results.querySelectorAll(".batch-stacked-row")].map((r) => [
+        r.dataset.key,
+        r.dataset.base,
+        r.querySelector(".batch-stacked-base").textContent,
+      ]),
       [
         ["CO-AB12CD34-7", "CO-AB12CD34-1", "base CO-1 closed"],
         ["CO-AB12CD34-8", "CO-AB12CD34-1", "base CO-1 closed"],
@@ -1421,9 +1418,9 @@ test("render closes picks through the API; the stacked cards it blocked show up 
     for (let i = 0; i < 6; i++) await tick();
     assert.equal((await api.getCard(`CO-${R}-1`)).status, "closed");
     assert.deepEqual(
-      decision()
-        .querySelectorAll(".blocked-row")
-        .map((r) => r.dataset.key),
+      [...decision().querySelectorAll(".blocked-row")].map(
+        (r) => r.dataset.key,
+      ),
       [`CO-${R}-2`],
       "the stacked card is a decision now, without a reload",
     );
@@ -1601,7 +1598,7 @@ test("each cause's reply form starts on its default target", () => {
     for (const [id, [to, n]] of Object.entries(want)) {
       const form = open(`CO-AB12CD34-${id}`);
       const select = form.querySelector(".reply-to");
-      const options = select.querySelectorAll("option");
+      const options = [...select.querySelectorAll("option")];
       assert.equal(options.length, n, `card ${id}`);
       assert.equal(select.value, to, `card ${id}`);
       assert.equal(
@@ -1678,9 +1675,9 @@ test("an empty goal's proposal is approved to queued or rejected to initial", as
     ]);
     let form = open("CO-AB12CD34-1");
     assert.equal(form.querySelector(".reply-to"), null, "no target to pick");
-    const labels = form
-      .querySelectorAll(".reply-send")
-      .map((b) => b.getAttribute("aria-label"));
+    const labels = [...form.querySelectorAll(".reply-send")].map((b) =>
+      b.getAttribute("aria-label"),
+    );
     assert.deepEqual(labels, ["Approve: to Queued", "Reject: to Initial"]);
     type(form, "go with it");
     form.querySelector('.reply-send[data-to="queued"]').click();
@@ -1791,9 +1788,9 @@ test("the reply form speaks zh-TW", () => {
       causeCard(2, "question"),
     ]);
     const labels = (form) =>
-      form
-        .querySelectorAll(".reply-actions button")
-        .map((b) => b.getAttribute("aria-label"));
+      [...form.querySelectorAll(".reply-actions button")].map((b) =>
+        b.getAttribute("aria-label"),
+      );
     assert.deepEqual(labels(open("CO-AB12CD34-1")), [
       "取消",
       "批准：移到「排隊中」",
@@ -2696,9 +2693,10 @@ test("closing a limit row that is a base lists the cards it blocked, as a batch 
     const results = limit.querySelector(".batch-results");
     assert.ok(results, "the close reports in the group's results");
     assert.deepEqual(
-      results
-        .querySelectorAll(".batch-stacked-row")
-        .map((r) => [r.dataset.key, r.dataset.base]),
+      [...results.querySelectorAll(".batch-stacked-row")].map((r) => [
+        r.dataset.key,
+        r.dataset.base,
+      ]),
       [["CO-AB12CD34-7", "CO-AB12CD34-1"]],
     );
     assert.equal(batch.state.results.action, "close");

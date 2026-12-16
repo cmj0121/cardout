@@ -80,10 +80,12 @@ async function mount(t, api, hash = "#/admin") {
 }
 
 const button = (node, label) =>
-  node.querySelectorAll("button").find((b) => b.attrs["aria-label"] === label);
+  [...node.querySelectorAll("button")].find(
+    (b) => b.attrs["aria-label"] === label,
+  );
 const panel = (root, id) => root.querySelector(`#setup-panel-${id}`);
 const texts = (node, selector) =>
-  node.querySelectorAll(selector).map((n) => n.textContent);
+  [...node.querySelectorAll(selector)].map((n) => n.textContent);
 const change = (el, value) => {
   el.value = value;
   el.dispatchEvent({ type: "change" });
@@ -195,7 +197,7 @@ test("the panel opens on Overview with the server's counts", async (t) => {
     root.querySelector("#setup-tab-overview").attrs["aria-selected"],
     "true",
   );
-  const tiles = root.querySelectorAll(".admin-count");
+  const tiles = [...root.querySelectorAll(".admin-count")];
   assert.deepEqual(
     tiles.map((c) => c.querySelector(".admin-count-label").textContent),
     [
@@ -479,7 +481,9 @@ test("a built-in plan cannot be edited; a custom one is, from a form filled from
   const api = fakeApi();
   const { root, toasts, doc } = await mount(t, api, "#/admin/workspaces");
   const tab = panel(root, "workspaces");
-  const rows = tab.querySelector(".admin-plans").querySelectorAll(".admin-row");
+  const rows = [
+    ...tab.querySelector(".admin-plans").querySelectorAll(".admin-row"),
+  ];
   assert.deepEqual(
     rows.map((r) => r.querySelector(".admin-name").textContent),
     ["free", "unlimited", "team"],
@@ -674,7 +678,7 @@ test("a workspace's plan select never takes an id of the plan form", async (t) =
     ],
   });
   const { root } = await mount(t, api, "#/admin/workspaces");
-  const ids = root.querySelectorAll("[id]").map((n) => n.id);
+  const ids = [...root.querySelectorAll("[id]")].map((n) => n.id);
   assert.deepEqual(
     ids.filter((id, i) => ids.indexOf(id) !== i),
     [],

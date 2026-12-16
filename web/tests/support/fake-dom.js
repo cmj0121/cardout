@@ -117,6 +117,21 @@ function matchesChain(el, chain, scope, i = 0) {
 const matches = (el, selector, scope) =>
   parse(selector).some((chain) => matchesChain(el, chain, scope));
 
+// A browser NodeList's shape over an array of nodes.
+function nodeList(nodes) {
+  const list = Object.create({
+    item: (i) => nodes[i] ?? null,
+    forEach: (fn, self) => nodes.forEach(fn, self),
+    entries: () => nodes.entries(),
+    keys: () => nodes.keys(),
+    values: () => nodes.values(),
+    [Symbol.iterator]: () => nodes.values(),
+  });
+  nodes.forEach((n, i) => (list[i] = n));
+  Object.defineProperty(list, "length", { value: nodes.length });
+  return list;
+}
+
 export class Element {
   constructor(tag, doc) {
     this.tag = tag.toLowerCase();
@@ -231,8 +246,12 @@ export class Element {
       if (matches(n, selector, this)) return n;
     return null;
   }
+  // A NodeList, as a browser's: indexed and iterable, but with no filter,
+  // map or other array method, so a view that needs one must spread it.
   querySelectorAll(selector) {
-    return this.descendants().filter((n) => matches(n, selector, this));
+    return nodeList(
+      this.descendants().filter((n) => matches(n, selector, this)),
+    );
   }
   querySelector(selector) {
     return this.querySelectorAll(selector)[0] ?? null;

@@ -80,7 +80,7 @@ function setup(proposed = roots()) {
   };
 }
 
-const picks = (form) => form.querySelectorAll(".proposal-pick");
+const picks = (form) => [...form.querySelectorAll(".proposal-pick")];
 const submitOf = (form) => form.querySelector("button[type=submit]");
 const toggle = (box, on) => {
   box.checked = on;
@@ -345,12 +345,10 @@ test("agent, model, ref, routine and deps show before they are filed", async () 
   try {
     const [first, second] = s.form.querySelectorAll(".proposal-fields");
     const rows = (dl) =>
-      dl
-        .querySelectorAll("div")
-        .map((d) => [
-          d.querySelector("dt").textContent,
-          d.querySelector("dd").textContent,
-        ]);
+      [...dl.querySelectorAll("div")].map((d) => [
+        d.querySelector("dt").textContent,
+        d.querySelector("dd").textContent,
+      ]);
     assert.deepEqual(rows(first), [
       ["Agent", "secret-agent"],
       ["Model", "opus"],
