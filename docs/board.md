@@ -92,15 +92,16 @@ repository first.
   status is marked as taken from its nested cards; it shows `verifying` while its own goal waits to be verified,
   with its holder while an agent verifies it, and `blocked` when that check found gaps. An epic or story with no
   cards beneath it yet, an [empty goal](cards.md#planning-an-empty-goal), shows its own status instead, unmarked.
-- The modal's foot holds **Comment** and, side by side in one toolbar, an icon button for each of the card's other
-  actions: edit, convert type, add a child card, move up or down, queue or unqueue, file proposed cards, unblock and
-  close. Only the actions that apply show, each an icon with its name as a tooltip, except the card's next step: **File
-  proposed cards**, else **Unblock**, else **Queue**, whichever applies first, stands last in the row as the one primary
-  button with its name written out. On a narrow screen the row wraps. **Move up** and **Move down** reorder the card in
-  its board column, as the board's card menu does, and are off at either end; a blocked or closed card has none.
-  Comment, Unblock and Close open a small dialog for the text: Escape or Cancel closes it without sending, and after
-  sending, focus returns to the button that opened it. A link with `?action=comment`, `close`, `unblock` or `convert`
-  opens that dialog at once; any other action, such as `?action=queue`, focuses its button.
+- The modal's foot holds **Comment** and one toolbar of icon buttons, each named in its tooltip, for the card's other
+  actions that apply. Edit, queue or unqueue, file proposed cards, unblock and close sit side by side; the rarer ones,
+  convert type, add a child card and move up or down, fold into one **More actions** `⋯` menu, where their names are
+  written out. The card's next step, **File proposed cards**, else **Unblock**, else **Queue**, whichever applies
+  first, stands last in the row as the one accent icon, its tooltip saying what it does. On a narrow screen the row
+  wraps. **Move up** and **Move down** reorder the card in its board column, as the board's card menu does, and are off
+  at either end; a blocked or closed card has none. Comment, Unblock and Close open a small dialog for the text: Escape
+  or Cancel closes it without sending, and after sending, focus returns to the button that opened it (the `⋯` button
+  for an action from its menu). A link with `?action=comment`, `close`, `unblock` or `convert` opens that dialog at
+  once; any other action, such as `?action=queue`, focuses its button, or the `⋯` button for one in its menu.
 - **Convert type** in the foot changes a card that is not `merged` or `closed` into another type, through
   [`POST /cards/:key/convert`](api.md#converting-a-cards-type). Pick the new type; a card with cards beneath it also
   picks a mode, and only the modes that change allows are listed. Each choice runs a dry run first and lists every

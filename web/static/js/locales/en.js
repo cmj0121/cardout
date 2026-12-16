@@ -245,6 +245,7 @@ export default {
   "board.notice.miss.title": "No matches",
   "board.menu.label": "Card actions for {key}",
   "board.menu.tip": "Card actions",
+  "card.more": "More actions",
   "board.menu.list": "Actions for {key}",
   "board.fold.none": "No cards",
   "board.fold.hidden.one": "{n} card hidden",

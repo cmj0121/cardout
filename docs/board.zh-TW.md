@@ -75,14 +75,14 @@
   其後是 acceptance criteria、巢狀 card 與活動紀錄。Epic 與 story 的狀態會標示為取自其巢狀 card；它自己的目標等待驗收時
   顯示 `verifying`，agent 驗收時顯示持有者，驗收發現缺口時顯示 `blocked`。底下還沒有任何 card 的 epic 或 story，
   即[空目標](cards.zh-TW.md#規劃空目標)，則顯示它自己的狀態，不加標示。
-- modal 底部是 **Comment**，以及並排在同一列 toolbar 的 icon 按鈕，每個對應 card 的一個操作：編輯、轉換類型、
-  新增子 card、上移或下移、queue 或 unqueue、建立提議的 card、unblock 與關閉。只顯示適用的操作，每個是 tooltip 顯示名稱的圖示，
-  唯獨 card 的下一步例外：**File proposed cards**、否則 **Unblock**、否則 **Queue**，取第一個適用的，放在列尾，
-  是唯一一個直接寫出名稱的主要按鈕。窄螢幕時會換行。**上移**與**下移**調整 card 在看板 column 中的順序，和看板卡片 menu 相同，
-  在最前面或最後面時不能按；blocked 或 closed 的 card 沒有這兩個按鈕。
-  Comment、Unblock 與 Close 會開啟小視窗輸入文字：按 Esc 或 Cancel 關閉不送出，送出後 focus 回到開啟它的按鈕。
-  帶有 `?action=comment`、`close`、`unblock` 或 `convert` 的連結會直接開啟該小視窗；其他操作（例如
-  `?action=queue`）會 focus 對應的按鈕。
+- modal 底部是 **Comment**，以及一列 toolbar 的 icon 按鈕，對應 card 其他適用的操作，名稱都在 tooltip 中。
+  編輯、queue 或 unqueue、建立提議的 card、unblock 與關閉並排顯示；較少用的轉換類型、新增子 card、上移與下移收進
+  **More actions** `⋯` menu，在 menu 中寫出名稱。card 的下一步：**File proposed cards**、否則 **Unblock**、否則
+  **Queue**，取第一個適用的，放在列尾，是唯一一個強調色圖示，tooltip 說明它的作用。窄螢幕時會換行。**上移**與**下移**
+  調整 card 在看板 column 中的順序，和看板卡片 menu 相同，在最前面或最後面時不能按；blocked 或 closed 的 card
+  沒有這兩個按鈕。Comment、Unblock 與 Close 會開啟小視窗輸入文字：按 Esc 或 Cancel 關閉不送出，送出後 focus
+  回到開啟它的按鈕（menu 中的操作則回到 `⋯` 按鈕）。帶有 `?action=comment`、`close`、`unblock` 或 `convert`
+  的連結會直接開啟該小視窗；其他操作（例如 `?action=queue`）會 focus 對應的按鈕，menu 中的操作則 focus `⋯` 按鈕。
 - 底部的 **轉換類型** 會透過 [`POST /cards/:key/convert`](api.zh-TW.md#轉換-card-的-type) 把不是 `merged`
   或 `closed` 的 card 改成另一種類型。先選新類型；底下有 card 的還要選 mode，只列出這次轉換允許的 mode。
   每次選擇都會先 dry run，列出 type、parent 或 status 會改變的每張 card；預覽成功前 **轉換** 按鈕不能按。

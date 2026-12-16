@@ -14,6 +14,7 @@ import {
   withTip,
 } from "../lib/dom.js";
 import { agentLogo } from "../lib/agents.js";
+import { menu } from "../lib/menu.js";
 import { markdown, safeHref } from "../lib/markdown.js";
 import { shortKey } from "../lib/cardkey.js";
 import {
@@ -791,9 +792,37 @@ export function cardActions(card, below = [], column = null) {
   );
 }
 
-// Every action that applies sits side by side as an icon button in one
-// toolbar, on every screen. onAct(name) runs one. → the toolbar.
+// The actions a card needs least, folded into one ⋯ menu so the row stays a
+// few icons: they reshape or reorder it rather than move its work on.
+export const MORE_ACTIONS = ["convert", "child", "up", "down"];
+
+// Every action that applies is an icon button in one toolbar, on every
+// screen, named in its tip: the frequent ones side by side, MORE_ACTIONS in
+// a ⋯ menu (its trigger is data-action="more"), and the next step last as the
+// accent stamp. onAct(name) runs one. → the toolbar.
 export function actionBar(list, onAct) {
+  const button = (a) =>
+    iconAction("button", {
+      name: a.icon,
+      label: a.label,
+      tip: a.tip,
+      className: a.primary ? "icon-button-primary card-next" : "",
+      disabled: a.disabled,
+      dataset: { action: a.name },
+      onClick: () => onAct(a.name),
+    });
+  const folded = (a) => !a.primary && MORE_ACTIONS.includes(a.name);
+  const extra = list.filter(folded);
+  const more =
+    extra.length > 0 &&
+    menu({
+      label: t("card.more"),
+      buttonClass: "card-more-button",
+      panelClass: "tile-menu card-more-menu",
+      items: extra.map(button),
+    });
+  if (more) more.button.dataset.action = "more";
+  const shown = list.filter((a) => !folded(a));
   return h(
     "div",
     {
@@ -801,21 +830,9 @@ export function actionBar(list, onAct) {
       role: "toolbar",
       "aria-label": t("board.menu.tip"),
     },
-    list.map((a) =>
-      iconAction("button", {
-        name: a.icon,
-        label: a.label,
-        // The next step shows its name; its longer tip moves to a hint.
-        tip: a.primary ? a.label : a.tip,
-        hint: a.primary && a.tip ? a.tip : null,
-        className: a.primary
-          ? "icon-button-primary icon-button-labelled card-next"
-          : "",
-        disabled: a.disabled,
-        dataset: { action: a.name },
-        onClick: () => onAct(a.name),
-      }),
-    ),
+    shown.filter((a) => !a.primary).map(button),
+    more && [more.button, more.panel],
+    shown.filter((a) => a.primary).map(button),
   );
 }
 
@@ -834,11 +851,13 @@ export const ACTIONS = [
 ];
 
 // The control a `?action=` query focuses on open: its icon button (a dialog
-// action then opens over it); unknown actions focus the title.
+// action then opens over it), or the ⋯ menu's trigger for one folded into
+// it; unknown actions focus the title.
 export function focusSelector(action) {
-  return ACTIONS.includes(action)
-    ? `.modal-foot [data-action="${action}"]`
-    : ".card-title";
+  if (!ACTIONS.includes(action)) return ".card-title";
+  return MORE_ACTIONS.includes(action)
+    ? '.modal-foot [data-action="more"]'
+    : `.modal-foot [data-action="${action}"]`;
 }
 
 // The list view under the modal: the last one shown, else the card's board.
@@ -1153,7 +1172,13 @@ function content(card, ancestors, tree, base, deps, column, m) {
 function act(m, name) {
   const { card } = m.shown;
   const { api, toast } = m.ctx;
-  const button = m.foot.querySelector(`[data-action="${name}"]`);
+  // An action from the ⋯ menu hands focus back to its trigger: the item
+  // itself hides with the menu.
+  const button = m.foot.querySelector(
+    MORE_ACTIONS.includes(name)
+      ? '[data-action="more"]'
+      : `[data-action="${name}"]`,
+  );
   const title = () => m.dialog.querySelector(".card-title");
   const dialog = (spec) =>
     openActionDialog(document.getElementById("dialog"), {
@@ -1485,8 +1510,9 @@ async function draw(m) {
 
 // The foot: Comment, then the icon actions; none while editing. Comment is
 // one button for the modal's life, so a redraw never takes its focus; focus
-// on an action moves to the same action in the new toolbar, else (it is gone
-// or disabled) to Comment, so it never drops to the page.
+// on an action moves to the same action in the new toolbar (the ⋯ trigger for
+// one in its menu), else (it is gone or disabled) to Comment, so it never
+// drops to the page.
 function placeBar(m, bar) {
   if (!bar) return clear(m.foot);
   if (m.foot.firstChild !== m.comment) m.foot.replaceChildren(m.comment);
@@ -1497,7 +1523,9 @@ function placeBar(m, bar) {
   const held = active?.closest("[data-action]")?.dataset.action;
   if (old) old.replaceWith(bar);
   else m.foot.append(bar);
-  const next = held ? bar.querySelector(`[data-action="${held}"]`) : null;
+  // An action in the ⋯ menu hands focus to its trigger: the menu closed.
+  const spot = MORE_ACTIONS.includes(held) ? "more" : held;
+  const next = spot ? bar.querySelector(`[data-action="${spot}"]`) : null;
   if (next && !next.disabled) next.focus();
   else if (active) m.comment.focus();
 }

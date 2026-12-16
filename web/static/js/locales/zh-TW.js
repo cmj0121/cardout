@@ -238,6 +238,7 @@ export default {
   "board.notice.miss.title": "沒有符合的卡片",
   "board.menu.label": "{key} 的卡片動作",
   "board.menu.tip": "卡片動作",
+  "card.more": "更多動作",
   "board.menu.list": "{key} 的動作",
   "board.fold.none": "沒有卡片",
   "board.fold.hidden.one": "已隱藏 {n} 張卡片",

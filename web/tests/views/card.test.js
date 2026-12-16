@@ -23,6 +23,7 @@ import {
   errorField,
   fields,
   focusSelector,
+  MORE_ACTIONS,
   link,
   miniCard,
   moveLabel,
@@ -1055,51 +1056,66 @@ test("queueLabel names the card, or how many an epic or story moves", () => {
   assert.equal(queueLabel("queue", { type: "story" }, 1), "Queue card");
 });
 
-test("every action sits side by side in the toolbar, named and with a matching tip", () =>
+test("the toolbar shows the frequent actions as icons, folds the rest into ⋯ and ends on the next step", () =>
   withDom(() => {
     const list = cardActions({ ...base, status: "initial" }, [], [base.key]);
     const ran = [];
     const bar = actionBar(list, (name) => ran.push(name));
     assert.equal(bar.attrs.role, "toolbar");
-    const items = bar.children;
-    assert.equal(
-      first(bar, (n) => n.attrs?.role === "menu"),
-      undefined,
-    );
-    assert.ok(items.every((b) => b.tag === "button"));
+    const row = bar.children.filter((n) => n.tag === "button");
     assert.deepEqual(
-      items.map((b) => [b.dataset.action, b.attrs["aria-label"]]),
+      row.map((b) => [b.dataset.action, b.attrs["aria-label"]]),
       [
         ["edit", "Edit card"],
-        ["convert", "Convert type"],
-        ["child", "Add child card"],
-        ["up", "Move up"],
-        ["down", "Move down"],
         ["close", "Close card"],
+        ["more", "More actions"],
         ["queue", "Queue card"],
       ],
     );
-    for (const b of items) {
+    const list2 = first(bar, (n) => n.attrs?.role === "menu");
+    assert.equal(list2.attrs["aria-label"], "More actions");
+    const folded = list2.children;
+    assert.deepEqual(
+      folded.map((b) => [b.dataset.action, b.attrs.role]),
+      [
+        ["convert", "menuitem"],
+        ["child", "menuitem"],
+        ["up", "menuitem"],
+        ["down", "menuitem"],
+      ],
+    );
+    assert.deepEqual(MORE_ACTIONS, ["convert", "child", "up", "down"]);
+    for (const b of [...row, ...folded]) {
       const tip = first(b, (n) => n.className === "tip");
       assert.equal(tip.attrs["aria-hidden"], "true");
       assert.ok(text(tip).startsWith(b.attrs["aria-label"]));
-      assert.ok(!/danger/.test(b.className));
+      assert.ok(!/danger|labelled/.test(b.className), "icons only");
     }
-    // Only the next step is primary, its name written out and its note a title.
+    // Only the next step is primary: the accent stamp, its note in its tip.
+    const next = row.at(-1);
     assert.deepEqual(
-      items
+      row
         .filter((b) => /primary/.test(b.className))
         .map((b) => b.dataset.action),
       ["queue"],
     );
-    assert.match(items[6].className, /icon-button-labelled card-next/);
-    assert.equal(items[6].attrs.title, undefined, "no native title");
-    const hint = first(items[6], (n) => /tip-hint/.test(n.className ?? ""));
-    assert.match(text(hint), /Agents can pick it/);
-    assert.equal(items[6].attrs["aria-describedby"], hint.attrs.id);
-    items[5].dispatch("click");
-    assert.deepEqual(ran, ["close"]);
+    assert.equal(next.className, "icon-button icon-button-primary card-next");
+    assert.equal(next.attrs.title, undefined, "no native title");
+    assert.match(
+      text(first(next, (n) => n.className === "tip")),
+      /Agents can pick it/,
+    );
+    row[1].dispatch("click");
+    folded[2].dispatch("click");
+    assert.deepEqual(ran, ["close", "up"]);
   }));
+
+test("focusSelector points a folded action at the ⋯ trigger", () => {
+  assert.equal(focusSelector("queue"), '.modal-foot [data-action="queue"]');
+  assert.equal(focusSelector("convert"), '.modal-foot [data-action="more"]');
+  assert.equal(focusSelector("up"), '.modal-foot [data-action="more"]');
+  assert.equal(focusSelector("nope"), ".card-title");
+});
 
 test("a card with no action that applies has an empty toolbar", () =>
   withDom(() => {
@@ -1565,14 +1581,31 @@ test("the card foot shows Comment, the actions as icon buttons and the next step
         primaries.map((b) => b.dataset.action),
         ["queue"],
       );
-      assert.equal(foot.querySelector(".menu"), null);
       const buttons = foot.querySelectorAll("button");
       assert.deepEqual(
         buttons.map((b) => b.dataset.action),
-        ["comment", "edit", "convert", "child", "up", "down", "close", "queue"],
+        [
+          "comment",
+          "edit",
+          "close",
+          "more",
+          "convert",
+          "child",
+          "up",
+          "down",
+          "queue",
+        ],
+      );
+      assert.deepEqual(
+        foot
+          .querySelector(".card-more-menu")
+          .querySelectorAll("button")
+          .map((b) => b.dataset.action),
+        ["convert", "child", "up", "down"],
+        "the rare actions sit in the ⋯ menu",
       );
       for (const b of buttons) {
-        assert.match(b.className, /^icon-button\b/);
+        assert.match(b.className, /\bicon-button\b/);
         assert.ok(b.getAttribute("aria-label"));
         const icon = b.querySelector("svg");
         assert.ok(!/icon-solid/.test(icon.getAttribute("class")));
@@ -1599,18 +1632,41 @@ test("Up and Down move the card in its column, disabled at its ends", () =>
       assert.deepEqual(await order(), [2, 1]);
       assert.equal(button("up").disabled, false);
       assert.equal(button("down").disabled, true);
-      assert.equal(m.doc.activeElement, button("up"));
+      assert.equal(
+        m.doc.activeElement,
+        button("more"),
+        "the ⋯ trigger, as the menu closed",
+      );
       button("up").click();
       await settle();
       await settle();
       assert.deepEqual(await order(), [1, 2]);
-      assert.equal(m.doc.activeElement, button("down"));
+      assert.equal(m.doc.activeElement, button("more"));
     } finally {
       m.done();
     }
   }));
 
 test("focus on an action disabled by a live redraw moves to Comment", () =>
+  modalOnScreen().then(async (m) => {
+    try {
+      const close = m.dialog.querySelector('[data-action="close"]');
+      close.focus();
+      // Someone else closes the card: its Close is gone.
+      await m.api.close("CO-3F9A1B2C-1", "done elsewhere");
+      await settle();
+      await settle();
+      assert.equal(m.dialog.querySelector('[data-action="close"]'), null);
+      assert.equal(
+        m.doc.activeElement,
+        m.dialog.querySelector(".comment-button"),
+      );
+    } finally {
+      m.done();
+    }
+  }));
+
+test("focus on a folded action through a live redraw lands on the ⋯ trigger", () =>
   modalOnScreen().then(async (m) => {
     try {
       await m.api.moveCard("CO-3F9A1B2C-2", { before: "CO-3F9A1B2C-1" });
@@ -1626,7 +1682,7 @@ test("focus on an action disabled by a live redraw moves to Comment", () =>
       assert.equal(m.dialog.querySelector('[data-action="up"]').disabled, true);
       assert.equal(
         m.doc.activeElement,
-        m.dialog.querySelector(".comment-button"),
+        m.dialog.querySelector('[data-action="more"]'),
       );
     } finally {
       m.done();
@@ -1675,7 +1731,7 @@ test("?action=convert opens the Convert dialog and a conversion redraws the card
   modalOnScreen({ query: "action=convert" }).then(async (m) => {
     try {
       const item = m.dialog.querySelector('[data-action="convert"]');
-      assert.equal(item.parentElement.getAttribute("role"), "toolbar");
+      assert.equal(item.getAttribute("role"), "menuitem", "in the ⋯ menu");
       const form = m.shared.querySelector(".convert-form");
       assert.ok(form, "the dialog is open");
       await settle();
