@@ -178,6 +178,7 @@ export default {
   "nav.overview": "總覽",
   "workspace.label": "工作區",
   "nav.board": "看板",
+  "nav.needsRepo": "{label}：請先新增儲存庫",
   "nav.settings": "儲存庫設定",
   "nav.actions": "動作",
   "create.more": "更多選項：儲存庫、上層卡片、代理與位置",

@@ -185,6 +185,7 @@ export default {
   "nav.overview": "Overview",
   "workspace.label": "Workspace",
   "nav.board": "Board",
+  "nav.needsRepo": "{label}: add a repository first",
   "nav.settings": "Repo setup",
   "nav.actions": "Actions",
   "create.more": "More options: repository, parent, agent and place",

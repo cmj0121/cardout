@@ -52,6 +52,8 @@
   中，讓這一列保持精簡；New card 以強調色標示。Blocked 以紅色徽章顯示該 repo 被 block 的 card 數，每次即時變更都會重新讀取，
   讓等待人類處理的工作在每個檢視都看得到。在總覽頁時 repo 切換器顯示 **All repositories**，選擇某個 repo 會開啟它的看板。
   切換檢視時 navbar 留在原位，鈴鐺與 merge checker 的倒數不會重設；切換 repo 時留在目前的檢視。目前的檢視以底線標示。
+  還沒有任何儲存庫時，Blocked、Closed、Repo setup 與 New card 會變淡且按下無作用，tooltip 提示請先新增儲存庫；Board 保持
+  可用，因為它就是新增第一個儲存庫的頁面。新增之後全部恢復可用。
   各檢視自己的控制項放在 navbar 下方：看板的類型篩選與 Blocked、Closed 計數（也是拖放目標），以及 Blocked
   檢視的 drop rail。寬度 640px 以下（直拿或橫拿的手機）品牌只顯示 logo，較前面的圖示收進 More actions，
   Repo setup（或 repo 警告）與 New card 留在列上，類型 chip 只顯示圖示。品牌連到首頁：有兩個以上 repo 時是總覽頁，否則是目前的看板。

@@ -63,7 +63,9 @@ repository first.
   on every live change, so the work waiting on a human shows from every view. On the overview the repo picker reads
   **All repositories**; picking one opens its board.
   Switching views keeps it in place, so the bell and the merge checker's countdown carry on, and switching repos
-  keeps the view you are on. The view on screen is underlined.
+  keeps the view you are on. The view on screen is underlined. With no repository yet, Blocked, Closed, Repo setup
+  and New card are dimmed and do nothing, each tip saying to add a repository first; Board stays on, as the page that
+  adds the first one, and all come back on once it is added.
   Each view's own controls sit below it: the board's type filter and Blocked and Closed counters (also drop
   targets), and the Blocked view's drop rail. Up to 640px wide (a phone, upright or not) the brand shows only its
   logo and the earlier icons fold into More actions, keeping Repo setup (or the repository warning) and New card on

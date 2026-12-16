@@ -34,9 +34,38 @@ export const NAV_VIEWS = [
 // into More actions; the last two stay.
 export const PHONE_KEEP = 2;
 
+const NAV_LABELS = Object.fromEntries(
+  NAV_VIEWS.map(([view, , label]) => [view, label]),
+);
+
 const NAV_ICONS = Object.fromEntries(
   NAV_VIEWS.map(([view, name]) => [view, name]),
 );
+
+// The views that read one repository's cards: with no repository yet they
+// are off, and the board, which adds the first one, is the way in.
+export const REPO_VIEWS = ["blocked", "closed", "settings"];
+
+// Turns a navbar control on or off: off, it is dimmed and named as needing a
+// repository in its tip and its label; it keeps its focus (so the tip shows on
+// the keyboard too) and its place in More actions, and does nothing when
+// picked (see refuseOff). label: its name when on.
+export function setNeedsRepo(control, label, off) {
+  const name = off ? t("nav.needsRepo", { label }) : label;
+  control.setAttribute("aria-label", name);
+  const tipEl = [...control.children].findLast((c) =>
+    c.className?.split?.(" ").includes("tip"),
+  );
+  if (tipEl) tipEl.textContent = name;
+  if (off) control.setAttribute("aria-disabled", "true");
+  else control.removeAttribute("aria-disabled");
+}
+
+// A link that is off (aria-disabled) goes nowhere when picked.
+const refuseOff = (e) => {
+  if (e.currentTarget.getAttribute("aria-disabled") === "true")
+    e.preventDefault();
+};
 
 // Which navbar view a route shows.
 export const currentView = (route) =>
@@ -127,6 +156,7 @@ export function createNavbar({
       className: "nav-view",
       dataset: { view },
       href: viewHash(view, filter),
+      onClick: refuseOff,
     }),
   );
   // The repo's blocked cards, counted on the Blocked link: the work waiting on a human.
@@ -264,16 +294,20 @@ export function createNavbar({
       ? parseBoardQuery(route.query, repos)
       : { repo: null, type: [] };
     const view = currentView(route);
+    // Read and empty: no repository yet, so what needs one is off.
+    const none = repos !== null && repos.length === 0;
     brand.setAttribute("href", home(repos, viewHash("board", filter)));
     for (const link of links) {
       const mine = link.dataset.view;
+      const off = none && REPO_VIEWS.includes(mine);
+      if (mine !== "blocked") setNeedsRepo(link, t(NAV_LABELS[mine]), off);
       link.setAttribute("href", viewHash(mine, filter));
       if (mine === view) link.setAttribute("aria-current", "page");
       else link.removeAttribute("aria-current");
       setIcon(link, NAV_ICONS[mine], mine === view);
     }
-    if (current()) newCard.removeAttribute("aria-disabled");
-    else newCard.setAttribute("aria-disabled", "true");
+    setNeedsRepo(newCard, t("create.title"), none);
+    if (!none && !current()) newCard.setAttribute("aria-disabled", "true");
     paintPicker();
     paintRepo();
     paintBlocked();
@@ -285,9 +319,10 @@ export function createNavbar({
     blockedCount.hidden = blocked === 0;
     const link = links.find((l) => l.dataset.view === "blocked");
     link.className = `icon-button nav-view${blocked > 0 ? " nav-hot" : ""}`;
-    link.setAttribute(
-      "aria-label",
+    setNeedsRepo(
+      link,
       blocked > 0 ? tn("nav.blockedCount", blocked) : t("label.blocked"),
+      repos !== null && repos.length === 0,
     );
     const repo = current();
     if (repo && repo.hash !== counted) {
