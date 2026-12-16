@@ -258,6 +258,7 @@ export default {
   "board.routineDone.other": "已完成 {n} 輪",
   "board.waitingOn": "等待 {key}",
   "board.depClosed": "相依 {key} 已關閉",
+  "board.parent": "上層：{parent}",
   "board.misplaced": "不符層級規則",
   "board.misplacedTip": "不符層級規則：{reason}",
   "board.side": "看板外的卡片",

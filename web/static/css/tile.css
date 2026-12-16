@@ -72,6 +72,18 @@
   height: var(--icon-size-xs);
 }
 
+/* The parent: its type's icon in its colour, a link to it. */
+.tile-parent {
+  display: inline-flex;
+  align-items: center;
+  color: var(--quiet);
+}
+
+.tile-foot .tile-parent .icon {
+  width: var(--icon-size-xs);
+  height: var(--icon-size-xs);
+}
+
 .wait-mark {
   display: flex;
   flex-direction: column;
@@ -178,6 +190,16 @@
 /* The agent and model sit by the pick badge, never cut short. */
 .tile-foot > .assign-mark {
   flex: none;
+}
+
+/* The parent sits right by the key, the rest pushed to the far end. */
+.tile-foot:has(> .tile-parent) > .tile-key {
+  flex: none;
+}
+
+.tile-foot > .tile-parent {
+  flex: none;
+  margin-right: auto;
 }
 
 /* The pick badge sits by the menu, its tip opening leftward across the tile

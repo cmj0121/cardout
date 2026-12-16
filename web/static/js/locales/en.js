@@ -265,6 +265,7 @@ export default {
   "board.routineDone.other": "{n} rounds done",
   "board.waitingOn": "Waiting on {key}",
   "board.depClosed": "{key} was closed",
+  "board.parent": "Parent: {parent}",
   "board.misplaced": "Misplaced in the hierarchy",
   "board.misplacedTip": "Misplaced in the hierarchy: {reason}",
   "board.side": "Cards off the board",

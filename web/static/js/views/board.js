@@ -714,6 +714,34 @@ export function hierarchyMark(card) {
   );
 }
 
+// The card's parent, when it has one: a link to it showing the parent's type
+// icon in its colour, with its type, short key and subject in the tip.
+// parentOf(key) → the parent card when the board holds it; without it the
+// mark is a plain up arrow named by the key alone.
+export function parentMark(card, parentOf = () => null, workspace = null) {
+  if (!card.parent) return null;
+  const parent = parentOf(card.parent);
+  const label = t("board.parent", {
+    parent: parent
+      ? `${LABELS[parent.type]} ${shortKey(parent)} · ${parent.subject}`
+      : shortKey(card.parent),
+  });
+  return withTip(
+    h(
+      "a",
+      {
+        class: parent ? `type type-${parent.type} tile-parent` : "tile-parent",
+        href: cardHash(card.parent, workspace),
+        draggable: "false",
+        "aria-label": label,
+      },
+      icon(parent?.type ?? "up"),
+    ),
+    label,
+    { named: true, fixed: true },
+  );
+}
+
 // The tile's type as its icon alone, named for screen readers and on hover.
 function tileType(card) {
   const name = t("board.typeMark", { type: LABELS[card.type] });
@@ -750,10 +778,11 @@ export function tileTip(card, movable = false) {
   );
 }
 
-// A tile shows its subject, type, short key, agent and model, pick badge and
-// menu, always the same; the rest is in its tip (tileTip).
+// A tile shows its subject, type, short key, parent, agent and model, pick
+// badge and menu, always the same; the rest is in its tip (tileTip).
+// opts.parentOf(key) finds the parent card (see parentMark).
 export function cardFace(card, opts = {}) {
-  const { movable = false, workspace = null } = opts;
+  const { movable = false, workspace = null, parentOf } = opts;
   const pick = activePick(card);
   return h(
     "li",
@@ -781,6 +810,7 @@ export function cardFace(card, opts = {}) {
       { class: "tile-foot" },
       tileType(card),
       h("span", { class: "tile-key" }, shortKey(card)),
+      parentMark(card, parentOf, workspace),
       routineMark(card),
       assignMark(card),
       pick && pickBadge(card, pick),
@@ -1111,6 +1141,7 @@ export function pile(
     below,
     single,
     workspace = null,
+    parentOf,
   },
 ) {
   const id = `pile-${status}`;
@@ -1133,6 +1164,7 @@ export function pile(
         below: below(c.key),
         onRun,
         workspace,
+        parentOf,
       }),
     ),
   );
@@ -1541,6 +1573,8 @@ export function render(root, ctx) {
       );
     const single = narrow.matches;
     const below = nestedUnder(all);
+    const byKey = new Map(all.map((c) => [c.key, c]));
+    const parentOf = (key) => byKey.get(key);
     const total = all.filter((c) => BOARD_STATUSES.includes(c.status)).length;
     const board = h(
       "main",
@@ -1557,6 +1591,7 @@ export function render(root, ctx) {
             below,
             single,
             workspace,
+            parentOf,
           },
         ),
       ),

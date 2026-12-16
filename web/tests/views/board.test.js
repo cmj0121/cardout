@@ -67,6 +67,7 @@ import {
   SIDE_TIP_MAX,
   blockedOf,
   LABELS,
+  parentMark,
   pile,
   render,
   stageName,
@@ -1555,6 +1556,68 @@ test("cardFace shows the card's agent and model only when they are set", () => {
   );
 });
 
+test("parentMark links a card to its parent, an icon in the parent's colour", () => {
+  faceDocument();
+  const epic = {
+    key: "CO-3F9A1B2C-12",
+    type: "epic",
+    status: "processing",
+    subject: "Ship the board",
+  };
+  const child = {
+    key: "CO-3F9A1B2C-13",
+    type: "story",
+    status: "queued",
+    subject: "s",
+    parent: epic.key,
+  };
+  const parentOf = (key) => (key === epic.key ? epic : undefined);
+  assert.equal(parentMark({ ...child, parent: null }, parentOf), null);
+
+  const mark = parentMark(child, parentOf);
+  assert.equal(mark.tag, "a");
+  assert.equal(mark.attrs.href, "#/card/CO-3F9A1B2C-12");
+  assert.equal(mark.attrs.draggable, "false");
+  assert.equal(cls(mark), "type type-epic tile-parent tip-host");
+  assert.equal(mark.attrs["aria-label"], "Parent: Epic CO-12 · Ship the board");
+  assert.equal(tipOf(mark), "Parent: Epic CO-12 · Ship the board");
+  assert.equal(ownText(mark), "", "an icon alone on the tile");
+  assert.equal(findAll(mark, (n) => cls(n) === "icon icon-epic").length, 1);
+  const [tipEl] = findAll(mark, (n) => has(n, "tip"));
+  assert.ok(has(tipEl, "tip-fixed"), "it escapes the scrolling column");
+
+  const far = parentMark(child);
+  assert.equal(cls(far), "tile-parent tip-host");
+  assert.equal(far.attrs["aria-label"], "Parent: CO-12");
+  assert.equal(findAll(far, (n) => cls(n) === "icon icon-up").length, 1);
+
+  const face = cardFace(child, { parentOf });
+  const foot = findAll(face, (n) => cls(n) === "tile-foot")[0];
+  assert.deepEqual(
+    foot.children.slice(0, 3).map(cls),
+    [
+      "type type-story tile-type tip-host",
+      "tile-key",
+      "type type-epic tile-parent tip-host",
+    ],
+    "the parent sits right after the key",
+  );
+  assert.equal(
+    findAll(cardFace({ ...child, parent: null }), (n) => has(n, "tile-parent"))
+      .length,
+    0,
+  );
+  setLocale("zh-TW");
+  try {
+    assert.equal(
+      parentMark(child, parentOf).attrs["aria-label"],
+      "上層：Epic CO-12 · Ship the board",
+    );
+  } finally {
+    setLocale("en");
+  }
+});
+
 test("cardFace marks a routine task with ↻ and the round it is on", () => {
   faceDocument();
   const base = {
@@ -2575,6 +2638,11 @@ test("the stylesheet never toggles a tile's layout on hover or focus", () => {
     css,
     /\.assign-mark code|\.pick-agent/,
     "the agent and model show as glyphs, never as text on the tile",
+  );
+  assert.match(
+    css,
+    /\.tile-foot:has\(> \.tile-parent\) > \.tile-key \{\s*flex: none;/,
+    "the parent sits right by the key",
   );
 });
 
