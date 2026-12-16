@@ -1576,12 +1576,12 @@ test("the card foot shows Comment, the actions as icon buttons and the next step
   modalOnScreen().then((m) => {
     try {
       const foot = m.dialog.querySelector(".modal-foot");
-      const primaries = foot.querySelectorAll(".icon-button-primary");
+      const primaries = [...foot.querySelectorAll(".icon-button-primary")];
       assert.deepEqual(
         primaries.map((b) => b.dataset.action),
         ["queue"],
       );
-      const buttons = foot.querySelectorAll("button");
+      const buttons = [...foot.querySelectorAll("button")];
       assert.deepEqual(
         buttons.map((b) => b.dataset.action),
         [
@@ -1597,10 +1597,9 @@ test("the card foot shows Comment, the actions as icon buttons and the next step
         ],
       );
       assert.deepEqual(
-        foot
-          .querySelector(".card-more-menu")
-          .querySelectorAll("button")
-          .map((b) => b.dataset.action),
+        [
+          ...foot.querySelector(".card-more-menu").querySelectorAll("button"),
+        ].map((b) => b.dataset.action),
         ["convert", "child", "up", "down"],
         "the rare actions sit in the ⋯ menu",
       );
@@ -1894,7 +1893,7 @@ function fakeFormData() {
   const real = globalThis.FormData;
   globalThis.FormData = class {
     constructor(form) {
-      const named = form.querySelectorAll("[name]");
+      const named = [...form.querySelectorAll("[name]")];
       const value = (n) =>
         n.value ||
         n.attrs.value ||

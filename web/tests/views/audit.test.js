@@ -62,7 +62,9 @@ function inDom(t) {
 }
 
 const button = (node, label) =>
-  node.querySelectorAll("button").find((b) => b.attrs["aria-label"] === label);
+  [...node.querySelectorAll("button")].find(
+    (b) => b.attrs["aria-label"] === label,
+  );
 
 test("auditSection shows the newest page and loads more until the last", async (t) => {
   inDom(t);
@@ -78,7 +80,7 @@ test("auditSection shows the newest page and loads more until the last", async (
   const toasts = [];
   const s = auditSection({ api, toast: (m) => toasts.push(m) });
   await s.load();
-  const rows = () => s.node.querySelectorAll(".audit-row");
+  const rows = () => [...s.node.querySelectorAll(".audit-row")];
   assert.deepEqual(
     rows().map((r) => r.querySelector("strong").textContent),
     ["Agent token created", "Member added"],

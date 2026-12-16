@@ -93,7 +93,7 @@ function mount(api) {
 const imports = (api) =>
   api.calls.filter((c) => c.method === "importWorkspace");
 const items = (node) =>
-  node ? node.querySelectorAll("li").map((li) => li.textContent) : [];
+  node ? [...node.querySelectorAll("li")].map((li) => li.textContent) : [];
 
 test("canImport needs a clean preview, and a ticked replace with the slug for a repo here", () => {
   const clean = { added: [{}], replaced: [], refused: [] };
@@ -275,7 +275,7 @@ test("the result names the workspace's totals and links each repo that needs re-
     /^Imported\. This workspace now holds 3 repositories and 5 cards\.These repositories need re-linking/,
   );
   assert.deepEqual(
-    result.querySelectorAll("a").map((a) => [a.textContent, a.attrs.href]),
+    [...result.querySelectorAll("a")].map((a) => [a.textContent, a.attrs.href]),
     [
       ["me/new", "#/w/acme/repo/settings/source?repo=NEW000CC"],
       ["me/two", "#/w/acme/repo/settings/source?repo=NEW000DD"],

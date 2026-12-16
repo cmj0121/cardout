@@ -46,9 +46,9 @@ async function mount(t, api) {
 const row = (panel, channel) =>
   panel.querySelector(`li[data-channel=${channel}]`);
 const sendButton = (panel) =>
-  panel
-    .querySelectorAll("button")
-    .find((b) => b.attrs["aria-label"] === "Send a test");
+  [...panel.querySelectorAll("button")].find(
+    (b) => b.attrs["aria-label"] === "Send a test",
+  );
 
 test("channelName and resultText name each channel and reason, and an unknown one", () => {
   assert.equal(channelName("slack"), "Slack");
@@ -85,11 +85,11 @@ test("the Alerts tab shows which channels are on and names their settings, never
   assert.equal(slack.querySelector(".admin-alert-state").textContent, "On");
   assert.equal(telegram.querySelector(".admin-alert-state").textContent, "Off");
   assert.deepEqual(
-    telegram.querySelectorAll("code").map((c) => c.textContent),
+    [...telegram.querySelectorAll("code")].map((c) => c.textContent),
     ["CARDOUT_ALERT_TELEGRAM_TOKEN", "CARDOUT_ALERT_TELEGRAM_CHAT"],
   );
   assert.deepEqual(
-    slack.querySelectorAll("code").map((c) => c.textContent),
+    [...slack.querySelectorAll("code")].map((c) => c.textContent),
     ["CARDOUT_ALERT_SLACK_WEBHOOK"],
   );
   // nothing on the page leads off the server
@@ -252,8 +252,8 @@ test("the Alerts tab reads in zh-TW", async (t) => {
   );
   assert.equal(sendButton(panel), undefined);
   assert.ok(
-    panel
-      .querySelectorAll("button")
-      .some((b) => b.attrs["aria-label"] === "傳送測試"),
+    [...panel.querySelectorAll("button")].some(
+      (b) => b.attrs["aria-label"] === "傳送測試",
+    ),
   );
 });

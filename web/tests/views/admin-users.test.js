@@ -88,14 +88,16 @@ async function mount(t, api, hash = "#/admin/users") {
 }
 
 const button = (node, label) =>
-  node.querySelectorAll("button").find((b) => b.attrs["aria-label"] === label);
+  [...node.querySelectorAll("button")].find(
+    (b) => b.attrs["aria-label"] === label,
+  );
 const rowOf = (root, id) => root.querySelector(`[data-user="${id}"]`);
 const rowNamed = (root, login) =>
-  root
-    .querySelectorAll(".admin-user")
-    .find((r) => r.querySelector(".admin-name").textContent === login);
+  [...root.querySelectorAll(".admin-user")].find(
+    (r) => r.querySelector(".admin-name").textContent === login,
+  );
 const texts = (node, selector) =>
-  node.querySelectorAll(selector).map((n) => n.textContent);
+  [...node.querySelectorAll(selector)].map((n) => n.textContent);
 const submit = (dialog) =>
   dialog.querySelector("form").dispatchEvent({ type: "submit" });
 
@@ -156,26 +158,25 @@ test("the Users tab lists everyone with their sign-ins, sessions, tokens and sta
     ann.querySelector(".avatar-photo").attrs.src,
     "https://avatars.example/ann.png",
   );
-  const facts = ann
-    .querySelectorAll(".admin-facts dd")
-    .map((d) => d.textContent);
+  const facts = [...ann.querySelectorAll(".admin-facts dd")].map(
+    (d) => d.textContent,
+  );
   assert.equal(facts.length, 4);
   assert.deepEqual(facts.slice(2), ["2", "3"]);
   assert.deepEqual(
-    ann.querySelectorAll("[data-action]").map((b) => b.dataset.action),
+    [...ann.querySelectorAll("[data-action]")].map((b) => b.dataset.action),
     ["signout", "deactivate"],
   );
   // Each row action is an icon named in its tip; deactivate's in the alarm colour.
   assert.deepEqual(
-    ann.querySelectorAll("[data-action]").map((b) => b.className),
+    [...ann.querySelectorAll("[data-action]")].map((b) => b.className),
     ["icon-button", "icon-button admin-user-danger"],
   );
 
   const bea = rowOf(root, 3);
   assert.ok(bea.className.includes("admin-user-off"));
   assert.deepEqual(
-    bea
-      .querySelectorAll(".admin-facts dd")
+    [...bea.querySelectorAll(".admin-facts dd")]
       .slice(0, 2)
       .map((d) => d.textContent),
     ["Before the upgrade", "Before the upgrade"],
@@ -185,7 +186,7 @@ test("the Users tab lists everyone with their sign-ins, sessions, tokens and sta
     /^Deactivated by root on /,
   );
   assert.deepEqual(
-    bea.querySelectorAll("[data-action]").map((b) => b.dataset.action),
+    [...bea.querySelectorAll("[data-action]")].map((b) => b.dataset.action),
     ["reactivate"],
   );
 
