@@ -57,6 +57,21 @@ test("the board stage hands its columns a definite height", () => {
   assert.equal(stage["grid-template-rows"], "auto minmax(0, 1fr)");
 });
 
+test("the notice slot shares the board's one column", () => {
+  // A stage child left to auto-placement would open a second column and
+  // squeeze the notice to nothing in the first.
+  assert.equal(
+    rule(CSS, ".board-stage")["grid-template-columns"],
+    "minmax(0, 1fr)",
+  );
+  for (const child of [
+    ".board-notice-slot",
+    ".board-stage > .board",
+    ".board-stage > .column-picker",
+  ])
+    assert.equal(rule(CSS, child)["grid-column"], "1", child);
+});
+
 test("a column is capped at the board and scrolls in its stack", () => {
   assert.equal(rule(CSS, ".pile")["max-height"], "100%");
   const stack = rule(CSS, ".stack");
