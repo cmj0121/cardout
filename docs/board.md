@@ -75,8 +75,9 @@ repository first.
   hover for "picked at … by …" — and a `⋯` action menu. A card for one agent or model shows the agent's logo, or a
   chip for a model alone, with both named in its tip; a card nested under another shows its parent's type icon,
   in the parent's colour, right after the key: its tip names the parent's type, key and subject, and a click opens
-  it. A card that depends on another shows "Waiting on `CO-<ID>`" until that card passes or merges ("… was closed" when
-  it was closed having neither passed nor merged).
+  it. A card that depends on another shows an hourglass (with the count when it waits on more than one) until that
+  card passes or merges: its tip lists "Waiting on `CO-<ID>`" for each, and it turns red with "… was closed" once one
+  was closed having neither passed nor merged, as the card will not be dispatched.
 - The board, the card modal, its activity and its dialogs show a card by its short key `CO-<ID>` (`CO-86` for
   `CO-3F9A1B2C-86`); the full key stays in the URL, and the modal shows it beside a button that copies it.
   `#/card/CO-<ID>` opens the card in the repository of its `?repo=`, else of the board you came from, else the only

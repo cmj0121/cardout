@@ -405,6 +405,24 @@ const ICONS = {
     ["rect", { x: 2.25, y: 2.25, width: 11.5, height: 11.5, rx: 2 }],
     ["path", { d: "M5.25 8.25l1.9 1.9 3.6-4", "stroke-linejoin": "round" }],
   ],
+  // Wait: an hourglass, its two bulbs between a top and a bottom bar.
+  wait: [
+    ["path", { d: "M4 2h8M4 14h8" }],
+    [
+      "path",
+      {
+        d: "M5 2v1.75a3 3 0 0 0 1.2 2.4L8 7.5l1.8-1.35A3 3 0 0 0 11 3.75V2",
+        "stroke-linejoin": "round",
+      },
+    ],
+    [
+      "path",
+      {
+        d: "M5 14v-1.75a3 3 0 0 1 1.2-2.4L8 8.5l1.8 1.35a3 3 0 0 1 1.2 2.4V14",
+        "stroke-linejoin": "round",
+      },
+    ],
+  ],
   // Model: a chip with pins on its four sides.
   model: [
     ["rect", { x: 4.25, y: 4.25, width: 7.5, height: 7.5, rx: 1.25 }],
@@ -569,6 +587,7 @@ const SOLID = {
   epic: { fill: [0] },
   story: { fill: [0], cut: [1] },
   task: { fill: [0], cut: [1] },
+  wait: { fill: [1, 2] },
   model: { fill: [0] },
   bug: { fill: [0, 1], cut: [3] },
 };

@@ -16,6 +16,7 @@ import {
   assignMark,
   routineMark,
   hierarchyMark,
+  waitBadge,
   waitMark,
   tileTip,
   boardHash,
@@ -1733,6 +1734,47 @@ test("cardFace marks what a card waits on, and a closed dependency as the reason
   );
 });
 
+test("waitBadge is an hourglass on the tile, its count past one, alarm once a dependency closed", () => {
+  faceDocument();
+  const base = {
+    key: "CO-3F9A1B2C-7",
+    type: "task",
+    status: "queued",
+    subject: "s",
+  };
+  const badges = (face) => findAll(face, (n) => has(n, "wait-badge"));
+  assert.equal(waitBadge(base), null);
+  assert.equal(waitBadge({ ...base, waitingOn: [] }), null);
+  assert.equal(badges(cardFace(base)).length, 0);
+
+  const one = waitBadge({ ...base, waitingOn: ["CO-3F9A1B2C-5"] });
+  assert.equal(cls(one), "wait-badge tip-host");
+  assert.equal(one.attrs.role, "img");
+  assert.equal(one.attrs["aria-label"], "Waiting on CO-5");
+  assert.equal(findAll(one, (n) => cls(n) === "icon icon-wait").length, 1);
+  assert.deepEqual(
+    findAll(one, (n) => cls(n) === "wait-count"),
+    [],
+  );
+  assert.equal(tipOf(one), "Waiting on CO-5");
+  const [tipEl] = findAll(one, (n) => has(n, "tip"));
+  assert.ok(has(tipEl, "tip-fixed"), "it escapes the scrolling column");
+
+  const [stuck] = badges(
+    cardFace({
+      ...base,
+      waitingOn: ["CO-3F9A1B2C-5", "CO-3F9A1B2C-6"],
+      closedDeps: ["CO-3F9A1B2C-6"],
+    }),
+  );
+  assert.equal(cls(stuck), "wait-badge wait-badge-closed tip-host");
+  assert.equal(stuck.attrs["aria-label"], "Waiting on CO-5, CO-6 was closed");
+  assert.equal(
+    findAll(stuck, (n) => cls(n) === "wait-count")[0].textContent,
+    "2",
+  );
+});
+
 test("typeMark shows each type's own icon before its name, solid when active", () => {
   faceDocument();
   const label = { epic: "Epic", story: "Story", task: "Task", bug: "Bug" };
@@ -2554,13 +2596,15 @@ test("a tile always shows its type and agent; its waits and full key are in its 
     [
       "type type-task tile-type tip-host",
       "tile-key",
+      "wait-badge tip-host",
       "assign-mark tip-host",
       "pick-badge",
       "menu-button icon-button tile-menu-button",
       "menu-panel tile-menu",
     ],
   );
-  const [type, , assign] = foot.children;
+  const [type, , wait, assign] = foot.children;
+  assert.equal(wait.attrs["aria-label"], "Waiting on CO-85");
   assert.equal(type.attrs.role, "img");
   assert.equal(type.attrs["aria-label"], "Type: Task");
   assert.equal(type.attrs.title, undefined, "no native title");
@@ -2580,11 +2624,11 @@ test("a tile always shows its type and agent; its waits and full key are in its 
   assert.equal(tipEl.attrs.id, `tile-tip-${FULL86}`);
   assert.deepEqual(
     tipEl.children.map((n) => cls(n)),
-    ["wait-mark", "tile-tip-key"],
+    ["tile-tip-key"],
+    "the waits moved to their own badge",
   );
-  assert.doesNotMatch(tipEl.textContent, /Task|codex|gpt-5/);
-  assert.match(tipEl.textContent, /Waiting on CO-85/);
-  assert.equal(tipEl.children[1].textContent, FULL86);
+  assert.doesNotMatch(tipEl.textContent, /Task|codex|gpt-5|Waiting/);
+  assert.equal(tipEl.children[0].textContent, FULL86);
   const subject = face.children[0];
   assert.equal(subject.attrs["aria-describedby"], `tile-tip-${FULL86}`);
   assert.equal(face.dataset.holdTip, "", "a long press opens the tip");
@@ -2603,17 +2647,11 @@ test("a tile names its type and agent in zh-TW too", () => {
       agent: "codex",
       waitingOn: ["CO-3F9A1B2C-85"],
     });
-    const [type, , assign] = face.children[1].children;
+    const [type, , wait, assign] = face.children[1].children;
     assert.equal(type.attrs["aria-label"], `類型：${zhTW["label.story"]}`);
+    assert.equal(wait.attrs["aria-label"], "等待 CO-85");
+    assert.match(tipOf(wait), /等待 CO-85/);
     assert.equal(assign.attrs["aria-label"], "指定給 codex agent");
-    const tipEl = tileTip({
-      key: FULL86,
-      type: "story",
-      status: "queued",
-      subject: "s",
-      waitingOn: ["CO-3F9A1B2C-85"],
-    });
-    assert.match(tipEl.textContent, /等待 CO-85/);
   } finally {
     setLocale("en");
   }

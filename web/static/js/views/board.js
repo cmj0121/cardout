@@ -694,6 +694,44 @@ export function waitMark(card) {
   );
 }
 
+// What a card waits on, as one glyph on its tile: an hourglass, with the
+// count when it waits on more than one card, in the alarm colour once a
+// dependency was closed (the card will not be dispatched); waitMark's lines
+// are its tip and its name.
+export function waitBadge(card) {
+  const lines = waitMark(card);
+  if (!lines) return null;
+  const waiting = card.waitingOn;
+  const closed = new Set(card.closedDeps ?? []);
+  const label = waiting
+    .map((key) =>
+      t(closed.has(key) ? "board.depClosed" : "board.waitingOn", {
+        key: shortKey(key),
+      }),
+    )
+    .join(t("list.sep"));
+  const stuck = waiting.some((key) => closed.has(key));
+  return withTip(
+    h(
+      "span",
+      {
+        class: stuck ? "wait-badge wait-badge-closed" : "wait-badge",
+        role: "img",
+        "aria-label": label,
+      },
+      icon("wait"),
+      waiting.length > 1 &&
+        h(
+          "span",
+          { class: "wait-count", "aria-hidden": "true" },
+          String(waiting.length),
+        ),
+    ),
+    lines,
+    { named: true, fixed: true },
+  );
+}
+
 // A card filed beneath a parent the hierarchy does not allow, before the server
 // enforced it: always shown, with the server's reason as its tip.
 export function hierarchyMark(card) {
@@ -760,7 +798,7 @@ function tileType(card) {
   );
 }
 
-// The tile's detail (waits, full key and, on a card that moves, the keys that
+// The tile's detail (its full key and, on a card that moves, the keys that
 // move it) in a tip that floats beside the tile, so the tile keeps its size on
 // hover and focus. It opens on hover, on keyboard focus of the subject and on a
 // long press.
@@ -772,7 +810,6 @@ export function tileTip(card, movable = false) {
       class: "tip tile-tip tip-fixed",
       role: "tooltip",
     },
-    waitMark(card),
     h("span", { class: "tile-tip-key" }, card.key),
     movable && h("span", { class: "tile-tip-keys" }, t("board.keys")),
   );
@@ -811,6 +848,7 @@ export function cardFace(card, opts = {}) {
       tileType(card),
       h("span", { class: "tile-key" }, shortKey(card)),
       parentMark(card, parentOf, workspace),
+      waitBadge(card),
       routineMark(card),
       assignMark(card),
       pick && pickBadge(card, pick),
