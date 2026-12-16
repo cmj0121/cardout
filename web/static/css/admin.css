@@ -499,3 +499,15 @@ code.admin-meta {
   color: var(--alarm);
   font-weight: 600;
 }
+
+/* A user's row action that takes something away (deactivate): its icon in the
+   alarm colour, so it reads apart from the others before its confirmation. */
+.icon-button.admin-user-danger {
+  color: var(--alarm);
+}
+
+.icon-button.admin-user-danger:hover,
+.icon-button.admin-user-danger:focus-visible {
+  background: color-mix(in srgb, var(--alarm) 12%, transparent);
+  color: var(--alarm);
+}

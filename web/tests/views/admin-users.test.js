@@ -165,6 +165,11 @@ test("the Users tab lists everyone with their sign-ins, sessions, tokens and sta
     ann.querySelectorAll("[data-action]").map((b) => b.dataset.action),
     ["signout", "deactivate"],
   );
+  // Each row action is an icon named in its tip; deactivate's in the alarm colour.
+  assert.deepEqual(
+    ann.querySelectorAll("[data-action]").map((b) => b.className),
+    ["icon-button", "icon-button admin-user-danger"],
+  );
 
   const bea = rowOf(root, 3);
   assert.ok(bea.className.includes("admin-user-off"));

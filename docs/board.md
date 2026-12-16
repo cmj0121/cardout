@@ -38,7 +38,10 @@ repository first.
   page animates or transitions.
 - The board is icons first: a control, mark or short value names itself in one tooltip, the same everywhere, that
   opens at once on hover, on a control's keyboard focus and on a long press on a touch screen; the board sets no
-  native browser `title`. A primary action that writes its name out says more in the same tooltip.
+  native browser `title`. The setup, admin and account pages follow it: a row's or a list's action (Retry, Load more,
+  Edit, Cancel, Export, a user's Sign out or Deactivate, the latter in the alarm colour) is an icon too. Only a form's
+  commit (Create, Invite, Save, Rename, Delete) and the one call to action of a notice or an empty place (Sign in,
+  Add card, Clear filter) write their name out, and may say more in the same tooltip.
 - Every `⋯` menu (a card's actions, More actions and the account menu) is one WAI-ARIA menu button: Enter, Space or
   `↓` opens it on its first item (`↑` on its last), the arrow keys, Home and End move between items, Escape or
   picking an item closes it with focus back on its button, and Tab out of it closes it. A live redraw keeps focus

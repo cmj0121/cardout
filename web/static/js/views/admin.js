@@ -135,7 +135,6 @@ const failure = (err, retry) =>
     iconAction("button", {
       name: "retry",
       label: t("common.retry"),
-      className: "icon-button-labelled",
       onClick: retry,
     }),
   );
@@ -538,7 +537,6 @@ export function plansSection({
   const cancel = iconAction("button", {
     name: "close",
     label: t("common.cancel"),
-    className: "icon-button-labelled",
     onClick: () => close(),
   });
   const form = h(
@@ -573,7 +571,6 @@ export function plansSection({
   const add = iconAction("button", {
     name: "add",
     label: t("admin.plans.new"),
-    className: "icon-button-labelled",
     // Hidden until the plans are read: a new plan's name is checked against them.
     hidden: true,
     onClick: () => open(null, add),
@@ -654,7 +651,6 @@ export function plansSection({
       iconAction("button", {
         name: "edit",
         label: t("admin.plans.edit", { name: plan.name }),
-        className: "icon-button-labelled",
         onClick: () => open(plan, edit),
       });
     return h(

@@ -103,7 +103,7 @@ export function alertsSection({ api }) {
     const send = iconAction("button", {
       name: "bell",
       label: t("admin.alerts.test"),
-      className: "icon-button-primary icon-button-labelled",
+      className: "icon-button-primary",
       "aria-describedby": "admin-alerts-hint admin-alerts-status",
       onClick: () => test(),
     });
