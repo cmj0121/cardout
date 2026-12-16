@@ -186,31 +186,35 @@ body:has(.board) #app,
   font-size: var(--text-3);
 }
 
-/* Narrow screens: one column at a time, picked from a segmented row. */
+/* Narrow screens: one column at a time, picked from a segmented row of the
+   six columns' icons and counts, which fits a 360px screen. */
 .column-picker {
   display: flex;
   flex-wrap: nowrap;
-  gap: var(--space-3);
+  gap: var(--space-2);
   margin: 0;
-  padding: 0 var(--space-8) var(--space-5);
+  padding: 0 var(--space-6) var(--space-5);
   border: 0;
-  /* One row that scrolls sideways, not two rows over the cards; a fieldset
-     is min-content wide by default, which would widen the page instead. */
+  /* One row, not two over the cards; a fieldset is min-content wide by
+     default, which would widen the page instead. Should it ever overflow, a
+     thin scrollbar says there is more. */
   min-width: 0;
   overflow-x: auto;
-  scrollbar-width: none;
+  scrollbar-width: thin;
 }
 
 .column-option {
-  flex: none;
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
 }
 
 .column-option {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-6);
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-2);
   border-radius: var(--radius-control);
   background: var(--panel);
   color: var(--muted);
@@ -241,6 +245,19 @@ body:has(.board) #app,
 .column-option:has(input:focus-visible) {
   outline: 2px solid var(--card-back);
   outline-offset: 2px;
+}
+
+/* The column's name is its tip, open on keyboard focus of its radio too. */
+.column-option:has(input:focus-visible) > .tip {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.column-option .icon {
+  flex: none;
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
 }
 
 .column-option .count {

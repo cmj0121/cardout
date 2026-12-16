@@ -49,6 +49,8 @@ import {
   placeTarget,
   undoMove,
   undoQueue,
+  columnPicker,
+  withParam,
   searchBox,
   withSearch,
   searchHits,
@@ -285,6 +287,56 @@ test("filterMenu is a funnel of three pickers, solid with a count while a filter
     );
     on.querySelector(".filter-clear").click();
     assert.deepEqual(picked.at(-1), { ...f });
+  } finally {
+    uninstall();
+  }
+});
+
+test("withParam sets or drops one parameter of the hash", () => {
+  assert.equal(
+    withParam("#/board?repo=A", "column", "merged"),
+    "#/board?repo=A&column=merged",
+  );
+  assert.equal(
+    withParam("#/board?repo=A&column=queued", "column", "merged"),
+    "#/board?repo=A&column=merged",
+  );
+  assert.equal(withParam("#/board?column=queued", "column", ""), "#/board");
+  assert.equal(
+    withParam("#/board", "column", "initial"),
+    "#/board?column=initial",
+  );
+});
+
+test("columnPicker shows each column as its icon and count, named in its tip", () => {
+  const { uninstall } = installDom();
+  try {
+    const picked = [];
+    const cards = [
+      { key: "A", status: "queued" },
+      { key: "B", status: "queued" },
+      { key: "C", status: "merged" },
+    ];
+    const el = columnPicker(cards, (s) => picked.push(s), "queued");
+    const options = el.querySelectorAll(".column-option");
+    assert.deepEqual(
+      options.map((o) => o.dataset.status),
+      ["initial", "queued", "planning", "processing", "verifying", "merged"],
+    );
+    const queued = options[1];
+    assert.equal(queued.querySelector(".column-name"), null, "no text label");
+    assert.equal(queued.children[1].attrs.class, "icon icon-tray");
+    assert.equal(queued.querySelector(".count").textContent, "2");
+    assert.equal(tipOf(queued), "Queued");
+    const radio = queued.querySelector("input");
+    assert.equal(radio.getAttribute("aria-label"), "Queued");
+    assert.equal(radio.getAttribute("checked"), "");
+    assert.equal(
+      options[0].querySelector("input").getAttribute("checked"),
+      null,
+    );
+    options[5].querySelector("input").dispatchEvent({ type: "change" });
+    assert.deepEqual(picked, ["merged"]);
   } finally {
     uninstall();
   }
@@ -2301,6 +2353,51 @@ test("the search is kept in the URL as typed, with no new history entry", async 
   }
 });
 
+test("a phone's column pick is kept in column=, and its counts follow the search", async () => {
+  const replaced = [];
+  globalThis.history = {
+    state: null,
+    replaceState: (state, _title, url) => replaced.push(url),
+  };
+  globalThis.location = { hash: "#/board?repo=3F9A1B2C" };
+  const card = (id, status) => ({
+    id,
+    key: k(id),
+    repo: "3F9A1B2C",
+    type: "task",
+    subject: `card ${id}`,
+    status,
+  });
+  const b = await boardWith(
+    [card(1, "queued"), card(2, "queued"), card(3, "initial")],
+    "repo=3F9A1B2C",
+    { narrow: true },
+  );
+  try {
+    const option = (status) =>
+      b.root.querySelector(`.column-option[data-status="${status}"]`);
+    assert.equal(option("queued").querySelector(".count").textContent, "2");
+    option("queued").querySelector("input").dispatchEvent({ type: "change" });
+    assert.deepEqual(replaced, ["#/board?repo=3F9A1B2C&column=queued"]);
+    assert.ok(
+      b.root.querySelector(".pile-queued").classList.contains("is-current"),
+    );
+    globalThis.location.hash = replaced.at(-1);
+    const input = b.root.querySelector(".board-search-input");
+    input.value = "card 1";
+    input.dispatchEvent({ type: "input" });
+    assert.equal(option("queued").querySelector(".count").textContent, "1");
+    assert.equal(option("initial").querySelector(".count").textContent, "0");
+    input.value = "";
+    input.dispatchEvent({ type: "input" });
+    assert.equal(option("queued").querySelector(".count").textContent, "2");
+  } finally {
+    b.done();
+    delete globalThis.history;
+    delete globalThis.location;
+  }
+});
+
 test("applySearch hides the tiles a search misses and says how many match", () => {
   const tile = (key) => ({ dataset: { key }, hidden: false });
   const tiles = SEARCHED.map((c) => tile(c.key));
@@ -3092,8 +3189,19 @@ test("the stylesheet floats the notice over blurred columns, inside the stage, p
   );
 });
 
-async function boardWith(cards, query = "repo=3F9A1B2C") {
+async function boardWith(
+  cards,
+  query = "repo=3F9A1B2C",
+  { narrow = false } = {},
+) {
   const { doc, uninstall } = installDom();
+  // A phone-wide screen: one column at a time, under the column picker.
+  if (narrow)
+    globalThis.window.matchMedia = () => ({
+      matches: true,
+      addEventListener() {},
+      removeEventListener() {},
+    });
   const api = createFakeApi({
     repos: [{ hash: "3F9A1B2C", name: "cmj/cardout" }],
     cards,

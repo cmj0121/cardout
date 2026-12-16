@@ -282,6 +282,7 @@ export function sideCounts(cards) {
   );
 }
 
+// Each column's icon: its empty state's, and the phone's column picker's.
 const EMPTY = {
   initial: "chevron",
   queued: "tray",
@@ -1229,16 +1230,19 @@ export function searchBox(query, onSearch) {
   );
 }
 
-// The location hash with the search as its `q=`, or without one when empty.
-export function withSearch(hash, query) {
+// The location hash with `name=value`, or without `name` when value is blank.
+export function withParam(hash, name, value) {
   const at = hash.indexOf("?");
   const path = at === -1 ? hash : hash.slice(0, at);
   const params = new URLSearchParams(at === -1 ? "" : hash.slice(at + 1));
-  if (String(query ?? "").trim()) params.set("q", query);
-  else params.delete("q");
+  if (String(value ?? "").trim()) params.set(name, value);
+  else params.delete(name);
   const rest = params.toString().replaceAll("%2C", ",");
   return rest ? `${path}?${rest}` : path;
 }
+
+// The location hash with the search as its `q=`, or without one when empty.
+export const withSearch = (hash, query) => withParam(hash, "q", query);
 
 // Hides the tiles of `root` a search does not match → how many still show.
 // Each column then counts the tiles it shows, and one whose every tile is
@@ -1259,6 +1263,12 @@ export function applySearch(root, cards, query) {
     if (count) count.textContent = String(on ? seen : tiles.length);
     const miss = pile.querySelector(".search-miss");
     if (miss) miss.hidden = !(on && seen === 0 && tiles.length > 0);
+    // The phone's picker counts the same tiles.
+    const status = pile.querySelector(".stack")?.dataset.status;
+    const option = status
+      ? root.querySelector(`.column-option[data-status="${status}"] .count`)
+      : null;
+    if (option) option.textContent = String(on ? seen : tiles.length);
   }
   const status = root.querySelector(".search-status");
   if (status) status.textContent = on ? tn("board.search.hits", shown) : "";
@@ -1403,24 +1413,32 @@ export function confirmCloseMerged(dialog, { api, toast }, { repo, count }) {
   return form;
 }
 
-function columnPicker(cards, onPick) {
+// The phone's column picker: one row of the six columns, each its icon and
+// count, named in its tip, so all six fit a 360px screen. `current` is the
+// column on screen; onPick(status) shows another.
+export function columnPicker(cards, onPick, current = column) {
   return h(
     "fieldset",
     { class: "column-picker" },
     h("legend", { class: "visually-hidden" }, t("board.column")),
     columnCounts(cards).map(({ status, count }) =>
-      h(
-        "label",
-        { class: `column-option column-${status}` },
-        h("input", {
-          type: "radio",
-          name: "column",
-          value: status,
-          checked: status === column,
-          onChange: () => onPick(status),
-        }),
-        h("span", { class: "column-name" }, LABELS[status]),
-        h("span", { class: "count" }, count),
+      withTip(
+        h(
+          "label",
+          { class: `column-option column-${status}`, dataset: { status } },
+          h("input", {
+            type: "radio",
+            name: "column",
+            value: status,
+            checked: status === current,
+            "aria-label": LABELS[status],
+            onChange: () => onPick(status),
+          }),
+          icon(EMPTY[status]),
+          h("span", { class: "count" }, count),
+        ),
+        LABELS[status],
+        { named: true, fixed: true },
       ),
     ),
   );
@@ -1747,8 +1765,14 @@ export function render(root, ctx) {
     landing = { key, left: box.left, top: box.top, at: Date.now() };
   }
 
+  // The phone's column is kept in the URL's column=, as the search is.
   function pickColumn(status) {
     column = status;
+    globalThis.history?.replaceState(
+      history.state,
+      "",
+      withParam(location.hash, "column", status),
+    );
     for (const el of root.querySelectorAll(".pile"))
       el.classList.toggle(
         "is-current",

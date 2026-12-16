@@ -128,7 +128,8 @@
   `depends_on` 中有兩者皆非的項目時，視窗會列出每張這樣的 card 與它等待的對象，並拒絕建立。請 unblock 或重新
   queue 這個目標，讓 agent 寫一份以 `ref` 指稱這些 card 的新提議。
 - 看板填滿 navbar 下方的畫面：一欄的卡片超過畫面高度時只在該欄內捲動，頁面、navbar 與其他欄不動；欄位多於畫面寬度時仍可橫向捲動。
-- 窄螢幕上看板一次顯示一欄，並以可左右捲動的單列狀態選擇器切換。
+- 窄螢幕上看板一次顯示一欄，以一列六個欄位切換：每個欄位只顯示 icon 和卡片數，名稱在 tooltip 中，360px 寬的畫面也放得下。
+  搜尋時計數與欄首一樣只算顯示中的卡片。選擇的欄位保存在 URL 的 `column=`（不新增瀏覽紀錄），重新整理或分享連結時會開在該欄。
 - `--demo` 的範例儲存庫（URL 在保留網域 `.invalid` 上，永遠無法解析）不會被讀取，因此 navbar 不會出現警告，
   **Repo setup** 會開在 **General**；也只有它會說明 demo 資料來自 `cardout serve --demo`。
 - GitHub 拒絕 repo 的 token 時（`repository unreadable: auth`），看板與 **Repo setup** 會在 navbar 下方說明：

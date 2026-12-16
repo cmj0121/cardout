@@ -160,7 +160,9 @@ repository first.
   Unblock or queue the goal again so its agent writes a new proposal that names those cards by `ref`.
 - The board fits the screen below the navbar: a column longer than the screen scrolls on its own, and the page,
   the navbar and the other columns stay put. Columns wider than the screen still scroll sideways.
-- On a narrow screen the board shows one column at a time, with a status picker in one row that scrolls sideways.
+- On a narrow screen the board shows one column at a time, picked from a row of the six columns, each its icon and
+  card count and named in its tip, which fits a 360px screen. The counts follow a search, like the columns' own. The
+  picked column is kept in the URL's `column=` (with no new history entry), so a reload or a shared link opens on it.
 - A sample repository from `--demo` (its URL is on the reserved `.invalid` domain, which never resolves) is never
   read, so it raises no warning in the navbar and opens **Repo setup** on **General**; only it says that demo data
   comes from `cardout serve --demo`.
