@@ -1006,11 +1006,14 @@ export function searchHits(cards, query) {
   );
 }
 
-// The board's search box: it finds a card by CO-86, 86 or its full key, or by
-// words of its subject. onSearch(query) runs as it changes.
+// The board's search: a magnifier that opens its box (it stays open while it
+// has focus or text, see .board-search in toolbar.css). It finds a card by
+// CO-86, 86 or its full key, or by words of its subject. onSearch(query) runs
+// as it changes.
 export function searchBox(query, onSearch) {
   const input = h("input", {
     type: "search",
+    id: "board-search-input",
     class: "board-search-input",
     value: query,
     placeholder: t("board.search.placeholder"),
@@ -1022,6 +1025,15 @@ export function searchBox(query, onSearch) {
   return h(
     "div",
     { class: "board-search", role: "search" },
+    withTip(
+      h(
+        "label",
+        { class: "board-search-icon", for: "board-search-input" },
+        icon("search"),
+      ),
+      t("board.search"),
+      { named: true },
+    ),
     input,
     h("span", {
       class: "visually-hidden search-status",
@@ -1031,7 +1043,20 @@ export function searchBox(query, onSearch) {
   );
 }
 
+// The location hash with the search as its `q=`, or without one when empty.
+export function withSearch(hash, query) {
+  const at = hash.indexOf("?");
+  const path = at === -1 ? hash : hash.slice(0, at);
+  const params = new URLSearchParams(at === -1 ? "" : hash.slice(at + 1));
+  if (String(query ?? "").trim()) params.set("q", query);
+  else params.delete("q");
+  const rest = params.toString().replaceAll("%2C", ",");
+  return rest ? `${path}?${rest}` : path;
+}
+
 // Hides the tiles of `root` a search does not match → how many still show.
+// Each column then counts the tiles it shows, and one whose every tile is
+// hidden says so.
 export function applySearch(root, cards, query) {
   const hits = searchHits(cards, query);
   const on = String(query ?? "").trim() !== "";
@@ -1040,6 +1065,14 @@ export function applySearch(root, cards, query) {
     const hit = !on || hits.has(el.dataset.key);
     el.hidden = !hit;
     if (hit) shown++;
+  }
+  for (const pile of root.querySelectorAll(".pile")) {
+    const tiles = pile.querySelectorAll(".board-card");
+    const seen = tiles.filter((el) => !el.hidden).length;
+    const count = pile.querySelector(".pile-title .count");
+    if (count) count.textContent = String(on ? seen : tiles.length);
+    const miss = pile.querySelector(".search-miss");
+    if (miss) miss.hidden = !(on && seen === 0 && tiles.length > 0);
   }
   const status = root.querySelector(".search-status");
   if (status) status.textContent = on ? tn("board.search.hits", shown) : "";
@@ -1254,6 +1287,12 @@ export function pile(
   ].filter(Boolean);
   const hint =
     collapsible && h("p", { class: "fold-hint" }, foldHint(cards.length));
+  // A search that hides every tile of the column says so (applySearch).
+  const miss = h(
+    "p",
+    { class: "empty search-miss", hidden: true },
+    t("board.empty.filtered"),
+  );
   const count = h("span", { class: "count" }, cards.length);
   const panel = h(
     "section",
@@ -1284,6 +1323,7 @@ export function pile(
       onCloseMerged && closeMergedButton(cards.length, onCloseMerged),
     ),
     hint,
+    miss,
     body,
   );
   function setOpen(open) {
@@ -1490,8 +1530,16 @@ export function render(root, ctx) {
   let searched = [];
   // Repaints the search hits and the notice; draw() sets it for its board.
   let refresh = () => {};
+  // The search is kept in the URL as typed, without a new history entry.
+  const keepSearch = () =>
+    globalThis.history?.replaceState(
+      history.state,
+      "",
+      withSearch(location.hash, query),
+    );
   const search = searchBox(query, (q) => {
     query = q;
+    keepSearch();
     refresh();
   });
   // A hidden tab keeps its last draw, so on return the cards glide from
@@ -1640,7 +1688,10 @@ export function render(root, ctx) {
       query = "";
       input.value = "";
       if (f.type.length) go(boardHash({ repo: f.repo }, workspace));
-      else refresh();
+      else {
+        keepSearch();
+        refresh();
+      }
       input.focus();
     };
     const closeMerged = () =>

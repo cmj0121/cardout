@@ -68,8 +68,10 @@
 - 看板、card modal、活動紀錄與各個小視窗以簡寫 `CO-<ID>` 顯示 card（`CO-3F9A1B2C-86` 顯示為 `CO-86`）；
   網址仍使用完整 key，modal 會顯示完整 key 並附複製按鈕。`#/card/CO-<ID>` 會在 `?repo=` 指定的 repo、
   否則在你來自的看板的 repo、再否則在唯一有該 ID 的 repo 中開啟該 card，並導向完整 key 的網址；完整 key 的網址照常可用。
-- 看板的搜尋框可用 `CO-86`、`86`、`#86`、完整 key 或標題中的字找到 card，輸入時隱藏其他卡片；
-  `#/board?q=CO-86` 開啟看板時會預先填入。
+- 看板的搜尋平時是放大鏡圖示：點擊、Tab 或 `/` 會展開搜尋框，有內容時保持展開，清空並離開後收回圖示。
+  可用 `CO-86`、`86`、`#86`、完整 key 或標題中的字找到 card，輸入時隱藏其他卡片；每一欄改為計算顯示中的卡片，
+  所有卡片都被隱藏的欄會顯示沒有符合的卡片。輸入時搜尋會以 `q=` 保存在 URL 中（不新增瀏覽紀錄），重新整理或分享連結
+  都會保留；`#/board?q=CO-86` 開啟看板時會預先填入。
 - 開啟 card 會以 modal 疊在看板上，依重要程度顯示：類型、key 與狀態、subject、有設定時的上層、疊在其上的 card、依賴、holder、
   agent、model、分支、pull request 與 GitHub issue，接著是 summary，
   其後是 acceptance criteria、巢狀 card 與活動紀錄。Epic 與 story 的狀態會標示為取自其巢狀 card；它自己的目標等待驗收時

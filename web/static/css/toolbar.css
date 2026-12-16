@@ -399,20 +399,60 @@ body:has(.load-error) {
   gap: var(--space-2);
 }
 
+/* The search is a magnifier until it is used: its box opens while it has
+   focus (a click on the magnifier, Tab or /) or holds a search, and folds
+   back to the icon when left empty. */
 .board-search {
-  flex: 0 1 14rem;
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
   min-width: 0;
 }
 
+.board-search-icon {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.board-search-icon:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+
 .board-search-input {
-  width: 100%;
+  width: 0;
+  min-width: 0;
   font: inherit;
   font-size: var(--text-3);
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--edge);
+  padding: var(--space-2) 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
-  background: var(--card);
+  background: none;
   color: var(--ink);
+  transition:
+    width 160ms ease,
+    padding 160ms ease;
+}
+
+.board-search:focus-within .board-search-input,
+.board-search-input:not(:placeholder-shown) {
+  width: 14rem;
+  max-width: 100%;
+  padding-inline: var(--space-4);
+  border-color: var(--edge);
+  background: var(--card);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-search-input {
+    transition: none;
+  }
 }
 
 .board-card[hidden] {

@@ -84,8 +84,11 @@ repository first.
   `CO-3F9A1B2C-86`); the full key stays in the URL, and the modal shows it beside a button that copies it.
   `#/card/CO-<ID>` opens the card in the repository of its `?repo=`, else of the board you came from, else the only
   repository with that ID, and moves to the full key's URL; full-key URLs work as before.
-- The board's search box finds a card by `CO-86`, `86`, `#86` or its full key, or by words of its subject, and
-  hides the other tiles as you type; `#/board?q=CO-86` opens the board with it filled in.
+- The board's search is a magnifier: a click on it, Tab or `/` opens its box, which stays open while it holds a
+  search and folds back to the icon when left empty. It finds a card by `CO-86`, `86`, `#86` or its full key, or by
+  words of its subject, and hides the other tiles as you type; each column then counts the tiles it shows, and one
+  whose every tile is hidden says no card matches. The search is kept in the URL as `q=` while you type (without a
+  new history entry), so a reload or a shared link keeps it; `#/board?q=CO-86` opens the board with it filled in.
 - Opening a card shows it in a modal over the board, most important first: type, key and status, the subject, its
   parent, the card it is stacked on, its dependencies, holder, agent, model, branch, pull request and GitHub issue
   when set, the summary, then the acceptance criteria, nested cards and activity. An epic's or story's

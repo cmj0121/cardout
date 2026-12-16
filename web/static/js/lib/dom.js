@@ -405,6 +405,11 @@ const ICONS = {
     ["rect", { x: 2.25, y: 2.25, width: 11.5, height: 11.5, rx: 2 }],
     ["path", { d: "M5.25 8.25l1.9 1.9 3.6-4", "stroke-linejoin": "round" }],
   ],
+  // Search: a magnifying glass.
+  search: [
+    ["circle", { cx: 7, cy: 7, r: 4.25 }],
+    ["path", { d: "M10.25 10.25l3.5 3.5" }],
+  ],
   // Wait: an hourglass, its two bulbs between a top and a bottom bar.
   wait: [
     ["path", { d: "M4 2h8M4 14h8" }],
@@ -587,6 +592,7 @@ const SOLID = {
   epic: { fill: [0] },
   story: { fill: [0], cut: [1] },
   task: { fill: [0], cut: [1] },
+  search: { fill: [0] },
   wait: { fill: [1, 2] },
   model: { fill: [0] },
   bug: { fill: [0, 1], cut: [3] },

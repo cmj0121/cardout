@@ -42,6 +42,7 @@ import {
   noticeKind,
   applySearch,
   searchBox,
+  withSearch,
   searchHits,
   notifyToggle,
   subbar,
@@ -1896,6 +1897,19 @@ test("the board bar holds the search box between the type filter and the off-boa
   const input = findAll(search, (n) => n.tag === "input")[0];
   assert.equal(input.attrs.type, "search");
   assert.equal(input.attrs["aria-label"], "Search cards");
+  assert.equal(input.attrs.id, "board-search-input");
+  const [magnifier] = search.children;
+  assert.equal(magnifier.tag, "label");
+  assert.equal(
+    magnifier.attrs.for,
+    "board-search-input",
+    "a click opens the box",
+  );
+  assert.equal(tipOf(magnifier), "Search cards");
+  assert.equal(
+    findAll(magnifier, (n) => cls(n) === "icon icon-search").length,
+    1,
+  );
   assert.equal(input.value ?? input.attrs.value, "CO-86");
   input.value = "86";
   input.listeners.input();
@@ -1912,6 +1926,96 @@ test("searchHits keeps the cards a search names by CO-<ID>, ID or subject", () =
   assert.deepEqual([...searchHits(SEARCHED, "86")], [FULL86]);
   assert.deepEqual([...searchHits(SEARCHED, "search")], ["CO-3F9A1B2C-8"]);
   assert.equal(searchHits(SEARCHED, "").size, 2);
+});
+
+test("withSearch writes the search into the hash's q=, and drops it when empty", () => {
+  assert.equal(
+    withSearch("#/board?repo=AB", "CO-86"),
+    "#/board?repo=AB&q=CO-86",
+  );
+  assert.equal(
+    withSearch("#/board?repo=AB&q=old", "new"),
+    "#/board?repo=AB&q=new",
+  );
+  assert.equal(withSearch("#/board?repo=AB&q=old", "  "), "#/board?repo=AB");
+  assert.equal(withSearch("#/board", "x y"), "#/board?q=x+y");
+  assert.equal(withSearch("#/board?q=x", ""), "#/board");
+  assert.equal(
+    withSearch("#/board?repo=AB&type=task,bug", "s"),
+    "#/board?repo=AB&type=task,bug&q=s",
+  );
+});
+
+test("a search counts each column's shown tiles and marks a column it empties", async () => {
+  const b = await boardWith(
+    [1, 2, 3].map((id) => ({
+      id,
+      key: k(id),
+      repo: "3F9A1B2C",
+      type: "task",
+      subject: id === 3 ? "needle" : `card ${id}`,
+      status: id === 3 ? "initial" : "queued",
+    })),
+  );
+  try {
+    const pile = (s) => b.root.querySelector(`.pile-${s}`);
+    const count = (s) =>
+      pile(s).querySelector(".pile-title .count").textContent;
+    const miss = (s) => pile(s).querySelector(".search-miss");
+    assert.equal(count("queued"), "2");
+    assert.equal(miss("queued").hidden, true);
+    const input = b.root.querySelector(".board-search-input");
+    input.value = "needle";
+    input.dispatchEvent({ type: "input" });
+    assert.equal(count("initial"), "1");
+    assert.equal(count("queued"), "0");
+    assert.equal(miss("queued").hidden, false, "its every tile is hidden");
+    assert.equal(miss("queued").textContent, "No cards match this filter");
+    assert.equal(
+      miss("planning").hidden,
+      true,
+      "an empty column says nothing more",
+    );
+    input.value = "";
+    input.dispatchEvent({ type: "input" });
+    assert.equal(count("queued"), "2");
+    assert.equal(miss("queued").hidden, true);
+  } finally {
+    b.done();
+  }
+});
+
+test("the search is kept in the URL as typed, with no new history entry", async () => {
+  const replaced = [];
+  globalThis.history = {
+    state: null,
+    replaceState: (state, _title, url) => replaced.push(url),
+  };
+  globalThis.location = { hash: "#/board?repo=3F9A1B2C" };
+  const b = await boardWith([
+    {
+      id: 1,
+      key: k(1),
+      repo: "3F9A1B2C",
+      type: "task",
+      subject: "card 1",
+      status: "queued",
+    },
+  ]);
+  try {
+    const input = b.root.querySelector(".board-search-input");
+    input.value = "card";
+    input.dispatchEvent({ type: "input" });
+    assert.deepEqual(replaced, ["#/board?repo=3F9A1B2C&q=card"]);
+    globalThis.location.hash = replaced.at(-1);
+    input.value = "";
+    input.dispatchEvent({ type: "input" });
+    assert.deepEqual(replaced.at(-1), "#/board?repo=3F9A1B2C");
+  } finally {
+    b.done();
+    delete globalThis.history;
+    delete globalThis.location;
+  }
 });
 
 test("applySearch hides the tiles a search misses and says how many match", () => {
