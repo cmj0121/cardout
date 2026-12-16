@@ -54,8 +54,8 @@ repository first.
 - One navbar stays put across the overview, the board, Repo setup and the Blocked and Closed views: the brand and
   repo switcher on the left; then the live badge, the merge checker, the bell, Overview (with two or more
   repositories), Board, Blocked, Closed, Repo setup and New card; then the account menu (a person icon while sign-in
-  is off). From 1024px the views and New card write their names out, as tabs and one labelled call to action;
-  narrower, they are icons named in their tips. Blocked counts the repo's blocked cards in a red badge, read again
+  is off). At every width the views and New card are icons, each named in its tip, so the row stays compact; New
+  card is the accent stamp. Blocked counts the repo's blocked cards in a red badge, read again
   on every live change, so the work waiting on a human shows from every view. On the overview the repo picker reads
   **All repositories**; picking one opens its board.
   Switching views keeps it in place, so the bell and the merge checker's countdown carry on, and switching repos

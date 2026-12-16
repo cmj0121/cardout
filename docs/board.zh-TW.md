@@ -45,8 +45,8 @@
   移動過的 card 會從你離開時的位置滑到新位置；開啟減少動態效果時改以外框標示。
 - 總覽、看板、Repo setup 與 Blocked、Closed 檢視共用同一條固定的 navbar：左側是品牌與 repo 切換器；接著是 live 標記，
   以及 merge checker、鈴鐺、Overview（有兩個以上 repo 時）、Board、Blocked、Closed、Repo setup 與 New card；
-  最右側是帳號選單（未開啟登入時是人像圖示）。寬度 1024px 以上時，各檢視與 New card 直接顯示名稱，成為分頁與一個帶文字的
-  主要按鈕；更窄時是圖示，名稱在 tooltip 中。Blocked 以紅色徽章顯示該 repo 被 block 的 card 數，每次即時變更都會重新讀取，
+  最右側是帳號選單（未開啟登入時是人像圖示）。任何寬度下各檢視與 New card 都是圖示，名稱在 tooltip
+  中，讓這一列保持精簡；New card 以強調色標示。Blocked 以紅色徽章顯示該 repo 被 block 的 card 數，每次即時變更都會重新讀取，
   讓等待人類處理的工作在每個檢視都看得到。在總覽頁時 repo 切換器顯示 **All repositories**，選擇某個 repo 會開啟它的看板。
   切換檢視時 navbar 留在原位，鈴鐺與 merge checker 的倒數不會重設；切換 repo 時留在目前的檢視。目前的檢視以底線標示。
   各檢視自己的控制項放在 navbar 下方：看板的類型篩選與 Blocked、Closed 計數（也是拖放目標），以及 Blocked
