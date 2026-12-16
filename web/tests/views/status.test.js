@@ -26,6 +26,7 @@ import {
   unblockHash,
 } from "../../static/js/views/status.js";
 import { createBatch } from "../../static/js/views/batch.js";
+import { readStatic } from "../support/sources.js";
 import { ownText, settle as tick, tipOf, walker } from "../support/helpers.js";
 
 const ev = (at, kind, extra = {}) => ({
@@ -2773,4 +2774,13 @@ test("only one in-place form is open on the page across both groups", () => {
   } finally {
     uninstall();
   }
+});
+
+test("the Blocked view and the card toolbar write no button's name out: icons named in tips", () => {
+  for (const path of ["js/views/status.js", "js/views/card.js"])
+    assert.doesNotMatch(
+      readStatic(path),
+      /icon-button-labelled/,
+      `${path} writes a button's name out`,
+    );
 });

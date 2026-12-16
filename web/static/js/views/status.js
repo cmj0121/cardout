@@ -187,18 +187,8 @@ export function replyForm(
         ),
       ]
     : [
-        send(
-          "queue",
-          t("status.approve"),
-          "icon-button-primary icon-button-labelled",
-          "queued",
-        ),
-        send(
-          "unqueue",
-          t("status.reject"),
-          "icon-button-secondary icon-button-labelled",
-          "initial",
-        ),
+        send("queue", t("status.approve"), "icon-button-primary", "queued"),
+        send("unqueue", t("status.reject"), "icon-button-secondary", "initial"),
       ];
   const close = iconAction("button", {
     name: "archive",
@@ -210,7 +200,7 @@ export function replyForm(
     iconAction("button", {
       name: "check",
       label: t("status.saveAc"),
-      className: "icon-button-secondary icon-button-labelled reply-save-ac",
+      className: "icon-button-secondary reply-save-ac",
     });
   const note = ac && h("p", { class: "reply-note", "aria-live": "polite" });
   const buttons = [...sends, close];
@@ -286,7 +276,7 @@ export function retryForm(card, { onSend, onCancel, text: typed = "" }) {
     : iconAction("button", {
         name: "retry",
         label: t("status.retrySend"),
-        className: "icon-button-primary icon-button-labelled reply-send",
+        className: "icon-button-primary reply-send",
         dataset: { to: "queued" },
       });
   const close = iconAction("button", {
@@ -450,9 +440,8 @@ export function blockedRow(
               key: shortKey(card),
             }),
             tip: t(limited ? "status.retry" : "status.reply"),
-            // The row's one next step, its name written out.
-            className:
-              "unblock-button icon-button-primary icon-button-labelled",
+            // The row's one next step: the accent icon, named in its tip.
+            className: "unblock-button icon-button-primary",
             "aria-expanded": "false",
             draggable: "false",
           })
@@ -460,8 +449,7 @@ export function blockedRow(
             name: "unblock",
             label: t("card.unblockTitle", { key: shortKey(card) }),
             tip: t("menu.unblock"),
-            className:
-              "unblock-button icon-button-primary icon-button-labelled",
+            className: "unblock-button icon-button-primary",
             href: unblockHash(card),
             draggable: "false",
           }),
@@ -836,19 +824,19 @@ function batchBar(group, actions) {
     iconAction("button", {
       name: "check",
       label: t("batch.all"),
-      className: "icon-button-secondary icon-button-labelled batch-all",
+      className: "icon-button-secondary batch-all",
     }),
     iconAction("button", {
       name: "unfilter",
       label: t("batch.clear"),
-      className: "icon-button-secondary icon-button-labelled batch-clear",
+      className: "icon-button-secondary batch-clear",
       disabled: true,
     }),
     actions.map((a) =>
       iconAction("button", {
         name: a.icon,
         label: a.label,
-        className: "icon-button-primary icon-button-labelled batch-action",
+        className: "icon-button-primary batch-action",
         dataset: { action: a.name },
         disabled: true,
       }),

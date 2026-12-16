@@ -104,8 +104,9 @@
   再關閉該儲存庫所有 merged card；merge 紀錄仍保留在每張 card 的活動紀錄中。單張 merged card 則和其他 card 一樣
   從 `⋯` 選單關閉（見[生命週期](lifecycle.zh-TW.md#關閉-merged-card)）。
 - `blocked` 與 `closed` 是附計數的獨立檢視。blocked 檢視是給人類的工作佇列：每張 card 顯示被 block 的原因，
-  並以帶文字的主要按鈕 **Reply and unblock…**（達到上限的是 **Retry or close…**）將它移回流程。每組的批次列在勾選 card 前
-  只提供 **Select all**；勾選後才顯示已選數量、**Clear selection** 與批次動作。Blocked 的 epic 或 story 會顯示目標驗收找到的缺口與建議的 task；
+  並以主要圖示按鈕 **Reply and unblock…**（達到上限的是 **Retry or close…**）將它移回流程。每組的批次列在勾選 card 前
+  只提供 **Select all**；勾選後才顯示已選數量、**Clear selection** 與批次動作。這裡的每個按鈕（包含回覆與重試的表單）
+  都是圖示，名稱在 tooltip 中。Blocked 的 epic 或 story 會顯示目標驗收找到的缺口與建議的 task；
   **Unblock…** 可將它移到 `verifying` 重新驗收，或移到 `merged` 直接接受。Blocked 的空目標等待人類審視規劃 agent
   提出的 task；**Unblock…** 可將它移到 `queued`，讓 agent 建立這些 task，或移到 `initial` 稍後再排入佇列。
 - **建立提議的 card** 位於 blocked 檢視中 blocked 目標那一列與它的 card 詳細內容，列出它最近一次 block 提議的

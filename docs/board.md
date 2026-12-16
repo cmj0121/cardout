@@ -129,9 +129,10 @@ repository first.
   stay in each card's activity log. A single merged card closes from its `⋯` menu like any other (see
   [Lifecycle](lifecycle.md#closing-merged-cards)).
 - `blocked` and `closed` are separate views with counters. The blocked view is a work queue for humans: each card shows
-  why it is blocked, with **Reply and unblock…** (a limit's **Retry or close…**) as its labelled primary button to move
-  it back. Each group's batch bar offers only **Select all** until a card is picked; then it counts the picked cards and
-  offers **Clear selection** and the batch actions. A blocked epic or story shows the gaps and the tasks its goal
+  why it is blocked, with **Reply and unblock…** (a limit's **Retry or close…**) as its primary icon to move it back.
+  Each group's batch bar offers only **Select all** until a card is picked; then it counts the picked cards and offers
+  **Clear selection** and the batch actions. Every button here, in the reply and retry forms too, is an icon named in
+  its tooltip. A blocked epic or story shows the gaps and the tasks its goal
   verification proposed; **Unblock…** sends it to `verifying` for another check or to `merged` to accept it. A blocked
   empty goal waits on the tasks its planning agent proposed; **Unblock…** sends it to `queued`, the go-ahead for the
   agent to file them, or to `initial` to queue it later.
