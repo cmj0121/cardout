@@ -399,6 +399,58 @@ body:has(.load-error) {
   gap: var(--space-2);
 }
 
+/* The filter: a funnel, solid with a count while any filter is on, that
+   opens a popover of pickers. */
+.filter-button {
+  position: relative;
+}
+
+.filter-on {
+  color: var(--ink);
+}
+
+.filter-count {
+  position: absolute;
+  top: -0.15rem;
+  right: -0.25rem;
+  min-width: 1.15rem;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pile);
+  background: var(--card-back);
+  color: var(--on-accent);
+  font-size: var(--text-1);
+  font-weight: 700;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-menu {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 15rem;
+  padding: var(--space-5);
+}
+
+.filter-field {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-2);
+  color: var(--muted);
+}
+
+.filter-select {
+  width: 100%;
+  max-width: 18rem;
+  font: inherit;
+  font-size: var(--text-3);
+  color: var(--ink);
+}
+
+.filter-menu .menu-list:empty {
+  display: none;
+}
+
 /* The search is a magnifier until it is used: its box opens while it has
    focus (a click on the magnifier, Tab or /) or holds a search, and folds
    back to the icon when left empty. */

@@ -405,6 +405,13 @@ const ICONS = {
     ["rect", { x: 2.25, y: 2.25, width: 11.5, height: 11.5, rx: 2 }],
     ["path", { d: "M5.25 8.25l1.9 1.9 3.6-4", "stroke-linejoin": "round" }],
   ],
+  // Filter: a funnel.
+  filter: [
+    [
+      "path",
+      { d: "M2 2.75h12L9.5 8.25v4.5l-3 1.5v-6z", "stroke-linejoin": "round" },
+    ],
+  ],
   // Search: a magnifying glass.
   search: [
     ["circle", { cx: 7, cy: 7, r: 4.25 }],
@@ -592,6 +599,7 @@ const SOLID = {
   epic: { fill: [0] },
   story: { fill: [0], cut: [1] },
   task: { fill: [0], cut: [1] },
+  filter: { fill: [0] },
   search: { fill: [0] },
   wait: { fill: [1, 2] },
   model: { fill: [0] },

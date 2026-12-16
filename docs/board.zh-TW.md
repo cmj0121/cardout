@@ -72,6 +72,10 @@
   可用 `CO-86`、`86`、`#86`、完整 key 或標題中的字找到 card，輸入時隱藏其他卡片；每一欄改為計算顯示中的卡片，
   所有卡片都被隱藏的欄會顯示沒有符合的卡片。輸入時搜尋會以 `q=` 保存在 URL 中（不新增瀏覽紀錄），重新整理或分享連結
   都會保留；`#/board?q=CO-86` 開啟看板時會預先填入。
+- 類型 chip 旁的漏斗圖示開啟其他篩選：**Agent** 只顯示指定給或被某個 agent 認領的 card，**認領** 只顯示已被認領或未被認領的
+  card，**位於** 只顯示某個 epic 或 story 與它底下（任何層級）的 card。每個條件都保存在 URL（`agent=`、`picked=yes` 或
+  `no`、`parent=<key>`），並與類型和搜尋一起套用。有條件套用時漏斗變為實心並顯示數量，popover 中的 **清除篩選**
+  與篩選後看板為空時的 **Clear filter** 都會移除它們。
 - 開啟 card 會以 modal 疊在看板上，依重要程度顯示：類型、key 與狀態、subject、有設定時的上層、疊在其上的 card、依賴、holder、
   agent、model、分支、pull request 與 GitHub issue，接著是 summary，
   其後是 acceptance criteria、巢狀 card 與活動紀錄。Epic 與 story 的狀態會標示為取自其巢狀 card；它自己的目標等待驗收時

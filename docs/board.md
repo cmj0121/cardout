@@ -89,6 +89,11 @@ repository first.
   words of its subject, and hides the other tiles as you type; each column then counts the tiles it shows, and one
   whose every tile is hidden says no card matches. The search is kept in the URL as `q=` while you type (without a
   new history entry), so a reload or a shared link keeps it; `#/board?q=CO-86` opens the board with it filled in.
+- Beside the type chips, a funnel opens the board's other filters: **Agent** keeps the cards assigned to or picked by
+  one agent, **Pick** the cards an agent has picked or those it has not, and **Under** one epic or story with every card
+  beneath it, at any depth. Each is kept in the URL (`agent=`, `picked=yes` or `no`, `parent=<key>`) and they combine
+  with the types and the search. While any is on the funnel is solid with how many, and **Clear filters** in its
+  popover, like **Clear filter** on a board they empty, takes them off.
 - Opening a card shows it in a modal over the board, most important first: type, key and status, the subject, its
   parent, the card it is stacked on, its dependencies, holder, agent, model, branch, pull request and GitHub issue
   when set, the summary, then the acceptance criteria, nested cards and activity. An epic's or story's

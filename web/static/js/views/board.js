@@ -107,12 +107,42 @@ export function frontColumn(query) {
   return BOARD_STATUSES.includes(want) ? want : null;
 }
 
-// Every board column always shows; an old `status` param is ignored.
+// The pick states the filter tells apart; "" is any.
+export const PICKED = ["yes", "no"];
+
+// Every board column always shows; an old `status` param is ignored. Besides
+// the types, the filter keeps the cards of one agent (assigned or picking),
+// picked or not, and the cards under one epic or story (`parent`, with it).
 export function parseBoardQuery(query, repos) {
+  const picked = query.get("picked");
   return {
     repo: pickRepo(query, repos),
     type: listParam(query, "type", TYPES),
+    agent: query.get("agent") ?? "",
+    picked: PICKED.includes(picked) ? picked : "",
+    parent: query.get("parent") ?? "",
   };
+}
+
+// Whether `f` hides any card: a type, agent, pick state or parent is set.
+export const isFiltered = (f) =>
+  f.type.length > 0 || !!f.agent || !!f.picked || !!f.parent;
+
+// The keys of the parent filter's family, the parent and every card nested
+// under it (below is nestedUnder's), worked out once a board; null with no
+// parent filter.
+export function familyOf(f, below) {
+  if (!f.parent) return null;
+  return new Set([f.parent, ...below(f.parent).map((c) => c.key)]);
+}
+
+// Whether `card` passes the filter beyond its type. family: familyOf's keys.
+export function matchesFilter(card, f, family = null, now = new Date()) {
+  const pick = activePick(card, now);
+  if (f.agent && card.agent !== f.agent && pick?.agent !== f.agent)
+    return false;
+  if (f.picked && (f.picked === "yes") !== !!pick) return false;
+  return !f.parent || !!family?.has(card.key);
 }
 
 // tab: the Repo setup tab to open; none opens the default one. workspace: the slug
@@ -123,9 +153,12 @@ export const settingsHash = (repo, tab, workspace = null) =>
     workspace,
   );
 
-function query({ repo, type = [] }) {
+function query({ repo, type = [], agent, picked, parent }) {
   const q = new URLSearchParams({ repo });
   if (type.length) q.set("type", type.join(","));
+  if (agent) q.set("agent", agent);
+  if (picked) q.set("picked", picked);
+  if (parent) q.set("parent", parent);
   return q.toString().replaceAll("%2C", ",");
 }
 
@@ -134,16 +167,106 @@ export const boardHash = (f, workspace = null) =>
 
 // The create dialog's onCreated for a board showing filter `f`: a new card
 // the board would not show opens its repository's board, without the type
-// filter when that hides it.
+// filter when that hides it, and without the agent, pick and parent filters
+// (a new card has no pick, and may sit anywhere).
 export const afterCreate =
   (f, go, workspace = null) =>
   (card) => {
     const hideType = f.type.length > 0 && !f.type.includes(card.type);
-    if (card.repo !== f.repo || hideType)
+    const narrowed = !!(f.agent || f.picked || f.parent);
+    if (card.repo !== f.repo || hideType || narrowed)
       go(
         boardHash({ repo: card.repo, type: hideType ? [] : f.type }, workspace),
       );
   };
+
+// The filter's choices from the board's cards: every agent assigned or
+// picking, and every epic and story that is not closed, in board order.
+export function filterChoices(all, now = new Date()) {
+  const agents = new Set();
+  for (const c of all) {
+    if (c.agent) agents.add(c.agent);
+    const pick = activePick(c, now);
+    if (pick) agents.add(pick.agent);
+  }
+  return {
+    agents: [...agents].sort(),
+    parents: all.filter(
+      (c) => (c.type === "epic" || c.type === "story") && c.status !== "closed",
+    ),
+  };
+}
+
+// The board's filter beyond the types: a funnel that opens a popover of three
+// pickers (agent, pick state, parent); solid, with how many are on, while any
+// is. onPick(next) runs with the whole next filter.
+export function filterMenu(f, choices, onPick) {
+  const on = [f.agent, f.picked, f.parent].filter(Boolean).length;
+  const select = (name, label, choices) => {
+    // A value from the URL the board offers no more (a closed parent, an
+    // agent with no card) still shows as picked, so the picker matches the
+    // count on the funnel.
+    const lost = f[name] && !choices.some(([value]) => value === f[name]);
+    const shown = name === "parent" ? shortKey(f[name]) : f[name];
+    const options = lost ? [...choices, [f[name], shown]] : choices;
+    const el = h(
+      "select",
+      {
+        name,
+        class: "filter-select",
+        onChange: () => onPick({ ...f, [name]: el.value }),
+      },
+      h("option", { value: "" }, t("board.filter.any")),
+      options.map(([value, text]) =>
+        h("option", { value, selected: value === f[name] }, text),
+      ),
+    );
+    el.value = f[name];
+    return h("label", { class: "filter-field" }, h("span", {}, label), el);
+  };
+  const label = on ? tn("board.filter.on", on) : t("board.filter");
+  const m = menu({
+    label,
+    // The funnel and its tip, solid with the count while a filter is on.
+    content: [
+      icon("filter", { active: on > 0 }),
+      tip(label, { "aria-hidden": "true" }),
+      on > 0 &&
+        h("span", { class: "filter-count", "aria-hidden": "true" }, String(on)),
+    ],
+    buttonClass: on
+      ? "icon-button filter-button filter-on"
+      : "icon-button filter-button",
+    panelClass: "filter-menu",
+    head: [
+      select(
+        "agent",
+        t("board.filter.agent"),
+        choices.agents.map((a) => [a, a]),
+      ),
+      select("picked", t("board.filter.picked"), [
+        ["yes", t("board.filter.pickedYes")],
+        ["no", t("board.filter.pickedNo")],
+      ]),
+      select(
+        "parent",
+        t("board.filter.parent"),
+        choices.parents.map((c) => [c.key, `${shortKey(c)} · ${c.subject}`]),
+      ),
+    ],
+    foot: on
+      ? [
+          iconAction("button", {
+            name: "unfilter",
+            label: t("board.filter.clear"),
+            className: "filter-clear",
+            onClick: () => onPick({ ...f, agent: "", picked: "", parent: "" }),
+          }),
+        ]
+      : [],
+  });
+  return m.el;
+}
 
 export const sideHash = (status, f, workspace = null) =>
   inWorkspace(`#/status/${status}?${query(f)}`, workspace);
@@ -1088,6 +1211,7 @@ export function boardBar({
   go,
   search = null,
   workspace = null,
+  choices = null,
 }) {
   return subbar(
     chips(
@@ -1106,6 +1230,8 @@ export function boardBar({
         ),
       typeMark,
     ),
+    choices &&
+      filterMenu(filter, choices, (next) => go(boardHash(next, workspace))),
     search,
     sideLinks(sideCounts(side), filter, null, workspace, blockedOf(side)),
   );
@@ -1651,9 +1777,12 @@ export function render(root, ctx) {
           // Every card, so an epic's menu sees descendants the filter hides.
           all = await api.listCards({ repo: f.repo });
         }
-        const cards = f.type.length
-          ? all.filter((c) => f.type.includes(c.type))
-          : all;
+        const family = familyOf(f, nestedUnder(all));
+        const cards = all.filter(
+          (c) =>
+            (!f.type.length || f.type.includes(c.type)) &&
+            matchesFilter(c, f, family),
+        );
         const side = cards.filter((c) => SIDE_STATUSES.includes(c.status));
         return { repos, f, all, cards, side };
       },
@@ -1687,7 +1816,7 @@ export function render(root, ctx) {
       const input = search.querySelector(".board-search-input");
       query = "";
       input.value = "";
-      if (f.type.length) go(boardHash({ repo: f.repo }, workspace));
+      if (isFiltered(f)) go(boardHash({ repo: f.repo }, workspace));
       else {
         keepSearch();
         refresh();
@@ -1717,7 +1846,7 @@ export function render(root, ctx) {
           cards.filter((c) => c.status === s),
           {
             onAdd: s === "initial" ? create : null,
-            filtered: f.type.length > 0,
+            filtered: isFiltered(f),
             onRun,
             onCloseMerged: s === "merged" ? closeMerged : null,
             below,
@@ -1752,7 +1881,7 @@ export function render(root, ctx) {
     let showing = null;
     refresh = () => {
       const shown = applySearch(root, searched, query);
-      const filtered = f.type.length > 0 || query.trim() !== "";
+      const filtered = isFiltered(f) || query.trim() !== "";
       const kind = noticeKind({ total, shown, filtered });
       // Each keystroke of a missing search keeps the notice it shows: no
       // replayed entrance, no repeated announcement.
@@ -1773,7 +1902,14 @@ export function render(root, ctx) {
       if (picker) veil(picker, kind !== null);
     };
     root.append(
-      boardBar({ filter: f, side, go, search, workspace }),
+      boardBar({
+        filter: f,
+        side,
+        go,
+        search,
+        workspace,
+        choices: filterChoices(all),
+      }),
       ...[
         authNotice(current, {
           next: boardHash(f, workspace),

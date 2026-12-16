@@ -41,6 +41,11 @@ import {
   boardNotice,
   noticeKind,
   applySearch,
+  familyOf,
+  filterChoices,
+  filterMenu,
+  isFiltered,
+  matchesFilter,
   searchBox,
   withSearch,
   searchHits,
@@ -110,7 +115,13 @@ test("parseBoardQuery keeps known types in canonical order and ignores status", 
       q("repo=A7C04E91&status=merged,initial&type=bug,bogus,epic"),
       repos,
     ),
-    { repo: "A7C04E91", type: ["epic", "bug"] },
+    {
+      repo: "A7C04E91",
+      type: ["epic", "bug"],
+      agent: "",
+      picked: "",
+      parent: "",
+    },
   );
 });
 
@@ -120,11 +131,173 @@ test("parseBoardQuery treats missing, unknown-only or full type lists as all", (
 });
 
 test("boardHash round-trips through parseBoardQuery", () => {
-  const f = { repo: "A7C04E91", type: ["story", "bug"] };
+  const f = {
+    repo: "A7C04E91",
+    type: ["story", "bug"],
+    agent: "",
+    picked: "",
+    parent: "",
+  };
   const hash = boardHash(f);
   assert.equal(hash, "#/board?repo=A7C04E91&type=story,bug");
   assert.deepEqual(parseBoardQuery(q(hash.split("?")[1]), repos), f);
+  const narrow = {
+    ...f,
+    agent: "codex",
+    picked: "yes",
+    parent: "CO-A7C04E91-3",
+  };
+  const wide = boardHash(narrow);
+  assert.equal(
+    wide,
+    "#/board?repo=A7C04E91&type=story,bug&agent=codex&picked=yes&parent=CO-A7C04E91-3",
+  );
+  assert.deepEqual(parseBoardQuery(q(wide.split("?")[1]), repos), narrow);
+  assert.equal(parseBoardQuery(q("picked=maybe"), repos).picked, "", "unknown");
   assert.equal(boardHash({ repo: "3F9A1B2C" }), "#/board?repo=3F9A1B2C");
+});
+
+test("matchesFilter keeps one agent's cards, picked or not, and one parent's family", () => {
+  const now = new Date("2026-12-01T10:00:00Z");
+  const pick = (agent) => ({
+    agent,
+    at: "2026-12-01T09:00:00Z",
+    leaseUntil: "2026-12-01T11:00:00Z",
+  });
+  const epic = { key: "E", type: "epic" };
+  const story = { key: "S", type: "story", parent: "E" };
+  const task = { key: "T", type: "task", parent: "S", agent: "codex" };
+  const loose = { key: "L", type: "task", pick: pick("claude-1") };
+  const below = nestedUnder([epic, story, task, loose]);
+  const any = { type: [], agent: "", picked: "", parent: "" };
+  const keep = (f) =>
+    [epic, story, task, loose]
+      .filter((c) => matchesFilter(c, f, familyOf(f, below), now))
+      .map((c) => c.key);
+  assert.deepEqual(keep(any), ["E", "S", "T", "L"]);
+  assert.deepEqual(keep({ ...any, agent: "codex" }), ["T"], "assigned");
+  assert.deepEqual(keep({ ...any, agent: "claude-1" }), ["L"], "picking");
+  assert.deepEqual(keep({ ...any, picked: "yes" }), ["L"]);
+  assert.deepEqual(keep({ ...any, picked: "no" }), ["E", "S", "T"]);
+  assert.deepEqual(
+    keep({ ...any, parent: "E" }),
+    ["E", "S", "T"],
+    "at any depth",
+  );
+  assert.deepEqual(keep({ ...any, parent: "S" }), ["S", "T"]);
+  assert.deepEqual(keep({ ...any, parent: "E", agent: "codex" }), ["T"]);
+  const lapsed = new Date("2026-12-01T12:00:00Z");
+  assert.equal(
+    matchesFilter(loose, { ...any, picked: "yes" }, null, lapsed),
+    false,
+  );
+  assert.equal(familyOf(any, below), null);
+  assert.deepEqual([...familyOf({ ...any, parent: "S" }, below)], ["S", "T"]);
+});
+
+test("isFiltered is on for a type, agent, pick state or parent", () => {
+  const any = { type: [], agent: "", picked: "", parent: "" };
+  assert.equal(isFiltered(any), false);
+  assert.equal(isFiltered({ ...any, type: ["bug"] }), true);
+  assert.equal(isFiltered({ ...any, agent: "codex" }), true);
+  assert.equal(isFiltered({ ...any, picked: "no" }), true);
+  assert.equal(isFiltered({ ...any, parent: "E" }), true);
+});
+
+test("filterChoices lists each agent once and the open epics and stories in board order", () => {
+  const now = new Date("2026-12-01T10:00:00Z");
+  const cards = [
+    { key: "E", type: "epic", status: "processing", agent: "grok" },
+    { key: "S", type: "story", status: "closed" },
+    { key: "S2", type: "story", status: "queued" },
+    {
+      key: "T",
+      type: "task",
+      status: "processing",
+      agent: "codex",
+      pick: { agent: "codex", at: "x", leaseUntil: "2026-12-01T11:00:00Z" },
+    },
+    {
+      key: "B",
+      type: "bug",
+      status: "processing",
+      pick: { agent: "claude-1", at: "x", leaseUntil: "2026-12-01T11:00:00Z" },
+    },
+  ];
+  const c = filterChoices(cards, now);
+  assert.deepEqual(c.agents, ["claude-1", "codex", "grok"]);
+  assert.deepEqual(
+    c.parents.map((p) => p.key),
+    ["E", "S2"],
+  );
+});
+
+test("filterMenu is a funnel of three pickers, solid with a count while a filter is on", () => {
+  const { uninstall } = installDom();
+  try {
+    const f = { repo: "3F9A1B2C", type: [], agent: "", picked: "", parent: "" };
+    const choices = {
+      agents: ["codex"],
+      parents: [{ key: FULL86, shortKey: "CO-86", subject: "Short keys" }],
+    };
+    const picked = [];
+    const off = filterMenu(f, choices, (next) => picked.push(next));
+    const button = off.querySelector(".menu-button");
+    assert.equal(button.getAttribute("aria-label"), "Filter cards");
+    assert.equal(button.className, "menu-button icon-button filter-button");
+    assert.equal(button.querySelector(".filter-count"), null);
+    const selects = off.querySelectorAll(".filter-select");
+    assert.deepEqual(
+      selects.map((el) => el.getAttribute("name")),
+      ["agent", "picked", "parent"],
+    );
+    assert.deepEqual(
+      selects[2].querySelectorAll("option").map((o) => o.textContent),
+      ["Any", "CO-86 · Short keys"],
+    );
+    assert.equal(off.querySelector(".filter-clear"), null);
+    selects[0].value = "codex";
+    selects[0].dispatchEvent({ type: "change" });
+    assert.deepEqual(picked, [{ ...f, agent: "codex" }]);
+
+    const on = filterMenu(
+      { ...f, agent: "codex", parent: FULL86 },
+      choices,
+      (next) => picked.push(next),
+    );
+    const solid = on.querySelector(".menu-button");
+    assert.equal(
+      solid.getAttribute("aria-label"),
+      "Filter cards: 2 filters on",
+    );
+    assert.match(solid.className, /filter-on/);
+    assert.equal(solid.querySelector(".filter-count").textContent, "2");
+    assert.match(solid.children[0].attrs.class, /icon-solid/);
+    const lost = filterMenu({ ...f, agent: "gone" }, choices, () => {});
+    const agent = lost.querySelector(".filter-select");
+    assert.equal(agent.value, "gone", "a URL value the board no longer offers");
+    assert.deepEqual(
+      agent.querySelectorAll("option").map((o) => o.textContent),
+      ["Any", "codex", "gone"],
+    );
+    on.querySelector(".filter-clear").click();
+    assert.deepEqual(picked.at(-1), { ...f });
+  } finally {
+    uninstall();
+  }
+});
+
+test("afterCreate drops the agent, pick and parent filters a new card may miss", () => {
+  const went = [];
+  const f = {
+    repo: "A7C04E91",
+    type: ["task"],
+    agent: "codex",
+    picked: "",
+    parent: "",
+  };
+  afterCreate(f, (hash) => went.push(hash))({ repo: "A7C04E91", type: "task" });
+  assert.deepEqual(went, ["#/board?repo=A7C04E91&type=task"]);
 });
 
 test("afterCreate opens the board of a new card the filter would hide", () => {
@@ -2809,7 +2982,7 @@ test("the stylesheet floats the notice over blurred columns, inside the stage, p
   );
 });
 
-async function boardWith(cards) {
+async function boardWith(cards, query = "repo=3F9A1B2C") {
   const { doc, uninstall } = installDom();
   const api = createFakeApi({
     repos: [{ hash: "3F9A1B2C", name: "cmj/cardout" }],
@@ -2821,7 +2994,7 @@ async function boardWith(cards) {
   const stop = render(root, {
     api,
     session: null,
-    route: { query: new URLSearchParams("repo=3F9A1B2C") },
+    route: { query: new URLSearchParams(query) },
     go: (hash) => went.push(hash),
     toast() {},
   });
@@ -2836,6 +3009,41 @@ async function boardWith(cards) {
     },
   };
 }
+
+test("a board opened with parent= shows that card's family alone, under a solid funnel", async () => {
+  const card = (id, extra) => ({
+    id,
+    key: k(id),
+    repo: "3F9A1B2C",
+    type: "task",
+    subject: `card ${id}`,
+    status: "queued",
+    ...extra,
+  });
+  const b = await boardWith(
+    [
+      card(1, { type: "story", status: "processing" }),
+      card(2, { parent: k(1) }),
+      card(3),
+    ],
+    `repo=3F9A1B2C&parent=${k(1)}`,
+  );
+  try {
+    const keys = b.root
+      .querySelectorAll(".board-card")
+      .map((el) => el.dataset.key);
+    assert.deepEqual(keys.sort(), [k(1), k(2)]);
+    const funnel = b.root.querySelector(".filter-button");
+    assert.match(funnel.className, /filter-on/);
+    assert.equal(funnel.querySelector(".filter-count").textContent, "1");
+    const parent = b.root.querySelector(".filter-select[name=parent]");
+    assert.equal(parent.value, k(1));
+    b.root.querySelector(".filter-clear").click();
+    assert.deepEqual(b.went, ["#/board?repo=3F9A1B2C"]);
+  } finally {
+    b.done();
+  }
+});
 
 const veiled = (el) =>
   el.classList.contains("board-veiled") && el.getAttribute("inert") === "";
