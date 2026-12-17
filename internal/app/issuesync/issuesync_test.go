@@ -485,10 +485,10 @@ func wakeOf(b *notify.Broker) <-chan struct{} {
 	return w
 }
 
-// TestClosedRepoWritesNothing: the events of a repository no admin approved stay off GitHub, the
-// card saying why, with one warning however many ticks pass; once approved they are written.
+// TestClosedRepoWritesNothing: the events of a repository no admin approved stay off GitHub, with no
+// failed attempt and no log line however many ticks pass; once approved they are written at once.
 func TestClosedRepoWritesNothing(t *testing.T) {
-	for state, why := range map[string]string{core.ReviewPending: "waits for a CardOut admin", core.ReviewRejected: "was rejected"} {
+	for _, state := range []string{core.ReviewPending, core.ReviewRejected} {
 		t.Run(state, func(t *testing.T) {
 			e := newSyncEnv(t)
 			ctx := context.Background()
@@ -498,17 +498,19 @@ func TestClosedRepoWritesNothing(t *testing.T) {
 			if _, err := e.st.Comment(ctx, e.linked, "Seen.", apptest.Ada); err != nil {
 				t.Fatal(err)
 			}
+			listed, err := e.st.IssueSyncDue(ctx, batch)
+			if err != nil || len(listed) != 1 {
+				t.Fatalf("due = %+v, %v", listed, err)
+			}
 			apptest.Review(t, e.path, hash, state)
-			due := func() { apptest.ExecAt(t, e.path, "UPDATE cards SET issue_sync_at = NULL") }
 			for range 3 {
 				wantCalls(t, e.run(t))
-				due()
 			}
-			if s := e.card(t, e.linked).Issue.Sync; s == nil || !strings.Contains(s.Error, why) {
-				t.Errorf("sync state = %+v, want %q", s, why)
-			}
-			if n := strings.Count(logs.String(), "\n"); n != 1 {
-				t.Errorf("logged %d lines: %s", n, logs.String())
+			// and one listed just before the repository was closed
+			e.sync.syncRepo(ctx, hash, listed)
+			wantCalls(t, e.api.Take())
+			if s := e.card(t, e.linked).Issue.Sync; s != nil || logs.String() != "" {
+				t.Errorf("sync state = %+v, log = %s", s, logs.String())
 			}
 			apptest.Review(t, e.path, hash, core.ReviewApproved)
 			wantCalls(t, e.run(t), "comment #4 Comment by `ada` on card `"+e.linked+"`:\n\nSeen.")

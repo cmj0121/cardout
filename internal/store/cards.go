@@ -143,7 +143,8 @@ type Issues interface {
 // IssueSync is the cursor of the job that mirrors a card's events to its GitHub issue.
 type IssueSync interface {
 	// IssueSyncDue returns, oldest first and at most limit, the cards linked to a GitHub issue
-	// that have events past their sync cursor and whose next attempt is due.
+	// that have events past their sync cursor and whose next attempt is due. The cards of a repo
+	// that is not approved wait for its approval, with no failed attempt.
 	IssueSyncDue(ctx context.Context, limit int) ([]core.IssueSync, error)
 	// IssueSynced moves key's sync cursor forward to seq (never back) and clears a recorded
 	// failure; cleared reports whether there was one.

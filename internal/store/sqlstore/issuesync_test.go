@@ -149,6 +149,40 @@ func TestIssueSyncFailedWaitsAndShowsOnTheCard(t *testing.T) {
 	}
 }
 
+// TestIssueSyncDueLeavesOutClosedRepos: the cards of a repository that is not approved are not due,
+// those of another are, and an approval makes them due at once.
+func TestIssueSyncDueLeavesOutClosedRepos(t *testing.T) {
+	ctx := context.Background()
+	s := fixture(t)
+	r, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/o/other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, repo := range []string{repoA, r.Hash} {
+		if _, err := s.ImportIssues(ctx, repo, []core.NewIssue{newIssue(3, "task", "one")}, human); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const url = "https://github.com/o/a"
+	setURL(t, s, repoA, url)
+	for _, tc := range []struct {
+		review string
+		want   int
+	}{{core.ReviewPending, 1}, {core.ReviewRejected, 1}, {core.ReviewApproved, 2}} {
+		if tc.review == core.ReviewApproved {
+			if _, _, err := s.DecideRepo(ctx, repoA, url, true, human); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			setReview(t, s, repoA, tc.review)
+		}
+		due, err := s.IssueSyncDue(ctx, 50)
+		if err != nil || len(due) != tc.want || tc.want == 1 && due[0].Repo != r.Hash {
+			t.Errorf("due while repoA is %s: %+v, %v", tc.review, due, err)
+		}
+	}
+}
+
 func TestIssueSyncDueBatches(t *testing.T) {
 	ctx := context.Background()
 	s := fixture(t)

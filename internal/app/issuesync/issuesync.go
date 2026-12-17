@@ -156,6 +156,9 @@ func (s *Syncer) target(ctx context.Context, hash string) issueTarget {
 // syncCard writes d's events to its issue in order, moving the cursor past each one GitHub
 // took; the first failure stops the card until its next attempt is due.
 func (s *Syncer) syncCard(ctx context.Context, t issueTarget, d core.IssueSync) {
+	if core.CodeOf(t.err) == core.NotApproved {
+		return // closed since the card was listed: IssueSyncDue lists it again once approved
+	}
 	if t.err != nil {
 		s.failed(ctx, d, t.err)
 		return

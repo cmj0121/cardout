@@ -113,7 +113,7 @@ func (s *SQL) IssueSyncDue(ctx context.Context, limit int) ([]core.IssueSync, er
 		rows, err := q.QueryContext(ctx, s.q(`
 			SELECT c.key, c.repo, r.workspace_id, c.issue_number, c.issue_url, c.issue_sync_seq, c.issue_sync_attempts
 			FROM cards c JOIN repos r ON r.hash = c.repo
-			WHERE c.issue_number IS NOT NULL AND (c.issue_sync_at IS NULL OR c.issue_sync_at <= ?)
+			WHERE r.review = 'approved' AND c.issue_number IS NOT NULL AND (c.issue_sync_at IS NULL OR c.issue_sync_at <= ?)
 				AND EXISTS (SELECT 1 FROM activity a WHERE a.card = c.key AND a.seq > c.issue_sync_seq)
 			ORDER BY c.updated_at, c.key LIMIT ?`), s.stamp(), limit)
 		if err != nil {
