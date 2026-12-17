@@ -791,6 +791,8 @@ export default {
   "audit.action.repo.create": "Repository added",
   "audit.action.repo.update": "Repository settings changed",
   "audit.action.repo.delete": "Repository deleted",
+  "audit.action.repo.approve": "Repository approved",
+  "audit.action.repo.reject": "Repository rejected",
   "audit.action.user.deactivate": "User deactivated",
   "audit.action.user.reactivate": "User reactivated",
   "audit.action.user.signout": "User signed out everywhere",

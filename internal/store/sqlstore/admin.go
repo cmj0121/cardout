@@ -1,10 +1,12 @@
-// The server-wide lists and counts of the CardOut admins.
+// The server-wide lists and counts of the CardOut admins, and their reviews of repositories.
 
 package sqlstore
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -116,11 +118,12 @@ func (s *SQL) AdminOverview(ctx context.Context) (core.AdminOverview, error) {
 			"(SELECT COUNT(*) FROM workspaces WHERE state = '"+core.StateReadOnly+"'), "+
 			"(SELECT COUNT(*) FROM repos), "+
 			"(SELECT COUNT(*) FROM repos WHERE url IS NOT NULL AND read_status = '"+core.ReadUnreadable+"'), "+
+			"(SELECT COUNT(*) FROM repos WHERE review = '"+core.ReviewPending+"'), "+
 			"(SELECT COUNT(*) FROM cards), "+
 			"(SELECT COUNT(*) FROM sessions WHERE expires_at > ?), "+
 			"(SELECT COUNT(*) FROM agent_tokens WHERE expires_at > ?)"), now, now).
 			Scan(&out.Users.Total, &out.Users.Deactivated, &out.Workspaces.Total, &out.Workspaces.Grace, &out.Workspaces.ReadOnly,
-				&out.Repos.Total, &out.Repos.Unreadable, &out.Cards, &out.Sessions, &out.AgentTokens)
+				&out.Repos.Total, &out.Repos.Unreadable, &out.PendingRepos, &out.Cards, &out.Sessions, &out.AgentTokens)
 	})
 	return out, err
 }
@@ -187,11 +190,80 @@ func (s *SQL) AdminRepos(ctx context.Context, in core.AdminQuery) ([]core.AdminR
 	default:
 		f.add("r.url IS NOT NULL AND r.read_status = ?", in.Status)
 	}
-	// what AdminRepo shows alone, derived as scanRepo derives it; the rules are not read
-	return adminPage(ctx, s, in, f, "SELECT r.hash, r.name, r.url, w.slug, r.read_status, r.last_read_error, r.last_check_at, "+
-		"(r.token_cipher IS NOT NULL), (r.token_login IS NOT NULL), "+linkDeactivatedSQL+
-		", r.review, r.review_requested_by, r.review_requested_at, r.reviewed_by, r.reviewed_at FROM repos r JOIN workspaces w ON w.id = r.workspace_id",
-		"repos r", "r.name"+s.d.collate()+", r.hash", nil, scanAdminRepo, nil)
+	if in.Review != "" {
+		f.add("r.review = ?", in.Review)
+	}
+	return adminPage(ctx, s, in, f, adminRepoSQL, "repos r", "r.name"+s.d.collate()+", r.hash", nil, scanAdminRepo, nil)
+}
+
+// adminRepoSQL reads repos r as scanAdminRepo does: what AdminRepo shows alone, derived as
+// scanRepo derives it; the rules are not read.
+const adminRepoSQL = "SELECT r.hash, r.name, r.url, w.slug, r.read_status, r.last_read_error, r.last_check_at, " +
+	"(r.token_cipher IS NOT NULL), (r.token_login IS NOT NULL), " + linkDeactivatedSQL +
+	", r.review, r.review_requested_by, r.review_requested_at, r.reviewed_by, r.reviewed_at FROM repos r JOIN workspaces w ON w.id = r.workspace_id"
+
+// DecideRepo holds reposLock, which every change of a repo's URL holds too: an import that
+// replaces the repo, and the patch that gives it its first one.
+func (s *SQL) DecideRepo(ctx context.Context, hash, url string, approve bool, by core.Actor) (core.AdminRepo, bool, error) {
+	// the hash is a lock key below: another lock's name in its place would take the locks out of order
+	if !core.ValidHash(hash) {
+		return core.AdminRepo{}, false, core.Errorf(core.NotFound, "repository not found")
+	}
+	if url == "" {
+		return core.AdminRepo{}, false, core.Errorf(core.Invalid, "url must be the repository URL the decision is about")
+	}
+	review, action := core.ReviewRejected, core.AuditRepoReject
+	if approve {
+		review, action = core.ReviewApproved, core.AuditRepoApprove
+	}
+	ctx = store.Unscoped(ctx)
+	var out core.AdminRepo
+	changed := false
+	err := s.writeAlways(ctx, reposLock, func(tx *sql.Tx) error {
+		if err := s.d.lock(ctx, tx, hash); err != nil {
+			return err
+		}
+		read := func() error {
+			var err error
+			out, err = scanAdminRepo(tx.QueryRowContext(ctx, s.q(adminRepoSQL+" WHERE r.hash = ?"), hash).Scan)
+			return err
+		}
+		if err := read(); errors.Is(err, sql.ErrNoRows) {
+			return core.Errorf(core.NotFound, "repository %s not found", hash)
+		} else if err != nil {
+			return err
+		}
+		switch {
+		case out.URL == nil:
+			return core.Errorf(core.Conflict, "repository %s has no URL to review", hash)
+		case *out.URL != url:
+			return core.Errorf(core.Conflict, "repository %s now has the URL %s, not the one this decision is about", hash, *out.URL)
+		case out.Review == review:
+			return nil
+		case out.Review == core.ReviewApproved:
+			return core.Errorf(core.Conflict, "repository %s is already approved; it can no longer be rejected", hash)
+		}
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET review = ?, reviewed_by = ?, reviewed_at = ? WHERE hash = ?"),
+			review, cmp.Or(by.Member, by.Name), s.stamp(), hash); err != nil {
+			return err
+		}
+		var workspace int64
+		if err := tx.QueryRowContext(ctx, s.q("SELECT workspace_id FROM repos WHERE hash = ?"), hash).Scan(&workspace); err != nil {
+			return err
+		}
+		// in the workspace's own log, and in the server-wide one as every change of a CardOut admin
+		for _, log := range []int64{workspace, 0} {
+			if err := s.auditBy(ctx, tx, log, by, action, map[string]string{"workspace": out.Workspace, "repo": hash, "url": url}); err != nil {
+				return err
+			}
+		}
+		changed = true
+		return read()
+	})
+	if err != nil {
+		return core.AdminRepo{}, false, err
+	}
+	return out, changed, nil
 }
 
 func scanAdminRepo(scan func(...any) error) (core.AdminRepo, error) {

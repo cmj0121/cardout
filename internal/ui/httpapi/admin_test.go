@@ -250,7 +250,7 @@ func TestAdminListsAPI(t *testing.T) {
 
 	for _, path := range []string{
 		"users?limit=0", "users?limit=201", "users?limit=x", "users?offset=-1", "users?offset=x", "users?state=gone", "users?q=%00", "users?q=%ff",
-		"users?q=" + strings.Repeat("x", core.MaxAdminSearch+1), "repos?status=bad", "repos?workspace=A%20B", "repos?limit=0", "workspaces?offset=-1",
+		"users?q=" + strings.Repeat("x", core.MaxAdminSearch+1), "repos?status=bad", "repos?review=open", "repos?workspace=A%20B", "repos?limit=0", "workspaces?offset=-1",
 	} {
 		uitest.WantError(t, get(path), http.StatusBadRequest, "invalid")
 	}
@@ -293,6 +293,7 @@ var adminRoutes = [][2]string{
 	{"POST", adminPath("hubot", "deactivate")}, {"POST", adminPath("hubot", "reactivate")}, {"POST", adminPath("hubot", "signout")},
 	{"GET", "/api/v1/admin/repos"}, {"GET", "/api/v1/admin/workspaces"}, {"GET", "/api/v1/admin/plans"},
 	{"GET", "/api/v1/admin/alerts"}, {"POST", "/api/v1/admin/alerts/test"},
+	{"POST", "/api/v1/admin/repos/0000000A/approve"}, {"POST", "/api/v1/admin/repos/0000000A/reject"},
 }
 
 // TestAdminRoutesNeedAdminSession: a member, the static bearer, an agent token of the owner's and

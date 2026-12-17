@@ -767,6 +767,8 @@ export default {
   "audit.action.repo.create": "新增 repo",
   "audit.action.repo.update": "repo 設定變更",
   "audit.action.repo.delete": "刪除 repo",
+  "audit.action.repo.approve": "核准 repo",
+  "audit.action.repo.reject": "拒絕 repo",
   "audit.action.user.deactivate": "停用使用者",
   "audit.action.user.reactivate": "重新啟用使用者",
   "audit.action.user.signout": "將使用者從所有裝置登出",

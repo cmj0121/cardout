@@ -305,16 +305,16 @@ event stream of the workspace that saw it, and the merge check never reads the r
 `events` is a `text/event-stream` that opens with `retry: 3000` and an `event: ready`, then sends an
 `event: change` whenever the repo's cards or rules change, from the API or from agents over MCP, with data such as
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`. `kind` is `cards`, `rules`, `runs` (a run report
-was filed), `repos` (a repository was registered, edited, read or deleted, or the caller's workspaces or grants
-changed; sent to every stream of its workspace that sees the repository, with `repo` `""`) or `resync` (the client
-fell behind and should refetch everything). `keys` names the cards a `cards` change touched. A change carries
-`"complete":true`, and the field only then, when those keys are every card the write created or changed and it
-deleted, re-parented, re-typed or re-ranked no other card:
+was filed), `repos` (a repository was registered, edited, read or deleted, or approved or rejected by a CardOut
+admin, or the caller's workspaces or grants changed; sent to every stream of its workspace that sees the repository,
+with `repo` `""`) or `resync` (the client fell behind and should refetch everything). `keys` names the cards a
+`cards` change touched. A change carries `"complete":true`, and the field only then, when those keys are every card
+the write created or changed and it deleted, re-parented, re-typed or re-ranked no other card:
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"],"complete":true}`. Then reading
 `GET /repos/:hash/cards?touched=` with those keys is enough: put each card it returns in place of the one you hold,
 drop a key you asked for that it did not return, and sort by `rank`, then `id`. On any other change, on `ready`
 (sent again on each reconnect) and on `resync`, refetch what you show. A move that gives every card of the
-repository a new `rank` is sent as a `resync`.
+repository a new `rank` is sent as a `resync`, and an approval sends one for its repository after the `repos` change.
 An idle stream gets a `: ping` comment every 25 seconds. Streams are kept apart per workspace: a stream gets only its
 own workspace's changes, and of them only those of repositories its caller sees (see [Grants](#grants)). Each
 workspace holds at most 64 streams, each member 32 of them and each repo 16, below a server-wide 1024, so one
@@ -440,7 +440,7 @@ who is not an admin, a workspace's owner included, answer `forbidden`. Each admi
 
 ### CardOut admins
 
-In service mode the admin routes also read the whole server and deactivate its users (see
+In service mode the admin routes also read the whole server, deactivate its users and review its repositories (see
 [CardOut admins](modes.md#cardout-admins)); outside it these routes answer `not_found`. They refuse whom the plan
 routes refuse, and no answer holds a token, a card, an owner's email address or a repository's rules.
 
@@ -452,7 +452,9 @@ routes refuse, and no answer holds a token, a card, an owner's email address or 
 | `POST /admin/users/:id/deactivate` | Deactivates the user.                                                         |
 | `POST /admin/users/:id/reactivate` | Undoes that.                                                                  |
 | `POST /admin/users/:id/signout`    | Ends every session of the user: `{"ended": n}`.                               |
-| `GET /admin/repos`                 | Lists every workspace's repositories: `?workspace=<slug>`, `?status=`.        |
+| `GET /admin/repos`                 | Lists the repositories: `?workspace=<slug>`, `?status=`, `?review=`.          |
+| `POST /admin/repos/:hash/approve`  | Approves the repository at `{"url": "<the URL shown>"}`.                      |
+| `POST /admin/repos/:hash/reject`   | Rejects it, with the same body.                                               |
 | `GET /admin/workspaces`            | Lists the workspaces with their plan, usage, state and owners.                |
 | `GET /admin/plans`                 | Lists the plans with their limits and how many `workspaces` are on each.      |
 | `GET /admin/alerts`                | Names the alert channels that are on: `{"channels": ["slack", "telegram"]}`.  |
@@ -477,9 +479,16 @@ nobody knows answers `not_found`.
 A repository is `{hash, name, url, workspace, readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated,
 review, reviewRequestedBy, reviewRequestedAt, reviewedBy, reviewedAt}`, as in [Repositories](#repositories), with
 `workspace` `default` for that one; the last four name who asked for the review and who decided it, and when, and are
-null when that never happened. A workspace is its `GET /plan` body with
+null when that never happened. `?review=` keeps the `pending`, `approved` or `rejected` ones, and `GET /admin/overview`
+counts the pending ones as `pendingRepos`. A workspace is its `GET /plan` body with
 `name`, `createdAt` and `owners`, their logins. A plan is `{name, maxRepos, maxMembers, maxCards, builtin, workspaces}`;
 a `PUT` of a plan that leaves a limit out removes it, so send back the ones listed.
+
+`approve` and `reject` answer the repository. The decision is about the URL the admin was shown: without a `url` it
+answers `invalid`, and `conflict` when the repository now has another one or none; an unknown repository answers
+`not_found`. A rejected repository can be approved later, but rejecting an approved one answers `conflict`. Deciding
+what is already decided changes nothing and is not logged again. Approving starts the repository's first read in the
+background. Both work in a read-only workspace.
 
 `GET /admin/alerts` names the [alert channels](modes.md#alerts) that are on, `[]` when none is, and never their
 settings. `POST /admin/alerts/test` sends each of them, at once and once, a message saying it is a test and which admin
@@ -506,15 +515,16 @@ page, and `next` is `null` on the last. A member, a viewer and an agent token an
 `replaced`), `plan.assign`, `datakey.create`, `datakey.rewrap`, `datakey.replace`, `datakey.reseal`, `rules.change`
 (the keys `changed`, their `source` and the agent and member that sent them; the texts stay in the rules log),
 `repo.visibility`, `repo.create`, `repo.update` (the names of the settings it `changed` — `url`, `name`, `token`,
-`tokenLogin` — never their values), `repo.delete`, `workspace.export` (the `repos` and `cards` the file held) and
+`tokenLogin` — never their values), `repo.delete`, `repo.approve` and `repo.reject` (a CardOut admin's decision on the
+`repo` and its `url`), `workspace.export` (the `repos` and `cards` the file held) and
 `workspace.import` (its `outcome`, `imported` or `refused` with the `reason`, its `onConflict`, the `repos` and
 `cards` the file held, and how many it `added` and `replaced`).
 The server's own changes, at start or on schedule, have the actor `{kind: "system", name: "cardout"}`.
 
 `GET /admin/audit` answers a CardOut admin, as the other admin routes, with the server-wide rows in the same shape:
-`plan.set`, `plan.assign` (in the workspace's own log too) and `workspace.delete`, which outlive the workspace they
-name, `user.deactivate`, `user.reactivate` and `user.signout` (with how many `sessions` it ended), and `alerts.test`
-(the `results` of the test, without a channel's settings).
+`plan.set`, `plan.assign`, `repo.approve` and `repo.reject` (these three in the workspace's own log too) and
+`workspace.delete`, which outlive the workspace they name, `user.deactivate`, `user.reactivate` and `user.signout`
+(with how many `sessions` it ended), and `alerts.test` (the `results` of the test, without a channel's settings).
 
 ### Export
 

@@ -83,6 +83,8 @@ func Register(r *gin.Engine, cfg Config) {
 		admin.POST("/users/:id/reactivate", a.reactivateUser)
 		admin.POST("/users/:id/signout", a.signOutUser)
 		admin.GET("/repos", a.adminRepos)
+		admin.POST("/repos/:hash/approve", a.decideRepo(true))
+		admin.POST("/repos/:hash/reject", a.decideRepo(false))
 		admin.GET("/workspaces", a.adminWorkspaces)
 		admin.GET("/plans", a.adminPlans)
 		admin.GET("/alerts", a.adminAlerts)

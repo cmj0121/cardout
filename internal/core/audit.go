@@ -28,6 +28,8 @@ const (
 	AuditRepoCreate       = "repo.create"
 	AuditRepoUpdate       = "repo.update" // the names of the fields it changed, never their values
 	AuditRepoDelete       = "repo.delete"
+	AuditRepoApprove      = "repo.approve"     // a CardOut admin's decision, in the workspace's log and server-wide
+	AuditRepoReject       = "repo.reject"      // as AuditRepoApprove
 	AuditWorkspaceExport  = "workspace.export" // how many repositories and cards the file held
 	AuditWorkspaceImport  = "workspace.import" // imported or refused (with why), and how many repositories and cards
 	AuditUserDeactivate   = "user.deactivate"  // server-wide, as the other user actions

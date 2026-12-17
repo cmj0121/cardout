@@ -42,7 +42,7 @@ func (s *SQL) writeIn(ctx context.Context, workspace int64, key string, fn func(
 
 // writeAlways is write without the read-only check, for the changes a read-only workspace
 // still takes: removing repositories, members and agent tokens, deleting the workspace,
-// changing plans and noting a token's use. Each caller is listed in readonly.go.
+// changing plans, reviewing repositories and noting a token's use. Each caller is listed in readonly.go.
 func (s *SQL) writeAlways(ctx context.Context, key string, fn func(tx *sql.Tx) error) error {
 	return s.writeTx(ctx, key, false, 0, fn)
 }

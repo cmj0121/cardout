@@ -22,6 +22,7 @@ type AdminQuery struct {
 	State     string // users: UserActive | UserDeactivated
 	Workspace string // repositories: the slug of the workspace owning them
 	Status    string // repositories: a read status
+	Review    string // repositories: ReviewPending | ReviewApproved | ReviewRejected
 	Limit     int    // DefaultAdminPage when 0 or less, MaxAdminPage at most
 	Offset    int
 }
@@ -41,9 +42,10 @@ type AdminOverview struct {
 		Total      int `json:"total"`
 		Unreadable int `json:"unreadable"`
 	} `json:"repos"`
-	Cards       int `json:"cards"`
-	Sessions    int `json:"sessions"`    // live
-	AgentTokens int `json:"agentTokens"` // live, as User's
+	PendingRepos int `json:"pendingRepos"` // waiting for a CardOut admin's review
+	Cards        int `json:"cards"`
+	Sessions     int `json:"sessions"`    // live
+	AgentTokens  int `json:"agentTokens"` // live, as User's
 }
 
 // UserDetail is a user with what deactivating them reaches.

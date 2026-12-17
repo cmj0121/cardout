@@ -233,6 +233,10 @@ func (f FakeStore) AdminRepos(context.Context, core.AdminQuery) ([]core.AdminRep
 	return nil, 0, f.Err
 }
 
+func (f FakeStore) DecideRepo(context.Context, string, string, bool, core.Actor) (core.AdminRepo, bool, error) {
+	return core.AdminRepo{Hash: RepoA}, f.Err == nil, f.Err
+}
+
 func (f FakeStore) AdminWorkspaces(context.Context, core.AdminQuery) ([]core.AdminWorkspace, int, error) {
 	return nil, 0, f.Err
 }
