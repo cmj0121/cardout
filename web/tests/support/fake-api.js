@@ -184,6 +184,7 @@ const repoDefaults = (r) => ({
   lastReadError: null,
   lastReadAt: null,
   rulesHash: null,
+  review: "approved",
   ...r,
 });
 
@@ -321,6 +322,7 @@ export function createFakeApi({
   };
   // The server's CheckRepo: read the repo and record how it went.
   const readRepo = (repo) => {
+    if (repo.review !== "approved") return;
     const err = unreadable[repo.url];
     Object.assign(repo, {
       readStatus: err ? "unreadable" : "ok",
@@ -339,6 +341,27 @@ export function createFakeApi({
   const repoOf = (hash) =>
     data.repos.find((r) => r.hash === hash) ??
     fail("not_found", `repository ${hash} not found`);
+  // As the server's core.CheckReview: a repository that is not approved is read by nothing and
+  // takes no new, queued or picked card.
+  const approved = (repo) => {
+    if (repo.review === "approved") return;
+    throw new ApiError(
+      "not_approved",
+      repo.review === "rejected"
+        ? `repository ${repo.hash} was rejected by a CardOut admin`
+        : `repository ${repo.hash} waits for a CardOut admin's approval`,
+      423,
+    );
+  };
+  // Whether a repository the session user adds waits for review (GET /session's repoReview).
+  const askReview = (repo) => {
+    if (session.repoReview !== true) return;
+    Object.assign(repo, {
+      review: "pending",
+      reviewRequestedBy: session.user.login,
+      reviewRequestedAt: now(),
+    });
+  };
   const find = (key) => data.cards.find((c) => c.key === key);
   // A short key CO-<ID> to its full key, in `repo` or the only repo with it.
   const resolve = (key, repo) => {
@@ -476,6 +499,7 @@ export function createFakeApi({
     }
     const moved = leaf(card) ? [card] : below(key).filter(fits);
     if (moved.length === 0) fail("invalid", `nothing to ${kind}`);
+    if (to === "queued") approved(repoOf(card.repo));
     const text = kind === "queue" ? "Queued" : "Unqueued";
     for (const c of moved) setStatus(c, to, kind, text);
     return moved.map(listed);
@@ -924,6 +948,7 @@ export function createFakeApi({
       if (!session.user)
         throw new ApiError("unauthorized", "sign in with GitHub", 401);
       const repo = repoOf(hash);
+      approved(repo);
       if (issueErrors[hash])
         throw new ApiError("unavailable", issueErrors[hash], 502);
       const out = { imported: [], skipped: 0 };
@@ -962,7 +987,7 @@ export function createFakeApi({
       const u = parseURL(url);
       claim(u.canonical);
       checkToken(u, token);
-      if (unreadable[u.canonical])
+      if (unreadable[u.canonical] && session.repoReview !== true)
         fail("invalid", `unreadable: ${unreadable[u.canonical]}`);
       const repo = repoDefaults({
         ...(workspace && workspace !== "default" ? { workspace } : {}),
@@ -971,6 +996,7 @@ export function createFakeApi({
         url: u.canonical,
         hasToken: token != null,
       });
+      askReview(repo);
       readRepo(repo);
       data.repos.push(repo);
       return clone(repo);
@@ -993,7 +1019,11 @@ export function createFakeApi({
             "invalid",
             `repository ${hash} already has a URL; it cannot be changed`,
           );
-        if (!repo.url) claim(next.canonical);
+        if (!repo.url) {
+          claim(next.canonical);
+          askReview(repo);
+          repo.readStatus = "unknown";
+        }
         u = next;
       }
       if (token != null) {
@@ -1025,6 +1055,7 @@ export function createFakeApi({
     // without a token.
     linkLogin(hash) {
       const repo = repoOf(hash);
+      approved(repo);
       const u = repo.url && parseURL(repo.url);
       if (!u?.github)
         fail(
@@ -1041,6 +1072,7 @@ export function createFakeApi({
     refreshRepo(hash) {
       const repo = repoOf(hash);
       if (!repo.url) fail("invalid", `repository ${hash} has no URL`);
+      approved(repo);
       readRepo(repo);
       return clone(repo);
     },
@@ -1056,6 +1088,7 @@ export function createFakeApi({
       place = "bottom",
     } = {}) {
       const repo = repoOf(hash);
+      approved(repo);
       if (!TYPES.includes(type)) fail("invalid", `bad type ${type}`);
       checkRoutine(type, routine);
       if (!["top", "bottom"].includes(place))
@@ -1209,6 +1242,7 @@ export function createFakeApi({
         fail("invalid", "an empty goal unblocks to initial or queued");
       if (!STATUSES.includes(to) || to === "merged" || to === "blocked")
         fail("invalid", `cannot unblock to ${to}`);
+      if (to === "queued") approved(repoOf(card.repo));
       setStatus(card, to, "status", requireText(text, "text"));
       if (emptyGoal(card) && to === "queued") log(card, "queue", "Queued");
       return present(card);
@@ -1394,7 +1428,43 @@ export function createFakeApi({
     lastCheckAt: r.lastCheckAt ?? r.lastReadAt ?? null,
     tokenSource: r.tokenSource ?? (r.hasToken ? "repo" : "none"),
     linkDeactivated: r.linkDeactivated === true,
+    review: r.review,
+    reviewRequestedBy: r.reviewRequestedBy ?? null,
+    reviewRequestedAt: r.reviewRequestedAt ?? null,
+    reviewedBy: r.reviewedBy ?? null,
+    reviewedAt: r.reviewedAt ?? null,
   });
+  // As the store's DecideRepo: the decision is about `url`, the one the admin was shown.
+  const decideRepo = (hash, url, review) => {
+    mustAdmin();
+    const r = repoOf(hash);
+    const conflict = (message) => {
+      throw new ApiError("conflict", message, 409);
+    };
+    if (!url)
+      fail("invalid", "url must be the repository URL the decision is about");
+    if (!r.url) conflict(`repository ${hash} has no URL to review`);
+    if (r.url !== url)
+      conflict(
+        `repository ${hash} now has the URL ${r.url}, not the one this decision is about`,
+      );
+    if (r.review === review) return clone(adminRepo(r));
+    if (r.review === "approved")
+      conflict(
+        `repository ${hash} is already approved; it can no longer be rejected`,
+      );
+    Object.assign(r, {
+      review,
+      reviewedBy: session.user.login,
+      reviewedAt: now(),
+    });
+    serverRow(review === "approved" ? "repo.approve" : "repo.reject", {
+      workspace: r.workspace || "default",
+      repo: hash,
+      url,
+    });
+    return clone(adminRepo(r));
+  };
   const userOf = (id) =>
     data.users.find((u) => u.userId === Number(id)) ??
     fail("not_found", `user ${id} not found`);
@@ -1430,6 +1500,7 @@ export function createFakeApi({
           unreadable: data.repos.filter((r) => r.readStatus === "unreadable")
             .length,
         },
+        pendingRepos: data.repos.filter((r) => r.review === "pending").length,
         cards: data.cards.length,
         sessions: data.users.reduce((n, u) => n + (u.sessions ?? 0), 0),
         agentTokens: data.users.reduce((n, u) => n + (u.agentTokens ?? 0), 0),
@@ -1496,18 +1567,24 @@ export function createFakeApi({
       return { ended };
     },
 
-    adminRepos({ workspace: slug, status, ...params } = {}) {
+    adminRepos({ workspace: slug, status, review, repo, ...params } = {}) {
       mustAdmin();
       const rows = data.repos
         .map(adminRepo)
         .filter(
           (r) =>
             (!slug || r.workspace === slug) &&
-            (!status || r.readStatus === status),
+            (!status || r.readStatus === status) &&
+            (!repo || r.hash === repo) &&
+            (!review || r.review === review),
         );
       const { items, total } = adminPage(rows, params, (r) => [r.name, r.url]);
       return clone({ repos: items, total });
     },
+
+    approveRepo: (hash, url) => decideRepo(hash, url, "approved"),
+
+    rejectRepo: (hash, url) => decideRepo(hash, url, "rejected"),
 
     adminWorkspaces(params = {}) {
       mustAdmin();
@@ -1674,11 +1751,21 @@ export function createFakeApi({
       );
     const count = (hash) => data.cards.filter((c) => c.repo === hash).length;
     let exists = false;
+    // As the server: the file's own review is ignored; a new repository waits while the review is
+    // on, a replaced one keeps its state with the same URL.
+    const imported = (r, here) =>
+      here && here.url === (r.url ?? null)
+        ? here.review
+        : r.url && session.repoReview === true
+          ? "pending"
+          : "approved";
     for (const r of board.repositories ?? []) {
       const here = data.repos.find((x) => x.hash === r.hash);
       const one = {
         hash: r.hash,
         name: r.name,
+        url: r.url ?? null,
+        review: imported(r, here),
         cards: (r.cards ?? []).length,
         currentCards: here ? count(r.hash) : 0,
       };
@@ -1721,12 +1808,17 @@ export function createFakeApi({
         409,
       );
     for (const r of board.repositories) {
+      const review = imported(
+        r,
+        data.repos.find((x) => x.hash === r.hash),
+      );
       data.repos = data.repos.filter((x) => x.hash !== r.hash);
       data.cards = data.cards.filter((c) => c.repo !== r.hash);
       const { cards: list = [], ...repo } = r;
       data.repos.push(
         repoDefaults({
           ...repo,
+          review,
           workspace: slug,
           needsRelink: app?.linked == null,
         }),

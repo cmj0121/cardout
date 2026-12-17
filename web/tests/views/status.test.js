@@ -1482,10 +1482,14 @@ test("a blocked goal's row offers File proposed cards only when its block propos
 
 // The Blocked page's sections answering in place over a fake API: each call
 // is logged; a key in `fails` refuses, and getCard answers from `fresh`.
-function replyPage(cards, { fails = {}, fresh = {}, saveFails = {} } = {}) {
+function replyPage(
+  cards,
+  { fails = {}, fresh = {}, saveFails = {}, review } = {},
+) {
   const calls = [];
   const holds = [];
   const api = {
+    listRepos: async () => [{ hash: "AB12CD34", review }],
     async updateCard(key, patch) {
       calls.push({ op: "update", key, patch });
       if (saveFails[key]) throw new Error(saveFails[key]);
@@ -2087,6 +2091,33 @@ test("a base_closed row clears its stack then unblocks, or just closes, and leav
     assert.equal(row("CO-AB12CD34-1"), null);
     assert.equal(row("CO-AB12CD34-2"), null);
     assert.equal(decision.querySelector(".count").textContent, "0");
+  } finally {
+    uninstall();
+  }
+});
+
+test("a base_closed card of a repository that is not approved keeps its stack when it cannot be queued", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { calls, open, row, type } = replyPage([stackCard(1)], {
+      review: "pending",
+      fresh: { "CO-AB12CD34-1": stackCard(1) },
+    });
+    const form = open("CO-AB12CD34-1");
+    type(form, "restack");
+    form.querySelector(".reply-send").click();
+    await tick();
+    await tick();
+    assert.deepEqual(
+      calls.map((c) => c.op),
+      ["get"],
+    );
+    const again = row("CO-AB12CD34-1").querySelector(".reply-form");
+    assert.match(
+      again.querySelector(".reply-error").textContent,
+      /has not approved this repository/,
+    );
+    assert.equal(again.querySelector(".reply-text").value, "restack");
   } finally {
     uninstall();
   }

@@ -1,5 +1,5 @@
 // The CardOut admin's control panel (#/admin), outside every workspace: the server's counts,
-// its users (views/admin-users.js), every workspace's repositories, the workspaces with their plans, the server-wide audit
+// its users (views/admin-users.js), every workspace's repositories with the review of new ones, the workspaces with their plans, the server-wide audit
 // log and the alert channels (views/admin-alerts.js). Only a CardOut admin reaches it: app.js sends anyone else to the board, and the server
 // refuses them too.
 import { ADMIN_TABS } from "../lib/router.js";
@@ -13,8 +13,9 @@ import {
   setBusy,
 } from "../lib/dom.js";
 import { formatDate, listText, t, tn } from "../lib/i18n.js";
+import { isClosed } from "../lib/review.js";
 import { alertsSection } from "./admin-alerts.js";
-import { usersSection } from "./admin-users.js";
+import { confirmDialog, usersSection } from "./admin-users.js";
 import { auditSection, pagedList } from "./audit.js";
 import { sentence } from "./create.js";
 import { planRows, stateText } from "./plan.js";
@@ -32,6 +33,8 @@ const READ_LABELS = {
   no_url: "repo.read.noUrl",
   unknown: "repo.read.pending",
 };
+// The review states the repository filter offers.
+const REVIEWS = ["pending", "approved", "rejected"];
 const LIMITS = ["maxRepos", "maxMembers", "maxCards"];
 const LIMIT_LABELS = {
   maxRepos: "plan.repos",
@@ -47,9 +50,11 @@ export const adminHash = (tab) =>
 export const adminTab = (asked, shown) =>
   shown.includes(asked) ? asked : "overview";
 
-// The overview's counts, one tile each: { key, count, notes, tone, link }. tone "alarm" or
-// "warn" marks a count that needs a look; link opens the rows behind a note.
+// The overview's counts, one tile each: { key, count, notes, tone }. tone "alarm" or "warn"
+// marks a count that needs a look; a note is its text, or { text, href } when a link opens the
+// rows behind it.
 export function overviewTiles(o) {
+  const waiting = o.pendingRepos ?? 0;
   const { grace, readOnly } = o.workspaces;
   const { unreadable } = o.repos;
   return [
@@ -70,9 +75,19 @@ export function overviewTiles(o) {
     {
       key: "repos",
       count: o.repos.total,
-      notes: [t("admin.count.unreadable", { n: unreadable })],
-      tone: unreadable > 0 ? "alarm" : null,
-      link: unreadable > 0 ? `${adminHash("repos")}?status=unreadable` : null,
+      notes: [
+        waiting > 0 && {
+          text: t("admin.count.waiting", { n: waiting }),
+          href: `${adminHash("repos")}?review=pending`,
+        },
+        unreadable > 0
+          ? {
+              text: t("admin.count.unreadable", { n: unreadable }),
+              href: `${adminHash("repos")}?status=unreadable`,
+            }
+          : t("admin.count.unreadable", { n: unreadable }),
+      ].filter(Boolean),
+      tone: unreadable > 0 ? "alarm" : waiting > 0 ? "warn" : null,
     },
     { key: "cards", count: o.cards, notes: [] },
     { key: "sessions", count: o.sessions, notes: [] },
@@ -86,13 +101,11 @@ const tile = (c) =>
     { class: c.tone ? `admin-count admin-count-${c.tone}` : "admin-count" },
     h("span", { class: "admin-count-n" }, String(c.count)),
     h("span", { class: "admin-count-label" }, t(`admin.count.${c.key}`)),
-    c.notes.map((note, i) =>
+    c.notes.map((note) =>
       h(
         "p",
         { class: "admin-count-note" },
-        c.link && i === c.notes.length - 1
-          ? h("a", { href: c.link }, note)
-          : note,
+        note.href ? h("a", { href: note.href }, note.text) : note,
       ),
     ),
   );
@@ -229,17 +242,68 @@ export function overviewSection({ api }) {
   return { node, load };
 }
 
-export function repoRow(repo) {
+// Who asked for repo's review and when, then who decided it and when; either may be unknown.
+function reviewFacts(repo) {
+  const who = (login) => login || t("admin.repos.unknown");
+  const when = (at) => (at ? formatDate(at) : t("admin.repos.unknown"));
+  const { reviewRequestedBy, reviewRequestedAt, reviewedBy, reviewedAt } = repo;
+  const closed = isClosed(repo);
+  return [
+    ...(closed || reviewRequestedBy || reviewRequestedAt
+      ? [
+          [t("admin.repos.askedBy"), who(reviewRequestedBy)],
+          [t("admin.repos.askedAt"), when(reviewRequestedAt)],
+        ]
+      : []),
+    ...(repo.review !== "pending" && (reviewedBy || reviewedAt)
+      ? [
+          [
+            t(closed ? "admin.repos.rejectedBy" : "admin.repos.approvedBy"),
+            who(reviewedBy),
+          ],
+          [t("admin.repos.decidedAt"), when(reviewedAt)],
+        ]
+      : []),
+  ];
+}
+
+// A repository's row. onDecide(repo, approve, button) runs its Approve or Reject, offered while
+// it is closed and has the URL an approval is about; the second click of a double click, which
+// may land on a row that just moved here, does nothing. why says what a refused decision ran into.
+export function repoRow(repo, { onDecide = null, why = null } = {}) {
+  const decide = (approve) => {
+    const button = iconAction("button", {
+      name: approve ? "check" : "close",
+      label: t(approve ? "admin.repos.approveOne" : "admin.repos.rejectOne", {
+        name: repo.name,
+      }),
+      className: approve ? "icon-button-primary" : "admin-user-danger",
+      dataset: { action: approve ? "approve" : "reject" },
+      onClick: (e) => {
+        if (!(e.detail > 1)) onDecide(repo, approve, button);
+      },
+    });
+    return button;
+  };
+  const closed = isClosed(repo);
   return h(
     "li",
-    { class: "admin-row" },
+    {
+      class: closed ? `admin-row admin-review-${repo.review}` : "admin-row",
+      dataset: { repo: repo.hash },
+      tabindex: "-1",
+    },
     h(
       "div",
       { class: "admin-main" },
       h("strong", { class: "admin-name" }, repo.name),
-      h("span", { class: "admin-meta" }, repo.url ?? t("repo.read.noUrl")),
+      repo.url
+        ? h("code", { class: "admin-url" }, repo.url)
+        : h("span", { class: "admin-meta" }, t("repo.read.noUrl")),
+      why && h("p", { class: "admin-flag" }, why),
       facts([
         [t("admin.repos.workspace"), repo.workspace],
+        ...reviewFacts(repo),
         [t("admin.repos.token"), tokenText(repo.tokenSource)],
         [
           t("admin.repos.checked"),
@@ -251,18 +315,49 @@ export function repoRow(repo) {
         h("p", { class: "admin-meta" }, repo.lastReadError),
       repo.linkDeactivated &&
         h("p", { class: "admin-flag" }, t("admin.repos.linkDeactivated")),
+      closed &&
+        !repo.url &&
+        h("p", { class: "admin-meta" }, t("admin.repos.needsUrl")),
     ),
     readBadge(repo),
+    closed &&
+      repo.url &&
+      onDecide &&
+      h(
+        "div",
+        { class: "admin-controls admin-decide" },
+        repo.review === "pending" && decide(false),
+        decide(true),
+      ),
   );
 }
 
-// Every workspace's repositories, searched and filtered by workspace and read status; query
-// is the URL's, whose status, workspace and q start the filters.
+// Why a decision on repo, as it was shown, was refused, from what it is now: null when it is
+// gone, undefined when that could not be read.
+export function refusedText(repo, now, approve) {
+  if (now === null) return t("admin.repos.changed.gone", { name: repo.name });
+  if (now && !now.url) return t("admin.repos.changed.noUrl");
+  if (now && now.url !== repo.url) return t("admin.repos.changed.url");
+  if (!approve && now?.review === "approved")
+    return t("admin.repos.changed.approved");
+  return t("admin.repos.changed.unclear");
+}
+
+// How long a decision's question waits before its action works: longer than a double click.
+const ARM_MS = 700;
+
+// Every workspace's repositories, searched and filtered by workspace, read status and review;
+// query is the URL's, whose status, workspace, review and q start the filters. Opened with no
+// filter while repositories wait for approval, it shows those first. onChanged() runs after a
+// decision.
 export function reposSection({
   api,
   toast,
   query = new URLSearchParams(),
   delay = SEARCH_MS,
+  arm = ARM_MS,
+  dialog = () => document.getElementById("dialog"),
+  onChanged = () => {},
 }) {
   const search = searchBox("admin-repo-q", () => paged.load(), delay);
   search.input.value = query.get("q") ?? "";
@@ -277,6 +372,23 @@ export function reposSection({
   status.value = Object.hasOwn(READ_LABELS, query.get("status"))
     ? query.get("status")
     : "";
+  const review = h(
+    "select",
+    { id: "admin-repo-review", name: "review" },
+    h("option", { value: "" }, t("admin.repos.anyReview")),
+    REVIEWS.map((value) => h("option", { value }, t(`review.${value}`))),
+  );
+  review.value = REVIEWS.includes(query.get("review"))
+    ? query.get("review")
+    : "";
+  const waiting = h("p", {
+    class: "admin-waiting",
+    role: "status",
+    tabindex: "-1",
+  });
+  // The rows a decision took out of the list since its first page, by hash: a page asked for
+  // before the decision may still hold them.
+  const gone = new Set();
   const any = () => h("option", { value: "" }, t("admin.repos.anyWorkspace"));
   const asked = query.get("workspace") ?? "";
   const workspace = h(
@@ -287,37 +399,211 @@ export function reposSection({
   );
   workspace.value = asked;
   const filtered = () =>
-    Boolean(search.value() || status.value || workspace.value);
+    Boolean(search.value() || status.value || workspace.value || review.value);
+  const page = (offset, limit) =>
+    api.adminRepos({
+      q: search.value(),
+      workspace: workspace.value,
+      status: status.value,
+      review: review.value,
+      limit,
+      offset,
+    });
+  // The next rows. Decisions, of this admin or another, move the server's list under the
+  // offset, so a later page is found in two passes that each go one way only. First backward,
+  // a window at a time from a page before the offset, until a window holds a row already shown
+  // or the list's start is reached. Then forward from there, never back again, until a window
+  // gives rows that are not on screen or the list ends. No row comes twice, and none that was
+  // in the list at its first page is skipped. A repository that starts to wait meanwhile and
+  // sorts before rows already on screen appears only after a reload or a change of filter.
+  // The reads are counted against what the list's length allows, so a list that keeps moving
+  // ends the load with an error.
+  async function more(cursor) {
+    if (cursor == null) {
+      gone.clear();
+      return offsetPage((offset) => page(offset, PAGE), "repos")(null);
+    }
+    const size = 2 * PAGE;
+    const seen = new Set([...list.children].map((el) => el.dataset.repo));
+    // Each pass reads a window once at most, of the list as long as the first read found it.
+    let reads = 0;
+    let most = null;
+    const read = async (at) => {
+      const out = await page(at, size);
+      most ??= Math.ceil(Math.max(out.total, cursor) / size) + 2;
+      if (++reads > most) throw new Error(t("admin.repos.moreFailed"));
+      return out;
+    };
+    let at = Math.max(0, cursor - PAGE);
+    let out = await read(at);
+    while (at > 0 && !out.repos.some((r) => seen.has(r.hash))) {
+      at = Math.max(0, at - size);
+      out = await read(at);
+    }
+    for (;;) {
+      const items = out.repos.filter(
+        (r) => !seen.has(r.hash) && !gone.has(r.hash),
+      );
+      at += out.repos.length;
+      const ended = out.repos.length === 0 || at >= out.total;
+      if (items.length > 0 || ended)
+        return { items, total: out.total, next: ended ? null : at };
+      out = await read(at);
+    }
+  }
   const paged = pagedList({
-    read: offsetPage(
-      (offset) =>
-        api.adminRepos({
-          q: search.value(),
-          workspace: workspace.value,
-          status: status.value,
-          limit: PAGE,
-          offset,
-        }),
-      "repos",
-    ),
-    row: repoRow,
+    read: more,
+    row: (repo) => repoRow(repo, { onDecide }),
     empty: () => t(filtered() ? "admin.repos.noMatch" : "admin.repos.empty"),
     listClass: "admin-list",
     toast,
   });
   status.addEventListener("change", () => paged.load());
   workspace.addEventListener("change", () => paged.load());
+  review.addEventListener("change", () => {
+    note();
+    paged.load();
+  });
+  const list = paged.nodes[0];
   const node = section(
     "admin-repos",
     t("admin.repos.title"),
+    waiting,
     filters(
       t("admin.repos.filters"),
       search,
       fieldFor("admin-repo-workspace", t("admin.repos.workspace"), workspace),
+      fieldFor("admin-repo-review", t("admin.repos.review"), review),
       fieldFor("admin-repo-status", t("admin.repos.status"), status),
     ),
     ...paged.nodes,
   );
+  node.querySelector(".setup-title").setAttribute("tabindex", "-1");
+
+  // How many repositories of the whole server wait, null while no read has said. The line says
+  // so while one does or the filter asks for them; a server that reviews nothing shows none. A
+  // failed read keeps the last count, and never stands for none.
+  let pending = null;
+  let counting = 0;
+  function note() {
+    const text =
+      pending == null
+        ? ""
+        : pending > 0
+          ? tn("admin.repos.waiting", pending)
+          : review.value === "pending"
+            ? t("admin.repos.waitingNone")
+            : "";
+    if (waiting.textContent !== text) waiting.textContent = text;
+  }
+  async function count() {
+    const mine = ++counting;
+    const total = await api.adminRepos({ review: "pending", limit: 1 }).then(
+      (out) => out.total,
+      () => null,
+    );
+    if (mine !== counting || total == null) return;
+    pending = total;
+    note();
+  }
+
+  const rowOf = (hash) =>
+    [...list.children].find((el) => el.dataset?.repo === hash);
+  // Where focus goes once a decision on hash is over: its row, else a line above the list.
+  // Never a button, so a key still held decides nothing more.
+  const spot = (hash) =>
+    rowOf(hash) ??
+    (waiting.textContent ? waiting : node.querySelector(".setup-title"));
+
+  // Shows repo as it is now in its row, without reading the list again: the row leaves once the
+  // filter no longer asks for it, unless why, which then says what a decision ran into. Focus
+  // follows only when it was in the row.
+  function redraw(repo, why = null) {
+    const old = rowOf(repo.hash);
+    if (!old) return;
+    const had = old.contains(document.activeElement);
+    const fits = !review.value || review.value === repo.review;
+    if (fits || why) old.replaceWith(repoRow(repo, { onDecide, why }));
+    else {
+      gone.add(repo.hash);
+      paged.drop(old);
+    }
+    if (had) spot(repo.hash).focus();
+  }
+
+  // Takes out the row of a repository that is no longer there.
+  function remove(hash) {
+    const old = rowOf(hash);
+    if (!old) return;
+    const had = old.contains(document.activeElement);
+    gone.add(hash);
+    paged.drop(old);
+    if (had) spot(hash).focus();
+  }
+
+  // Sends the decision on the URL the question showed. A repository that changed meanwhile is
+  // read again by its hash, and its row says why nothing was decided.
+  async function settle(repo, approve) {
+    try {
+      const fresh = await (approve ? api.approveRepo : api.rejectRepo)(
+        repo.hash,
+        repo.url,
+      );
+      toast(
+        t(approve ? "admin.repos.approved" : "admin.repos.rejected", {
+          name: repo.name,
+        }),
+      );
+      redraw(fresh);
+    } catch (err) {
+      if (err.code !== "conflict" && err.code !== "not_found") throw err;
+      // null: it is gone; undefined: it could not be read.
+      const now = await api.adminRepos({ repo: repo.hash, limit: 1 }).then(
+        (out) => out.repos[0] ?? null,
+        () => undefined,
+      );
+      const why = refusedText(repo, now, approve);
+      toast(why, "error");
+      if (now === null) remove(repo.hash);
+      else redraw(now ?? repo, why);
+    }
+    onChanged();
+    count();
+  }
+
+  // Asks before a decision, showing the whole URL it is about. The question opens on Cancel and
+  // its action waits a moment, so the rest of a double click or a held key confirms nothing.
+  function onDecide(repo, approve, opener) {
+    const kind = approve ? "approve" : "reject";
+    let tried = false;
+    const c = confirmDialog(dialog(), {
+      title: t(`admin.repos.${kind}.title`, { name: repo.name }),
+      action: t(`admin.repos.${kind}One`, { name: repo.name }),
+      icon: approve ? "check" : "close",
+      danger: !approve,
+      opener: null,
+      fallback: () => (!tried && opener.isConnected ? opener : spot(repo.hash)),
+      toast,
+      arm,
+      run: () => {
+        tried = true;
+        return settle(repo, approve);
+      },
+    });
+    c.slot.append(
+      h("code", { class: "admin-url" }, repo.url),
+      h("p", { class: "admin-confirm-text" }, t(`admin.repos.${kind}.text`)),
+    );
+  }
+
+  async function load() {
+    const workspaces = loadWorkspaces();
+    await count();
+    // Unknown is not none: the waiting ones still come first.
+    if (pending !== 0 && !filtered()) review.value = "pending";
+    note();
+    await Promise.all([workspaces, paged.load()]);
+  }
 
   // The workspace filter offers the first page of every workspace, and the asked one
   // whether or not it is on that page; without the page, only the asked one.
@@ -348,7 +634,7 @@ export function reposSection({
 
   return {
     node,
-    load: () => Promise.all([loadWorkspaces(), paged.load()]),
+    load,
     stop: search.stop,
   };
 }
@@ -712,7 +998,15 @@ const replaceHash = (next) => history.replaceState(null, "", next);
 
 export function render(
   root,
-  { api, session, route, toast, setHash = replaceHash, delay = SEARCH_MS },
+  {
+    api,
+    session,
+    route,
+    toast,
+    setHash = replaceHash,
+    delay = SEARCH_MS,
+    arm = ARM_MS,
+  },
 ) {
   const overview = overviewSection({ api });
   const users = usersSection({
@@ -724,7 +1018,14 @@ export function render(
     // The counts change with a user: Overview reads them again when it is next opened.
     onChanged: () => opened.delete("overview"),
   });
-  const repos = reposSection({ api, toast, query: route.query, delay });
+  const repos = reposSection({
+    api,
+    toast,
+    query: route.query,
+    delay,
+    arm,
+    onChanged: () => opened.delete("overview"),
+  });
   const plans = plansSection({
     api,
     toast,

@@ -34,6 +34,8 @@ import { batchResults, createBatch } from "./batch.js";
 import { acHint, field, parseAC } from "./create.js";
 import { checkEdit } from "./card.js";
 import { proposalOf } from "../lib/proposal.js";
+import { isClosed } from "../lib/review.js";
+import { reviewNotice } from "./repo-form.js";
 import { openFileProposal, proposalButton } from "./file-proposal.js";
 
 export { noReason };
@@ -739,8 +741,16 @@ function wireReplies(
     busy(row);
     let value;
     try {
-      if (to && clearsStack(card))
+      if (to && clearsStack(card)) {
+        // The server refuses to queue a card of a repository that is not approved, which must
+        // not cost the card its stack; a reply holds redraws, so the repository is read now.
+        if (to === "queued") {
+          const repos = await api.listRepos();
+          if (isClosed(repos.find((r) => r.hash === card.repo)))
+            throw new Error(t("api.notApproved"));
+        }
         await hold(api.updateCard(card.key, { stackedOn: null }));
+      }
       value = await hold(
         to ? api.unblock(card.key, to, text) : api.close(card.key, text),
       );
@@ -1225,6 +1235,7 @@ export function render(root, { api, route, go, toast }) {
     clear(root);
     root.append(
       statusBar({ filter: f, status, side }),
+      ...[reviewNotice(repos.find((r) => r.hash === f.repo))].filter(Boolean),
       h(
         "main",
         { class: `page status-page status-page-${status}` },

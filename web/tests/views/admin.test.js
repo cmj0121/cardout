@@ -105,7 +105,7 @@ test("adminHash and adminTab: Overview is #/admin itself and the fallback", () =
   assert.equal(adminTab(undefined, shown), "overview");
 });
 
-test("overviewTiles marks what needs a look and links the unreadable repositories", () => {
+test("overviewTiles marks what needs a look and links the waiting and unreadable repositories", () => {
   const counts = (o) => ({
     users: { total: 4, deactivated: 1 },
     workspaces: { total: 3, grace: 0, readOnly: 0 },
@@ -117,16 +117,17 @@ test("overviewTiles marks what needs a look and links the unreadable repositorie
   });
   const calm = overviewTiles(counts());
   assert.deepEqual(
-    calm.map((c) => [c.key, c.count, c.tone ?? null, c.link ?? null]),
+    calm.map((c) => [c.key, c.count, c.tone ?? null]),
     [
-      ["users", 4, null, null],
-      ["workspaces", 3, null, null],
-      ["repos", 7, null, null],
-      ["cards", 90, null, null],
-      ["sessions", 5, null, null],
-      ["agentTokens", 2, null, null],
+      ["users", 4, null],
+      ["workspaces", 3, null],
+      ["repos", 7, null],
+      ["cards", 90, null],
+      ["sessions", 5, null],
+      ["agentTokens", 2, null],
     ],
   );
+  assert.deepEqual(calm[2].notes, ["0 unreadable"]);
   assert.deepEqual(calm[0].notes, ["1 deactivated"]);
   const grace = overviewTiles(
     counts({ workspaces: { total: 3, grace: 2, readOnly: 0 } }),
@@ -140,8 +141,23 @@ test("overviewTiles marks what needs a look and links the unreadable repositorie
   );
   assert.equal(hot[1].tone, "alarm");
   assert.equal(hot[2].tone, "alarm");
-  assert.equal(hot[2].link, "#/admin/repos?status=unreadable");
-  assert.deepEqual(hot[2].notes, ["2 unreadable"]);
+  const unreadable = {
+    text: "2 unreadable",
+    href: "#/admin/repos?status=unreadable",
+  };
+  const waiting = {
+    text: "3 waiting for approval",
+    href: "#/admin/repos?review=pending",
+  };
+  assert.deepEqual(hot[2].notes, [unreadable]);
+  const asked = overviewTiles(counts({ pendingRepos: 3 }));
+  assert.equal(asked[2].tone, "warn");
+  assert.deepEqual(asked[2].notes, [waiting, "0 unreadable"]);
+  const both = overviewTiles(
+    counts({ repos: { total: 7, unreadable: 2 }, pendingRepos: 3 }),
+  );
+  assert.equal(both[2].tone, "alarm");
+  assert.deepEqual(both[2].notes, [waiting, unreadable]);
 });
 
 test("limitText, tokenText and planInput", () => {
@@ -340,6 +356,7 @@ test("Repositories starts from the URL's filters, and each filter reads again", 
         q: "",
         workspace: "acme",
         status: "unreadable",
+        review: "",
         limit: PAGE,
         offset: 0,
       },

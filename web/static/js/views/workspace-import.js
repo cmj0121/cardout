@@ -2,6 +2,7 @@
 // before anything is written, for the workspace's owners and admins.
 import { clear, h, iconAction, setBusy } from "../lib/dom.js";
 import { t, tn, withName } from "../lib/i18n.js";
+import { isClosed } from "../lib/review.js";
 import { sentence } from "./create.js";
 
 // The largest file the server imports; a larger one goes through `cardout import`.
@@ -20,6 +21,15 @@ export function canImport(preview, { replace, typed, slug }) {
 const reposText = (n) => tn("wsImport.repos", n);
 const cardsText = (n) => tn("setup.cards", n);
 
+// Where a repository of the file reads from, and, unless it is approved, its state once
+// imported; both are the file's and the server's text, never a link.
+const repoDetail = (r) => [
+  h("code", { class: "ws-import-url" }, r.url ?? t("repo.read.noUrl")),
+  " ",
+  isClosed(r) &&
+    h("span", { class: "ws-import-review" }, t(`wsImport.review.${r.review}`)),
+];
+
 function repoList(title, repos, line) {
   if (repos.length === 0) return null;
   return [
@@ -27,7 +37,7 @@ function repoList(title, repos, line) {
     h(
       "ul",
       { class: "delete-list" },
-      repos.map((r) => h("li", {}, line(r))),
+      repos.map((r) => h("li", {}, line(r), " ", repoDetail(r))),
     ),
   ];
 }
@@ -235,7 +245,11 @@ export function workspaceImportSection({ api, toast, slug, relinkHref }) {
         fileInput.value = "";
         reset();
       }
-      showResult(out, relink);
+      showResult(
+        out,
+        relink,
+        moved.filter((r) => r.review === "pending"),
+      );
       toast(
         t("wsImport.done", {
           repos: reposText(moved.length),
@@ -251,7 +265,7 @@ export function workspaceImportSection({ api, toast, slug, relinkHref }) {
     }
   }
 
-  function showResult(out, relink) {
+  function showResult(out, relink, waiting) {
     clear(result);
     result.append(
       h(
@@ -263,6 +277,15 @@ export function workspaceImportSection({ api, toast, slug, relinkHref }) {
         }),
       ),
     );
+    if (waiting.length > 0)
+      result.append(
+        h("p", { class: "setup-text" }, t("wsImport.waiting")),
+        h(
+          "ul",
+          { class: "delete-list ws-import-waiting" },
+          waiting.map((r) => h("li", {}, r.name)),
+        ),
+      );
     if (relink.length === 0) return;
     result.append(
       h("p", { class: "setup-text" }, t("wsImport.relink")),

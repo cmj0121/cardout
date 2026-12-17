@@ -10,6 +10,7 @@ import {
   setBusy,
 } from "../lib/dom.js";
 import { sentence } from "./create.js";
+import { reviewWarning } from "./repo-form.js";
 import { t, tn } from "../lib/i18n.js";
 
 export const MAX_IMPORT = 50;
@@ -28,8 +29,13 @@ export function matches(repo, query) {
     .includes(q);
 }
 
+const waits = (result) =>
+  result.status === "created" && result.repo?.review === "pending";
+
 // What a row shows after an import, or for a repo already on the server.
 export function rowNote(repo, result) {
+  if (result && waits(result))
+    return { tone: "muted", text: t("picker.note.waits") };
   if (result?.status === "created")
     return { tone: "ok", text: t("picker.note.created") };
   if (result?.status === "linked")
@@ -131,6 +137,8 @@ export function summary(results) {
   const n = (st) => results.filter((r) => r.status === st).length;
   const parts = [];
   if (n("created")) parts.push(tn("picker.sum.created", n("created")));
+  const waiting = results.filter(waits).length;
+  if (waiting) parts.push(tn("picker.sum.waits", waiting));
   if (n("linked")) parts.push(tn("picker.sum.linked", n("linked")));
   if (n("exists")) parts.push(tn("picker.sum.exists", n("exists")));
   if (n("error")) parts.push(tn("picker.sum.error", n("error")));
@@ -139,8 +147,16 @@ export function summary(results) {
 
 // Builds the picker form and loads the first page; ready settles once it is in.
 // onImported(results) runs after each import. titled: false drops the heading,
-// for a host that labels the picker itself (the add-repo dialog's tab).
-export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
+// for a host that labels the picker itself (the add-repo dialog's tab). review: the
+// repositories will wait for a CardOut admin's approval, which the form says first.
+export function repoPicker({
+  api,
+  toast,
+  onImported,
+  onClose,
+  titled = true,
+  review = false,
+}) {
   const picker = createPicker(api);
   const s = picker.state;
   const rows = new Map();
@@ -177,6 +193,7 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
     label: importLabel(0),
     className: "icon-button-primary",
     disabled: true,
+    "aria-describedby": review ? "gh-review" : null,
   });
 
   function row(repo) {
@@ -344,6 +361,7 @@ export function repoPicker({ api, toast, onImported, onClose, titled = true }) {
     loading,
     status,
     more,
+    review && reviewWarning("gh-review"),
     error,
     h(
       "div",

@@ -219,6 +219,10 @@ export class Element {
     this.children = [];
     this.append(...nodes);
   }
+  replaceChild(next, old) {
+    old.replaceWith(next);
+    return old;
+  }
   replaceWith(node) {
     const p = this.parent;
     if (!p) return;

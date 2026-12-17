@@ -87,7 +87,9 @@ export function createApi({
     const err = data?.error;
     throw new ApiError(
       err?.code ?? "http",
-      err?.message ?? t("api.http", { status: res.status }),
+      err?.code === "not_approved"
+        ? t("api.notApproved")
+        : (err?.message ?? t("api.http", { status: res.status })),
       res.status,
       retryAfter(res),
     );
@@ -248,7 +250,7 @@ export function createApi({
     // The CardOut admin's reads of the whole server (docs/api.md "CardOut admins"). Lists take
     // { q, limit, offset } and their filters and answer { <items>: [...], total }.
     // → { users: { total, deactivated }, workspaces: { total, grace, readOnly },
-    // repos: { total, unreadable }, cards, sessions, agentTokens }.
+    // repos: { total, unreadable }, pendingRepos, cards, sessions, agentTokens }.
     adminOverview: () => read(adminPath("overview"), false),
 
     // { q, state: "active" | "deactivated", limit, offset } → { users, total }.
@@ -266,10 +268,25 @@ export function createApi({
     // Ends every session of the user; → { ended }.
     signOutUser: (id) => adminWrite("POST", `${userPath(id)}/signout`),
 
-    // { q, workspace, status, limit, offset } → { repos: [{ hash, name, url, workspace,
+    // { q, workspace, status, review, limit, offset } → { repos: [{ hash, name, url, workspace,
     // readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated,
     // review, reviewRequestedBy, reviewRequestedAt, reviewedBy, reviewedAt }], total }.
     adminRepos: (params) => adminList("repos", params),
+
+    // Approves or rejects the repository at `url`, the one the admin was shown; → it as
+    // adminRepos lists it. conflict when its URL is another by now.
+    approveRepo: (hash, url) =>
+      adminWrite(
+        "POST",
+        adminPath(`repos/${encodeURIComponent(hash)}/approve`),
+        { url },
+      ),
+    rejectRepo: (hash, url) =>
+      adminWrite(
+        "POST",
+        adminPath(`repos/${encodeURIComponent(hash)}/reject`),
+        { url },
+      ),
 
     // { q, limit, offset } → { workspaces: [{ workspace, name, createdAt, owners, plan, usage,
     // state, graceUntil }], total }.
@@ -394,7 +411,7 @@ export function createApi({
     exportWorkspace,
 
     // (file, { dryRun, replace, confirm }) → { dryRun, added, replaced, refused, repos,
-    // cards }: added and replaced list { hash, name, cards, currentCards }, refused why it
+    // cards }: added and replaced list { hash, name, url, cards, currentCards, review }, refused why it
     // would be refused. Owners and admins only; a file over 50 MiB answers too_large.
     importWorkspace,
 

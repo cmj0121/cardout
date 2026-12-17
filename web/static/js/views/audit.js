@@ -54,8 +54,8 @@ const reveal = (el, on) =>
 // the first page is read, its error with a retry, a line when it is empty, how many of the
 // total are shown, and Load more while there is a next page. read(cursor) → { items, next,
 // total? }, cursor null for the first page; row(item) → its <li>; empty is the empty line's
-// text, or a function giving it. → { nodes, load }: nodes go in the section, load() reads the
-// first page again.
+// text, or a function giving it. → { nodes, load, drop }: nodes go in the section, load() reads
+// the first page again, drop(el) takes one row out.
 export function pagedList({
   read,
   row,
@@ -65,6 +65,7 @@ export function pagedList({
 }) {
   let next = null;
   let shown = 0;
+  let total = null;
   let turn = 0;
   const list = h("ol", { class: listClass, "aria-live": "polite" });
   const wait = h("div", { class: "list-wait" });
@@ -88,6 +89,16 @@ export function pagedList({
     onClick: () => page(next),
   });
 
+  // Says how many rows are shown, or that there are none.
+  function tally() {
+    if (shown === 0)
+      none.textContent = typeof empty === "function" ? empty() : empty;
+    reveal(none, shown === 0);
+    if (total == null) return;
+    count.textContent = t("list.shown", { shown, total });
+    reveal(count, shown > 0);
+  }
+
   async function page(cursor) {
     const first = cursor == null;
     const mine = first ? ++turn : turn;
@@ -106,14 +117,9 @@ export function pagedList({
       list.append(...out.items.map(row));
       shown += out.items.length;
       next = out.next ?? null;
-      if (shown === 0)
-        none.textContent = typeof empty === "function" ? empty() : empty;
-      reveal(none, shown === 0);
+      total = out.total ?? null;
+      tally();
       reveal(more, next != null);
-      if (out.total != null) {
-        count.textContent = t("list.shown", { shown, total: out.total });
-        reveal(count, shown > 0);
-      }
     } catch (err) {
       if (mine !== turn) return;
       if (!first) return toast(sentence(err.message), "error");
@@ -138,6 +144,13 @@ export function pagedList({
       h("div", { class: "setup-actions list-foot" }, count, more),
     ],
     load: () => page(null),
+    drop(el) {
+      el.remove();
+      shown--;
+      if (total != null) total--;
+      if (shown === 0 && next != null) return page(null);
+      tally();
+    },
   };
 }
 
