@@ -71,6 +71,10 @@ included, so keep it private, and keep `CARDOUT_SECRET` with it. See
   every upgrade: the service upgrades the tables when it starts and takes no backup itself.
 - `cardout restore --file <path>` needs the service stopped; `--file -` reads stdin. The replaced database stays
   beside it as `cardout.db.pre-restore-<time>`.
+- `cardout restore --file <path> --replace-damaged` is only for a damaged database that plain `restore` refuses to
+  replace: it moves the old files unread to `cardout.db.pre-restore-<time>.damaged`. Restore a healthy one without it.
+  If it is killed midway, the database may be missing or lack its `-wal`: run the same command again before you start
+  the service, which would otherwise create an empty database or run on an incomplete one.
 
 With PostgreSQL, use `pg_dump` while the service runs and `pg_restore` with it stopped:
 

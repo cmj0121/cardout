@@ -496,6 +496,8 @@ cmd_import() {
 }
 
 # stop_colors stops both colors and leaves the one that served to on_exit to start again.
+# stop_failed is set when compose could not stop them.
+stop_failed=""
 stop_colors() {
 	local active_id=""
 	if running_service cardout-blue && color_ready cardout-blue; then
@@ -508,7 +510,7 @@ stop_colors() {
 		active_id=$(container_id cardout-green)
 	fi
 	cleanup_start=$active_id
-	compose stop -t 20 cardout-blue cardout-green >/dev/null 2>&1 || true
+	compose stop -t 20 cardout-blue cardout-green >/dev/null 2>&1 || stop_failed=1
 }
 
 cmd_backup() {
@@ -539,13 +541,37 @@ cmd_backup() {
 }
 
 cmd_restore() {
-	local file=$1
+	local file=$1 damaged=${2:-}
 	if [ -z "$file" ] || [ ! -f "$file" ]; then
 		echo "make restore: set FILE to an existing backup" >&2
 		exit 1
 	fi
+	case "$damaged" in
+	"" | 1) ;;
+	*)
+		echo "make restore: REPLACE_DAMAGED must be 1 or unset" >&2
+		exit 1
+		;;
+	esac
 	require_sqlite restore
 	stop_colors
+	if [ -n "$damaged" ]; then
+		if [ -n "$stop_failed" ]; then
+			echo "make restore: could not stop CardOut; nothing was restored" >&2
+			exit 1
+		fi
+		# cut short, this may leave no database, and a color started then would create an empty one
+		local start=$cleanup_start
+		cleanup_start=""
+		echo "make restore: CardOut stays stopped until this prints \"restored\"; if it never does, run it again before make up" >&2
+		compose run --rm --no-deps --pull never -T cardout-blue restore --file - --replace-damaged <"$file"
+		cleanup_start=$start
+		echo "restored $file; any replaced database files are kept unread in the volume as cardout.db.pre-restore-<time>.damaged" >&2
+		if [ -z "$start" ]; then
+			echo "make restore: CardOut was not running; run make up to start it" >&2
+		fi
+		return
+	fi
 	compose run --rm --no-deps --pull never -T cardout-blue restore --file - <"$file"
 	echo "restored $file; the replaced database is kept in the volume as cardout.db.pre-restore-<time>" >&2
 }
@@ -560,9 +586,9 @@ dc)
 export) cmd_export "${2:-}" ;;
 import) cmd_import "${2:-}" "${3:-}" ;;
 backup) cmd_backup "${2:-}" ;;
-restore) cmd_restore "${2:-}" ;;
+restore) cmd_restore "${2:-}" "${3:-}" ;;
 *)
-	echo "usage: deploy/compose.sh up|down|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE|dc ARGS..." >&2
+	echo "usage: deploy/compose.sh up|down|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE [1]|dc ARGS..." >&2
 	exit 1
 	;;
 esac

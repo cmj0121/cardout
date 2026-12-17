@@ -904,6 +904,15 @@ cardout snapshot --dir snapshots --keep 5    # 帶時間戳記的備份，只保
   把要被取代的資料庫備份成 `<db>.pre-restore-<time>`，刪除該資料庫的 `-wal` 與 `-shm` 檔，再把備份換上。
   `--file -` 從 stdin 讀取備份。資料表版本較舊的備份會在下次 `cardout serve` 時升級。
   要撤銷一次還原，用同樣方式還原那份 `.pre-restore-` 檔即可。
+- `cardout restore --file <path> --replace-damaged` 用於已損壞的 SQLite 資料庫：一般的 `restore` 無法為它做備份，因此會
+  拒絕取代它。資料庫正常時請不要加這個旗標，才會留下檢查過的備份。它同樣會檢查備份檔並取得 leader lock，但完全不開啟舊
+  資料庫，只把它的檔案移到 `<db>.pre-restore-<time>.damaged`，`-wal`、`-shm` 與 `-journal` 若存在也用同樣的名稱，並記錄
+  這些路徑。請把這些檔案放在一起；`sqlite3` 的 `.recover` 或許還能讀出部分資料。某個步驟失敗時會全部復原。若指令中途被
+  強制終止，資料庫可能不在原位，也可能還在原位但少了 `-wal`：啟動伺服器前請先重新執行同一個指令，否則 `cardout serve` 會
+  建立一個空的資料庫，或在不完整的資料庫上執行。此時舊檔案可能帶有兩個不同的 `.damaged` 時間。SQLite 會忽略名稱不相符的
+  `-wal` 而不回報錯誤，因此開啟舊資料庫或執行 `.recover` 之前，請先把它的 `-wal`、`-shm` 與 `-journal` 改名為主檔名稱加上
+  該字尾。若 `<db>` 是 symlink，移動的是連結本身，它指向的檔案留在原處。PostgreSQL 會像拒絕
+  `restore` 一樣拒絕這個旗標。
 - `cardout snapshot` 在 `--dir`（預設為資料庫旁的 `snapshots`，以 `0700` 建立）寫入 `cardout-<UTC time>.db`，並只保留
   該目錄中最新的 `--keep` 份（預設 5）。還沒有資料庫時不做任何事。
 
@@ -921,6 +930,11 @@ make restore FILE=cardout-backup.db    # 停止兩個顏色、還原，再啟動
 並把被取代的資料庫留在 volume 中，名為 `cardout.db.pre-restore-<time>`。要還原某份 snapshot，先把它從 volume 複製出來，
 例如 `deploy/compose.sh dc run --rm --no-deps -T --entrypoint cat cardout-blue /data/snapshots/<name>.db > snapshot.db`，再執行
 `make restore FILE=snapshot.db`。
+
+volume 中的資料庫已損壞時，`make restore FILE=cardout-backup.db REPLACE_DAMAGED=1` 會傳入 `--replace-damaged`，舊檔案留在
+volume 中，名為 `cardout.db.pre-restore-<time>.damaged`。若失敗或被中斷，兩個顏色都會保持停止：請先重新執行，再執行
+`make up`。若原本沒有顏色在執行（例如因資料庫損壞而不斷重啟），還原後不會啟動任何顏色；輸出會說明這一點，請執行 `make up`
+啟動。
 
 **PostgreSQL。** 請使用 PostgreSQL 本身的工具；`cardout backup`、`restore` 與 `snapshot` 會拒絕 `postgres` driver。
 `pg_dump` 在伺服器運作中也能取得一致的副本：

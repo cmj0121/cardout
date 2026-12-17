@@ -69,6 +69,9 @@ drain。兩個範例都在強制終止前預留
   服務啟動時會升級資料表，自己不會先備份。
 - `cardout restore --file <path>` 需要先停止服務；`--file -` 從 stdin 讀取。被取代的資料庫會留在旁邊，名為
   `cardout.db.pre-restore-<time>`。
+- `cardout restore --file <path> --replace-damaged` 只用於已損壞、一般 `restore` 拒絕取代的資料庫：它不讀取舊檔案，直接
+  移到 `cardout.db.pre-restore-<time>.damaged`。資料庫正常時請不要加這個旗標。若中途被強制終止，資料庫可能不在原位，或少了
+  `-wal`：啟動服務前請先重新執行同一個指令，否則服務會建立一個空的資料庫，或在不完整的資料庫上執行。
 
 使用 PostgreSQL 時，服務運作中用 `pg_dump`，停止服務後用 `pg_restore`：
 

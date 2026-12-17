@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alecthomas/kong"
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/core"
@@ -124,6 +125,66 @@ func TestRestoreRefusesWhileServing(t *testing.T) {
 	holdLeader(t, dsn)
 	if err := runOn(t, dsn, &RestoreCmd{File: file}); err == nil || !strings.Contains(err.Error(), "stop it before restore") {
 		t.Fatalf("restore under a running server: err = %v", err)
+	}
+}
+
+func TestRestoreReplaceDamaged(t *testing.T) {
+	dsn := useSQLite(t)
+	seedBoard(t, dsn, "good")
+	file := filepath.Join(t.TempDir(), "backup.db")
+	if err := runOn(t, dsn, &BackupCmd{File: file}); err != nil {
+		t.Fatal(err)
+	}
+	junk := strings.Repeat("not a database ", 1000)
+	if err := os.WriteFile(dsn, []byte(junk), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runOn(t, dsn, &RestoreCmd{File: file}); err == nil || !strings.Contains(err.Error(), "--replace-damaged") {
+		t.Fatalf("restore without the flag: err = %v", err)
+	}
+
+	var cli CLI
+	p, err := kong.New(&cli, kong.Name("cardout"), kong.Exit(func(int) {}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Parse([]string{"restore", "--file", file, "--replace-damaged"}); err != nil {
+		t.Fatal(err)
+	}
+	release, err := sqlstore.TryLeader(context.Background(), sqlstore.Config{Driver: "sqlite", DSN: dsn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runOn(t, dsn, &cli.Restore)
+	release()
+	if err == nil || !strings.Contains(err.Error(), "stop it before restore") {
+		t.Fatalf("restore under a running server: err = %v", err)
+	}
+	if got, _ := os.ReadFile(dsn); string(got) != junk {
+		t.Fatal("a refused restore changed the database")
+	}
+
+	t.Setenv(dbDriverEnv, "sqlite")
+	t.Setenv(dbDSNEnv, dsn)
+	var logs strings.Builder
+	if err := cli.Restore.Run(zerolog.New(&logs)); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := filepath.Glob(dsn + ".pre-restore-*")
+	if len(kept) != 1 || !strings.Contains(logs.String(), kept[0]) {
+		t.Fatalf("moved files = %v, log = %s", kept, logs.String())
+	}
+	if got, _ := os.ReadFile(kept[0]); string(got) != junk {
+		t.Fatalf("moved %d bytes, want the old file", len(got))
+	}
+	if got := boardSubjects(t, dsn); len(got) != 1 || got[0] != "good" {
+		t.Fatalf("restored cards = %v", got)
+	}
+
+	t.Setenv(dbDriverEnv, "postgres")
+	t.Setenv(dbDSNEnv, "postgres://cardout@127.0.0.1:1/cardout")
+	if err := cli.Restore.Run(zerolog.Nop()); err == nil || !strings.Contains(err.Error(), "pg_restore") {
+		t.Fatalf("restore on postgres: err = %v", err)
 	}
 }
 
