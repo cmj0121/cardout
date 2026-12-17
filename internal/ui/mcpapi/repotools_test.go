@@ -241,6 +241,16 @@ func TestMCPRepoSyncHomeDefaults(t *testing.T) {
 	}
 }
 
+// TestMCPRepoSyncYAMLPanic: text the YAML library panics on is invalid, and the server lives on.
+func TestMCPRepoSyncYAMLPanic(t *testing.T) {
+	sess := uitest.MCPSession(t, uitest.MCPServerWith(t, apptest.NewReader()).URL)
+	uitest.Call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": "https://github.com/cmj/cardout"})
+	for _, key := range []string{"rules_yaml", "defaults_yaml"} {
+		uitest.CallFail(t, sess, "repo_sync", map[string]any{"agent": "a", "repo": apptest.RepoA, key: "version: 1\nverify: !x\nhandle_time: 30m\n"}, "invalid")
+	}
+	uitest.Call[mcpapi.RepoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": apptest.RepoA, "rules_yaml": "version: 1\n"})
+}
+
 // TestMCPRepoRulesNeedsRelink: a repository a workspace import brought in without a token or
 // an installation says so in repo_rules until the server first reads it.
 func TestMCPRepoRulesNeedsRelink(t *testing.T) {

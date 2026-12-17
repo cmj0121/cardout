@@ -161,14 +161,37 @@ func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 	return f.apply()
 }
 
+// errBadYAML answers text the YAML library panics on; the panic itself is not the author's to read.
+var errBadYAML = Errorf(Invalid, "bad rules: the YAML cannot be read; look for a tag (!name), anchor (&name) or alias (*name) without a value")
+
+// callYAML runs call, which must only call the YAML library, and turns a panic in it into errBadYAML:
+// the library dereferences nil on some malformed text, such as a list that is only a tag.
+func callYAML(call func()) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = errBadYAML
+		}
+	}()
+	call()
+	return nil
+}
+
 // parseFile decodes rules text strictly and checks its size and version.
 func parseFile(text []byte) (rulesFile, error) {
 	if len(text) > MaxRulesText {
 		return rulesFile{}, Errorf(Invalid, "rules are %d bytes, the limit is %d", len(text), MaxRulesText)
 	}
 	var f rulesFile
-	if err := yaml.UnmarshalWithOptions(text, &f, yaml.Strict()); err != nil {
-		return rulesFile{}, Errorf(Invalid, "bad rules: %s", yaml.FormatError(err, false, false))
+	var bad string
+	if err := callYAML(func() {
+		if err := yaml.UnmarshalWithOptions(text, &f, yaml.Strict()); err != nil {
+			bad = yaml.FormatError(err, false, false)
+		}
+	}); err != nil {
+		return rulesFile{}, err
+	}
+	if bad != "" {
+		return rulesFile{}, Errorf(Invalid, "bad rules: %s", bad)
 	}
 	if f.Version == nil || *f.Version != 1 {
 		return rulesFile{}, Errorf(Invalid, "rules version must be 1")
