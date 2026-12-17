@@ -89,15 +89,14 @@ func (m *mcpTools) repoTools(s *mcp.Server) {
 			if err != nil {
 				return core.Repo{}, err
 			}
+			by.Member = store.TokenMember(ctx)
 			ctx, cancel := context.WithTimeout(store.AuditAs(ctx, by), mergecheck.Timeout)
 			defer cancel()
 			repo, err := st.CreateRepo(ctx, core.NewRepo{URL: in.URL, Name: in.Name})
 			if err != nil {
 				return core.Repo{}, err
 			}
-			who := by
-			who.Member = cmp.Or(by.Member, store.TokenMember(ctx)) // as the store's audit row names it
-			m.alerts.Send(adminalert.Event{Kind: adminalert.RepoNew, Actor: adminalert.Actor(who), Where: core.SlugOrDefault(repo.Workspace), Items: []string{repo.Name}})
+			m.alerts.Send(adminalert.RepoAdded(by, repo))
 			return m.mc.ReadNow(ctx, repo)
 		})
 	addTool(s, m, "repo_sync", "Refresh the board's rules for a repository: the server re-reads .cardout.yaml, or uses rules_yaml when it cannot read the repository or the default branch has no .cardout.yaml, and lays it over the home defaults sent as defaults_yaml; do this before working.",

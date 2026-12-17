@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -685,6 +686,33 @@ func TestMigrationRepoReview(t *testing.T) {
 		}
 		if got := dumpRows(t, db, data); !slices.Equal(got, before) {
 			t.Fatalf("rows = %q, want %q", got, before)
+		}
+	}
+}
+
+// TestReviewRequested: the write that makes a repository pending says so, and no other write or read
+// of it does.
+func TestReviewRequested(t *testing.T) {
+	ctx := context.Background()
+	s := fixture(t)
+	for _, pending := range []bool{true, false} {
+		url := "https://github.com/o/new-" + strconv.FormatBool(pending)
+		r, err := s.CreateRepo(ctx, core.NewRepo{URL: url, Pending: pending})
+		if err != nil || r.ReviewRequested != pending {
+			t.Errorf("created pending=%v: %+v, %v", pending, r, err)
+		}
+		if r, err = s.UpdateRepo(ctx, r.Hash, core.RepoPatch{SetURL: true, URL: url, Pending: true}); err != nil || r.ReviewRequested {
+			t.Errorf("the URL it has, pending=%v: %+v, %v", pending, r, err)
+		}
+		for i, want := range []bool{pending, false} { // its first URL, then the same again
+			if i == 0 {
+				if _, err := s.db.Exec(s.q("UPDATE repos SET url = NULL, review = 'approved' WHERE hash = ?"), r.Hash); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r, err = s.UpdateRepo(ctx, r.Hash, core.RepoPatch{SetURL: true, URL: url, Pending: pending}); err != nil || r.ReviewRequested != want {
+				t.Errorf("first URL %d, pending=%v: %+v, %v", i, pending, r, err)
+			}
 		}
 	}
 }

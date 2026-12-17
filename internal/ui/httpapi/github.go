@@ -193,16 +193,20 @@ func (p *picker) importRepos(c *gin.Context) {
 	close(jobs)
 	wg.Wait()
 	c.JSON(http.StatusOK, gin.H{"results": results})
-	var created []string
+	var names, urls []string
 	for _, r := range results {
 		if r.Status == "created" || r.Status == "linked" {
 			p.mc.ReadLater(r.Repo.Hash)
 		}
-		if r.Status == "created" {
-			created = append(created, r.Repo.Name)
+		switch {
+		case r.Status != "created":
+		case r.Repo.ReviewRequested:
+			urls = append(urls, core.Deref(r.Repo.URL))
+		default:
+			names = append(names, r.Repo.Name)
 		}
 	}
-	p.api.newRepos(c, routeSlug(c), created...)
+	p.api.alertRepos(c, names, urls)
 }
 
 // validImport checks 1–maxImport distinct owner/name entries.

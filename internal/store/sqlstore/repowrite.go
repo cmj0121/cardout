@@ -143,6 +143,7 @@ func (s *SQL) CreateRepo(ctx context.Context, in core.NewRepo) (core.Repo, error
 			if repo, err = s.getRepo(ctx, tx, hash); err != nil {
 				return err
 			}
+			repo.ReviewRequested = in.Pending
 			return s.audit(ctx, tx, workspace, core.AuditRepoCreate, map[string]any{
 				"repo": hash, "name": name, "url": u.Canonical, "token": in.Token != nil, "tokenLogin": in.TokenLogin != nil,
 			})
@@ -193,7 +194,7 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p core.RepoPatch) (co
 		if p.CheckedURL != nil && core.Deref(cur.URL) != *p.CheckedURL {
 			return core.Errorf(core.Conflict, "the URL of repository %s changed while the credential was checked; try again", hash)
 		}
-		before := cur
+		before, requested := cur, false
 		if p.SetURL {
 			u, err := core.ParseRepoURL(p.URL)
 			if err != nil {
@@ -216,7 +217,7 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p core.RepoPatch) (co
 				if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET url = ?"+resetRead+" WHERE hash = ?"), u.Canonical, hash); err != nil {
 					return err
 				}
-				if p.Pending || cur.Review != core.ReviewApproved {
+				if requested = p.Pending || cur.Review != core.ReviewApproved; requested {
 					if err := s.requestReview(ctx, tx, hash); err != nil {
 						return err
 					}
@@ -276,6 +277,7 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p core.RepoPatch) (co
 		if repo, err = s.getRepo(ctx, tx, hash); err != nil {
 			return err
 		}
+		repo.ReviewRequested = requested
 		fields := repoChanges(before, repo, p)
 		if len(fields) == 0 {
 			return nil

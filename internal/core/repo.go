@@ -32,6 +32,10 @@ type Repo struct {
 
 	Review string `json:"review"` // ReviewPending | ReviewApproved | ReviewRejected
 
+	// ReviewRequested is true in the answer of the CreateRepo or UpdateRepo that itself made the repo
+	// ReviewPending, not in any read of it.
+	ReviewRequested bool `json:"-"`
+
 	TokenLogin string     `json:"-"` // the GitHub account whose token the repo borrows, deactivated or not; "" = none
 	CursorSHA  string     `json:"-"` // last scanned commit; "" = none
 	CursorAt   *time.Time `json:"-"`

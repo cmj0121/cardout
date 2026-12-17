@@ -91,17 +91,18 @@ func (a *api) createRepo(c *gin.Context) {
 	}
 	repo, err := a.st.CreateRepo(ctx, n)
 	if err == nil {
-		a.newRepos(c, slug, repo.Name)
+		a.alerts.Send(adminalert.RepoAdded(reqctx.Actor(c), repo))
 		repo, err = a.mc.ReadNow(ctx, repo)
 	}
 	respond(a, c, http.StatusCreated, repo, err)
 }
 
-// newRepos tells the CardOut admins that the request's caller added names to workspace slug.
-func (a *api) newRepos(c *gin.Context, slug string, names ...string) {
-	if len(names) > 0 {
-		a.alerts.Send(adminalert.Event{Kind: adminalert.RepoNew, Actor: adminalert.Actor(reqctx.Actor(c)), Where: core.SlugOrDefault(slug), Items: names})
-	}
+// alertRepos tells the CardOut admins that the request's caller added the repositories named names
+// to the route's workspace, and made those at urls wait there for review.
+func (a *api) alertRepos(c *gin.Context, names, urls []string) {
+	by, slug := reqctx.Actor(c), routeSlug(c)
+	a.alerts.Send(adminalert.ReposAdded(by, slug, names...))
+	a.alerts.Send(adminalert.ReviewAsked(by, slug, urls...))
 }
 
 // claimed returns the store's Conflict when a repository of workspace slug ("" = default)
@@ -204,6 +205,9 @@ func (a *api) updateRepo(c *gin.Context) {
 		p.CheckedURL = new(core.Deref(cur.URL))
 	}
 	repo, err := a.st.UpdateRepo(ctx, hash, p)
+	if err == nil && repo.ReviewRequested {
+		a.alerts.Send(adminalert.RepoAdded(reqctx.Actor(c), repo))
+	}
 	if err == nil && (p.SetURL || p.SetToken) {
 		repo, err = a.mc.ReadNow(ctx, repo)
 	}

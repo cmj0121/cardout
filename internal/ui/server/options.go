@@ -125,7 +125,7 @@ func WithAdmins(a *auth.Admins) Option {
 }
 
 // WithAlerts makes the server tell the CardOut admins, through n, of admin sign-ins, new users
-// and repositories, and deactivations; service mode only, like the admin panel.
+// and repositories, repositories to review, and deactivations; service mode only, like the admin panel.
 func WithAlerts(n *adminalert.Notifier) Option {
 	return func(o *options) { o.alerts = n }
 }
