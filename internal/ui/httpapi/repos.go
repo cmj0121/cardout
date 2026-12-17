@@ -84,7 +84,7 @@ func (a *api) createRepo(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	n := core.NewRepo{URL: in.URL, Name: in.Name, Token: in.Token, Workspace: workspace}
+	n := core.NewRepo{URL: in.URL, Name: in.Name, Token: in.Token, Workspace: workspace, Pending: a.review.Needs(c)}
 	if err := a.probe(ctx, u, n.Token, n.Pending); err != nil {
 		a.fail(c, err)
 		return
@@ -197,6 +197,7 @@ func (a *api) updateRepo(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	p.Pending = a.review.Needs(c)
 	if err := a.probePatch(ctx, hash, cur, p); err != nil {
 		a.fail(c, err)
 		return

@@ -90,9 +90,13 @@ func (m *mcpTools) repoTools(s *mcp.Server) {
 				return core.Repo{}, err
 			}
 			by.Member = store.TokenMember(ctx)
+			login, pending := m.reviewed(ctx)
+			if pending { // a request for review names a person, a session's too, never the agent
+				by.Member = cmp.Or(by.Member, login, "unknown")
+			}
 			ctx, cancel := context.WithTimeout(store.AuditAs(ctx, by), mergecheck.Timeout)
 			defer cancel()
-			repo, err := st.CreateRepo(ctx, core.NewRepo{URL: in.URL, Name: in.Name})
+			repo, err := st.CreateRepo(ctx, core.NewRepo{URL: in.URL, Name: in.Name, Pending: pending})
 			if err != nil {
 				return core.Repo{}, err
 			}

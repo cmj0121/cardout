@@ -36,6 +36,7 @@ type Config struct {
 	Service bool                 // service mode: the default workspace has members of its own
 	Admins  *auth.Admins         // the CardOut admins; nil = the server's owner
 	Alerts  *adminalert.Notifier // tells the CardOut admins of new repositories and deactivations; nil for none
+	Review  *auth.RepoReview     // whose repositories wait for a CardOut admin; nil for nobody's
 
 	App         repocreds.GitHubApp  // nil without a GitHub App
 	AppTokens   *repocreds.AppTokens // nil without a GitHub App
@@ -56,6 +57,7 @@ type api struct {
 	admins  *auth.Admins
 	limits  WorkspaceLimiter
 	alerts  *adminalert.Notifier
+	review  *auth.RepoReview
 
 	alertTests alertGate
 }
@@ -63,7 +65,8 @@ type api struct {
 // Register serves the board's API under /api/v1, and the GitHub App's setup page.
 func Register(r *gin.Engine, cfg Config) {
 	a := &api{st: cfg.Store, streams: cfg.Streams, mc: cfg.Checker, rd: cfg.Reader, creds: cfg.Creds, logger: cfg.Logger,
-		perUser: cfg.PerUser, au: cfg.SignIn, gh: cfg.GitHub, service: cfg.Service, admins: cfg.Admins, limits: cfg.Limits, alerts: cfg.Alerts}
+		perUser: cfg.PerUser, au: cfg.SignIn, gh: cfg.GitHub, service: cfg.Service, admins: cfg.Admins, limits: cfg.Limits, alerts: cfg.Alerts,
+		review: cfg.Review}
 	au := a.au
 	p := &picker{au: au, gh: a.gh, st: a.st, mc: a.mc, logger: a.logger, api: a}
 	ii := &issueImporter{api: a, au: au, gh: a.gh}

@@ -44,6 +44,10 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	if o.service == nil {
 		o.alerts = nil
 	}
+	var review *auth.RepoReview // nil while no repository is reviewed
+	if o.repoReview && o.service != nil {
+		review = auth.NewRepoReview(o.admins)
+	}
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	b := notify.NewBroker(logger, streamCaps)
@@ -117,7 +121,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	httpapi.Register(r, httpapi.Config{
 		Store: st, Checker: mc, Reader: rd, Creds: creds, Streams: sse.New(st, b, o.drain, logger), Logger: logger, Limits: lim,
-		SignIn: au, GitHub: o.githubAPI, PerUser: o.workspaces, Service: o.service != nil, Admins: o.admins, Alerts: o.alerts,
+		SignIn: au, GitHub: o.githubAPI, PerUser: o.workspaces, Service: o.service != nil, Admins: o.admins, Alerts: o.alerts, Review: review,
 		App: o.app, AppTokens: tokens, AppClientOK: o.appClientOK,
 	})
 	webhook.Register(r, st, mc, creds, tokens, o.app, o.webhookSecret, trusted, logger)
@@ -129,7 +133,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	ops.RegisterSEO(r, logger, st, o.publicURL)
 	ops.RegisterProbes(r, logger, st, o.drain)
 	met.Register(r)
-	mcpapi.Register(r, st, mc, b, logger, o.service != nil, o.drain, waiters, o.alerts)
+	mcpapi.Register(r, st, mc, b, logger, o.service != nil, o.drain, waiters, o.alerts, review)
 
 	files := http.FileServerFS(assets)
 	r.NoRoute(func(c *gin.Context) {

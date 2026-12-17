@@ -1,4 +1,4 @@
-// The limits serve reads from the environment: workspaces per user, worker share, grace days and rate limits.
+// The limits serve reads from the environment: workspaces per user, worker share, grace days, repository review and rate limits.
 
 package main
 
@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/fairpool"
 	"github.com/cmj0121/cardout/internal/core"
@@ -63,6 +65,25 @@ func graceDays() (int, error) {
 		return 0, fmt.Errorf("%s=%q is not a whole number of 0 or more", graceDaysEnv, v)
 	}
 	return n, nil
+}
+
+// repoReviewEnv, set to 1, makes each new repository wait for a CardOut admin's approval.
+const repoReviewEnv = "CARDOUT_REPO_REVIEW"
+
+// repoReview reads repoReviewEnv: 1 or 0 (unset is 0). Outside service mode, which has no admin
+// panel to approve from, 1 is off with a warning.
+func repoReview(logger zerolog.Logger, service bool) (bool, error) {
+	switch v := os.Getenv(repoReviewEnv); v {
+	case "", "0":
+		return false, nil
+	case "1":
+		if !service {
+			logger.Warn().Msg("repository review is off: " + repoReviewEnv + " is read in service mode only")
+		}
+		return service, nil
+	default:
+		return false, fmt.Errorf("%s must be 1 or 0, got %q", repoReviewEnv, v)
+	}
 }
 
 // Request rate limits per minute, read from the environment or .env; 0 turns one off.

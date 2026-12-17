@@ -61,7 +61,7 @@ func (a *api) importWorkspace(c *gin.Context) {
 	if !ok {
 		return
 	}
-	opt := core.WorkspaceImport{OnConflict: c.Query("on_conflict"), Confirm: c.Query("confirm")}
+	opt := core.WorkspaceImport{OnConflict: c.Query("on_conflict"), Confirm: c.Query("confirm"), Pending: a.review.Needs(c)}
 	if v := c.Query("dry_run"); v != "" {
 		dry, err := strconv.ParseBool(v)
 		if err != nil {

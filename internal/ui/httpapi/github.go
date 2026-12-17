@@ -177,13 +177,14 @@ func (p *picker) importRepos(c *gin.Context) {
 	}
 	ctx, cancel := reqctx.UntilStop(c.Request.Context())
 	defer cancel()
+	pending := p.api.review.Needs(c)
 	results := make([]importResult, len(in.Repos))
 	jobs := make(chan int)
 	var wg sync.WaitGroup
 	for range min(importWorkers, len(in.Repos)) {
 		wg.Go(func() {
 			for i := range jobs {
-				results[i] = p.importOne(ctx, login, token, in.Repos[i])
+				results[i] = p.importOne(ctx, login, token, in.Repos[i], pending)
 			}
 		})
 	}
@@ -228,8 +229,9 @@ func validImport(names []string) error {
 }
 
 // importOne checks that token reaches fullName, then creates it linked to login, or finds
-// the repo that already has its URL and links it to login when it has no token at all.
-func (p *picker) importOne(parent context.Context, login, token, fullName string) importResult {
+// the repo that already has its URL and links it to login when it has no token at all. One it
+// creates waits for a CardOut admin's approval when pending.
+func (p *picker) importOne(parent context.Context, login, token, fullName string, pending bool) importResult {
 	ctx, cancel := context.WithTimeout(parent, githubTimeout)
 	defer cancel()
 	res := importResult{FullName: fullName, Status: "error"}
@@ -254,7 +256,7 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 	u, err := core.ParseRepoURL("https://github.com/" + fullName)
 	var repo core.Repo
 	if err == nil {
-		repo, err = p.st.CreateRepo(ctx, core.NewRepo{URL: u.Canonical, TokenLogin: &login})
+		repo, err = p.st.CreateRepo(ctx, core.NewRepo{URL: u.Canonical, TokenLogin: &login, Pending: pending})
 	}
 	if err == nil {
 		res.Status, res.Repo = "created", &repo

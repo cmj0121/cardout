@@ -103,6 +103,10 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
+	review, err := repoReview(logger, service)
+	if err != nil {
+		return err
+	}
 	mustSession, err := requireSession(service, authCfg != nil)
 	if err != nil {
 		return err
@@ -161,6 +165,14 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		authCfg.Endpoint = signIn
 		opts = append(opts, server.WithAuth(*authCfg))
 		logger.Info().Str("callback", authCfg.CallbackURL).Bool("require_session", mustSession).Msg("GitHub sign-in enabled")
+	}
+	if review {
+		opts = append(opts, server.WithRepoReview())
+		logger.Info().Msg("repository review on: a new repository waits for a CardOut admin")
+		if authCfg == nil {
+			logger.Warn().Msg("repository review is on, but GitHub sign-in is off: no CardOut admin can sign in to approve a repository; set " +
+				githubClientIDEnv + " and " + githubClientSecretEnv)
+		}
 	}
 	if mustSession {
 		opts = append(opts, server.WithRequireSession())
