@@ -189,7 +189,8 @@ func (s *SQL) AdminRepos(ctx context.Context, in core.AdminQuery) ([]core.AdminR
 	}
 	// what AdminRepo shows alone, derived as scanRepo derives it; the rules are not read
 	return adminPage(ctx, s, in, f, "SELECT r.hash, r.name, r.url, w.slug, r.read_status, r.last_read_error, r.last_check_at, "+
-		"(r.token_cipher IS NOT NULL), (r.token_login IS NOT NULL), "+linkDeactivatedSQL+" FROM repos r JOIN workspaces w ON w.id = r.workspace_id",
+		"(r.token_cipher IS NOT NULL), (r.token_login IS NOT NULL), "+linkDeactivatedSQL+
+		", r.review, r.review_requested_by, r.review_requested_at, r.reviewed_by, r.reviewed_at FROM repos r JOIN workspaces w ON w.id = r.workspace_id",
 		"repos r", "r.name"+s.d.collate()+", r.hash", nil, scanAdminRepo, nil)
 }
 
@@ -197,7 +198,8 @@ func scanAdminRepo(scan func(...any) error) (core.AdminRepo, error) {
 	var r core.AdminRepo
 	var checkAt sql.NullString
 	var own, linked bool
-	if err := scan(&r.Hash, &r.Name, &r.URL, &r.Workspace, &r.ReadStatus, &r.LastReadError, &checkAt, &own, &linked, &r.LinkDeactivated); err != nil {
+	if err := scan(&r.Hash, &r.Name, &r.URL, &r.Workspace, &r.ReadStatus, &r.LastReadError, &checkAt, &own, &linked, &r.LinkDeactivated,
+		&r.Review, &r.ReviewRequestedBy, &r.ReviewRequestedAt, &r.ReviewedBy, &r.ReviewedAt); err != nil {
 		return r, err
 	}
 	if r.URL == nil {

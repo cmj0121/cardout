@@ -2,9 +2,11 @@ package sqlstore
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 func TestCreateRepo(t *testing.T) {
@@ -470,4 +473,165 @@ func TestDeleteRepoRejects(t *testing.T) {
 		t.Fatal("MergeDue of a deleted repo succeeded")
 	}
 	wantCode(t, s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK}), core.NotFound)
+}
+
+// reviewOf is the review of repo hash as the admin list reads it.
+func reviewOf(t *testing.T, s *SQL, hash string) core.AdminRepo {
+	t.Helper()
+	repos, _, err := s.AdminRepos(context.Background(), core.AdminQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range repos {
+		if r.Hash == hash {
+			return core.AdminRepo{Hash: hash, Review: r.Review, ReviewRequestedBy: r.ReviewRequestedBy,
+				ReviewRequestedAt: r.ReviewRequestedAt, ReviewedBy: r.ReviewedBy, ReviewedAt: r.ReviewedAt}
+		}
+	}
+	t.Fatalf("repository %s is not listed", hash)
+	return core.AdminRepo{}
+}
+
+// TestCreateRepoPending: a repository starts approved and never reviewed, or pending with who asked,
+// an agent token's member and not the agent's own name, and the time; every read answers the state.
+func TestCreateRepoPending(t *testing.T) {
+	now := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
+	s := openFixed(t, &now)
+	at := now.Format(core.TimeLayout)
+	ctx := store.AuditAs(context.Background(), core.Actor{Kind: "human", Name: "alice"})
+	agent := store.ByTokenOf(store.AuditAs(context.Background(), core.Actor{Kind: "agent", Name: "claude"}), "bob")
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		in   core.NewRepo
+		want core.AdminRepo
+	}{
+		{"approved", ctx, core.NewRepo{URL: "https://h/o/open"}, core.AdminRepo{Review: core.ReviewApproved}},
+		{"pending", ctx, core.NewRepo{URL: "https://h/o/wait", Pending: true},
+			core.AdminRepo{Review: core.ReviewPending, ReviewRequestedBy: new("alice"), ReviewRequestedAt: &at}},
+		{"pending by an agent", agent, core.NewRepo{URL: "https://h/o/agent", Pending: true},
+			core.AdminRepo{Review: core.ReviewPending, ReviewRequestedBy: new("bob"), ReviewRequestedAt: &at}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := s.CreateRepo(tc.ctx, tc.in)
+			if err != nil || r.Review != tc.want.Review {
+				t.Fatalf("CreateRepo = %+v, %v, want %s", r, err, tc.want.Review)
+			}
+			tc.want.Hash = r.Hash
+			if got := reviewOf(t, s, r.Hash); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("review = %+v, want %+v", got, tc.want)
+			}
+			if by := tc.want.ReviewRequestedBy; by != nil {
+				page, err := s.ListAudit(context.Background(), core.DefaultWorkspace, 0, 1)
+				if err != nil || len(page.Entries) != 1 || cmp.Or(page.Entries[0].Actor.Member, page.Entries[0].Actor.Name) != *by {
+					t.Errorf("audit row = %+v, %v, want actor %s", page.Entries, err, *by)
+				}
+			}
+			repos, err := s.ListRepos(context.Background())
+			i := slices.IndexFunc(repos, func(l core.Repo) bool { return l.Hash == r.Hash })
+			if err != nil || i < 0 || repos[i].Review != tc.want.Review {
+				t.Errorf("ListRepos = %+v, %v, want %s as %s", repos, err, r.Hash, tc.want.Review)
+			}
+		})
+	}
+}
+
+// TestUpdateRepoPending: only the patch that gives a repository its first URL can make it pending;
+// any other patch keeps the state and who decided it.
+func TestUpdateRepoPending(t *testing.T) {
+	now := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
+	s := openFixed(t, &now)
+	at := now.Format(core.TimeLayout)
+	ctx := store.AuditAs(context.Background(), core.Actor{Kind: "human", Name: "alice"})
+	const url = "https://h/o/first"
+	never := core.AdminRepo{Hash: repoA, Review: core.ReviewApproved}
+	legacyRepo(t, s, repoA)
+
+	patch := func(p core.RepoPatch, want core.AdminRepo) {
+		t.Helper()
+		r, err := s.UpdateRepo(ctx, repoA, p)
+		if err != nil || r.Review != want.Review {
+			t.Fatalf("UpdateRepo %+v = %+v, %v, want %s", p, r, err, want.Review)
+		}
+		if got := reviewOf(t, s, repoA); !reflect.DeepEqual(got, want) {
+			t.Fatalf("review after %+v = %+v, want %+v", p, got, want)
+		}
+	}
+	patch(core.RepoPatch{SetName: true, Name: "x", Pending: true}, never)
+	// a patch that fails after its URL was set changes nothing
+	if _, err := s.UpdateRepo(ctx, repoA, core.RepoPatch{SetURL: true, URL: url, SetToken: true, Token: new("tok"), Pending: true}); core.CodeOf(err) != core.Invalid {
+		t.Fatalf("a token for another host = %v, want invalid", err)
+	}
+	if got := reviewOf(t, s, repoA); !reflect.DeepEqual(got, never) {
+		t.Fatalf("review after a failed patch = %+v", got)
+	}
+	patch(core.RepoPatch{SetURL: true, URL: url, Pending: true},
+		core.AdminRepo{Hash: repoA, Review: core.ReviewPending, ReviewRequestedBy: new("alice"), ReviewRequestedAt: &at})
+
+	for _, state := range []string{core.ReviewPending, core.ReviewApproved, core.ReviewRejected} {
+		if _, err := s.db.Exec(s.q("UPDATE repos SET review = ?, reviewed_by = 'boss', reviewed_at = 'then' WHERE hash = ?"), state, repoA); err != nil {
+			t.Fatal(err)
+		}
+		want := core.AdminRepo{Hash: repoA, Review: state, ReviewRequestedBy: new("alice"), ReviewRequestedAt: &at, ReviewedBy: new("boss"), ReviewedAt: new("then")}
+		for _, pending := range []bool{true, false} {
+			patch(core.RepoPatch{SetURL: true, URL: url, Pending: pending}, want)
+			patch(core.RepoPatch{SetName: true, Name: "y", Pending: pending}, want)
+			patch(core.RepoPatch{SetToken: true, Pending: pending}, want)
+		}
+	}
+
+	legacyRepo(t, s, repoB)
+	if r, err := s.UpdateRepo(ctx, repoB, core.RepoPatch{SetURL: true, URL: "https://h/o/second"}); err != nil || r.Review != core.ReviewApproved {
+		t.Fatalf("a first URL without Pending = %+v, %v, want approved", r, err)
+	}
+	if got := reviewOf(t, s, repoB); got.ReviewRequestedBy != nil || got.ReviewRequestedAt != nil {
+		t.Fatalf("a first URL without Pending asked for a review: %+v", got)
+	}
+}
+
+// TestMigrationRepoReview runs migration 41 up, down and up again: the repositories from before it
+// are approved and keep their cards, and a state it does not know is refused.
+func TestMigrationRepoReview(t *testing.T) {
+	ctx := context.Background()
+	db, p := migrationProvider(t, goalsMigration(postgresDialect{}))
+	if _, err := p.UpTo(ctx, 40); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"INSERT INTO repos (hash, name, next_id, url) VALUES ('" + repoA + "', 'a', 2, 'https://h/o/a'), ('" + repoB + "', 'legacy', 1, NULL)",
+		"INSERT INTO cards (key, repo, id, type, status, subject, rank, created_at, updated_at) VALUES ('" + ka(1) + "', '" + repoA + "', 1, 'task', 'queued', 'x', 0, 'a', 'b')",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	const data = "SELECT r.hash, r.workspace_id, r.name, r.next_id, r.url, c.key FROM repos r LEFT JOIN cards c ON c.repo = r.hash ORDER BY r.hash"
+	before := dumpRows(t, db, data)
+	for range 2 {
+		if _, err := p.UpTo(ctx, 41); err != nil {
+			t.Fatalf("up: %v", err)
+		}
+		got := dumpRows(t, db, "SELECT review, review_requested_by, review_requested_at, reviewed_by, reviewed_at FROM repos")
+		if want := "[approved <nil> <nil> <nil> <nil>]"; !slices.Equal(got, []string{want, want}) {
+			t.Fatalf("reviews = %q, want each %q", got, want)
+		}
+		if _, err := db.Exec("UPDATE repos SET review = 'bogus'"); err == nil {
+			t.Fatal("an unknown state was stored")
+		}
+		// the state is lost on the way down, so the next way up approves this one
+		if _, err := db.Exec("UPDATE repos SET review = 'rejected', reviewed_by = 'boss' WHERE hash = '" + repoA + "'"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.DownTo(ctx, 40); err != nil {
+			t.Fatalf("down: %v", err)
+		}
+		for _, col := range []string{"review", "review_requested_by", "review_requested_at", "reviewed_by", "reviewed_at"} {
+			if _, err := db.Exec("SELECT " + col + " FROM repos"); err == nil {
+				t.Fatalf("%s survived the down migration", col)
+			}
+		}
+		if got := dumpRows(t, db, data); !slices.Equal(got, before) {
+			t.Fatalf("rows = %q, want %q", got, before)
+		}
+	}
 }

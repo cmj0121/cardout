@@ -226,7 +226,8 @@ func TestAdminListsAPI(t *testing.T) {
 		Total int              `json:"total"`
 	}
 	if p := uitest.Decode[repos](t, get("repos?workspace=default&q=BORROWS&status=unknown"), http.StatusOK); p.Total != 1 ||
-		p.Repos[0].Workspace != "default" || p.Repos[0].TokenSource != core.TokenFromLogin {
+		p.Repos[0].Workspace != "default" || p.Repos[0].TokenSource != core.TokenFromLogin ||
+		p.Repos[0].Review != core.ReviewApproved || p.Repos[0].ReviewRequestedBy != nil || p.Repos[0].ReviewedBy != nil {
 		t.Fatalf("repos = %+v", p)
 	}
 	if p := uitest.Decode[repos](t, get("repos?workspace=acme"), http.StatusOK); p.Total != 0 || p.Repos == nil {

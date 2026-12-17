@@ -797,9 +797,9 @@ bin/cardout migrate down-to 3
 降到 3 會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
 請在 **Repo setup** 為每個私有儲存庫重新加上 token。
 
-目前的資料表版本為 40。版本 8 起各自加入欄位、資料表或 policy，或改寫已儲存的值；降到它之前，會連同其值刪除它加入的
-內容。要退回版本 N 之前的版本，請降到 N − 1。下表列出到 25 為止的版本（另見 [Workspace](#workspace)），以及 40；
-降到 40 之前會一併刪除停用紀錄：`down-to 39` 之後，已停用的使用者可以再次登入。使用 PostgreSQL 時，升級到版本 40 前請先備份
+目前的資料表版本為 41。版本 8 起各自加入欄位、資料表或 policy，或改寫已儲存的值；降到它之前，會連同其值刪除它加入的
+內容。要退回版本 N 之前的版本，請降到 N − 1。下表列出到 25 為止的版本（另見 [Workspace](#workspace)），以及 40 與 41；
+降到 40 之前會一併刪除停用紀錄：`down-to 39` 之後，已停用的使用者可以再次登入；`down-to 40` 則會刪除每個儲存庫的審核狀態。使用 PostgreSQL 時，升級到版本 40 前請先備份
 資料庫（`pg_dump`，見[備份與還原](#備份與還原)），因為 `make up` 只為 SQLite 建立快照。
 
 | 版本 | 加入的內容                                             |
@@ -823,6 +823,7 @@ bin/cardout migrate down-to 3
 | 24   | 方案。                                                 |
 | 25   | 每個 workspace 連結的 GitHub App installation。        |
 | 40   | 所有登入過的人、他們是否停用，以及管理員的 user id。   |
+| 41   | CardOut 管理員是否核准了每個儲存庫；既有的都是已核准。 |
 
 ```sh
 bin/cardout migrate down-to 7

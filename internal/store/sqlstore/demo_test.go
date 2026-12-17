@@ -28,8 +28,8 @@ func TestSeedDemoEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantRepos := []core.Repo{
-		{Hash: repoA, Name: "cmj/cardout", NextID: 12, URL: new("https://example.invalid/cmj/cardout"), ReadStatus: core.ReadUnknown, TokenSource: core.TokenNone},
-		{Hash: repoB, Name: "cmj/wisdom", NextID: 7, URL: new("https://example.invalid/cmj/wisdom"), ReadStatus: core.ReadUnknown, TokenSource: core.TokenNone},
+		{Hash: repoA, Name: "cmj/cardout", NextID: 12, URL: new("https://example.invalid/cmj/cardout"), ReadStatus: core.ReadUnknown, TokenSource: core.TokenNone, Review: core.ReviewApproved},
+		{Hash: repoB, Name: "cmj/wisdom", NextID: 7, URL: new("https://example.invalid/cmj/wisdom"), ReadStatus: core.ReadUnknown, TokenSource: core.TokenNone, Review: core.ReviewApproved},
 	}
 	if !reflect.DeepEqual(repos, wantRepos) {
 		t.Fatalf("ListRepos = %+v, want %+v", repos, wantRepos)

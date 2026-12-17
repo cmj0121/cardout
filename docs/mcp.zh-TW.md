@@ -189,7 +189,8 @@ agent 送來的規則（`rules_yaml` 或 `defaults_yaml`）不會讓儲存庫變
 為 null）。它僅供參考：伺服器的 `hash` 由 git URL 產生，不需要寫入檔案，agent 在 trailer 中使用的是伺服器的 hash。
 `hasToken` 表示伺服器是否持有讀取它的 token，`tokenSource` 表示 token 的來源（`none`、`repo` 或 `login`），絕不包含
 token 本身。`needsRelink` 為 true 表示這個儲存庫由 workspace 匯入帶進來，既沒有 token 也沒有 GitHub App
-installation，直到伺服器第一次讀取成功為止：請使用者在 Repo setup 設定 token 或連結 App。`rulesFile` 是最後一次讀取的 `present` 或 `missing`（尚未讀取時為 null），
+installation，直到伺服器第一次讀取成功為止：請使用者在 Repo setup 設定 token 或連結 App。`review` 為 `pending`、`approved`
+或 `rejected`，是 CardOut 管理員對這個儲存庫的決定；從未審核過的為 `approved`。`rulesFile` 是最後一次讀取的 `present` 或 `missing`（尚未讀取時為 null），
 `rulesSource` 是生效規則的來源 `remote` 或 `agent`（從未同步時為 null），`rulesSyncedBy` 與 `rulesSyncedAt` 則是同步者
 （agent 名稱，伺服器自己讀取時為 `merge-check`）與時間。
 `lastCheckAt` 是 merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規則中的 merge 間隔；伺服器從未檢查或
@@ -565,12 +566,13 @@ agent token 與儲存庫授權（見 [API](api.zh-TW.md#agent-token)）。
 工具失敗時會回傳一個 tool error，內容為 `<code>: <message>`，例如
 `forbidden: agent-1 does not hold CO-3F9A1B2C-7`。
 
-| 代碼         | 意義                                                                                           |
-| ------------ | ---------------------------------------------------------------------------------------------- |
-| `invalid`    | 輸入有誤：缺少欄位、`agent` 不正確、移動不是下一步，或規則有誤。                               |
-| `not_found`  | 找不到該儲存庫或 card。                                                                        |
-| `forbidden`  | 不允許：你沒有持有這張 card、`pick_token` 錯誤、它不能認領或排入佇列，或它的上層 card 已關閉。 |
-| `conflict`   | 已有其他人持有這張 card，或儲存庫已經存在。                                                    |
-| `busy`       | 進行中的 `card_wait` 呼叫太多，或儲存庫正忙於另一筆寫入；請稍後再呼叫。                        |
-| `cross_repo` | 這些 card 屬於不同的儲存庫。                                                                   |
-| `internal`   | 非預期的伺服器錯誤；細節記錄在伺服器 log 中。                                                  |
+| 代碼           | 意義                                                                                           |
+| -------------- | ---------------------------------------------------------------------------------------------- |
+| `invalid`      | 輸入有誤：缺少欄位、`agent` 不正確、移動不是下一步，或規則有誤。                               |
+| `not_found`    | 找不到該儲存庫或 card。                                                                        |
+| `forbidden`    | 不允許：你沒有持有這張 card、`pick_token` 錯誤、它不能認領或排入佇列，或它的上層 card 已關閉。 |
+| `conflict`     | 已有其他人持有這張 card，或儲存庫已經存在。                                                    |
+| `busy`         | 進行中的 `card_wait` 呼叫太多，或儲存庫正忙於另一筆寫入；請稍後再呼叫。                        |
+| `cross_repo`   | 這些 card 屬於不同的儲存庫。                                                                   |
+| `not_approved` | 儲存庫正在等待 CardOut 管理員核准，或已被拒絕。                                                |
+| `internal`     | 非預期的伺服器錯誤；細節記錄在伺服器 log 中。                                                  |

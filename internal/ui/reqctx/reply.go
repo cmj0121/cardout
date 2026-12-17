@@ -18,14 +18,15 @@ func ErrorJSON(c *gin.Context, status int, code, message string) {
 }
 
 var codeStatus = map[core.Code]int{
-	core.Invalid:   http.StatusBadRequest,
-	core.CrossRepo: http.StatusBadRequest,
-	core.NotFound:  http.StatusNotFound,
-	core.Forbidden: http.StatusConflict,
-	core.Conflict:  http.StatusConflict,
-	core.Busy:      http.StatusServiceUnavailable,
-	core.Quota:     http.StatusConflict,
-	core.ReadOnly:  http.StatusLocked,
+	core.Invalid:     http.StatusBadRequest,
+	core.CrossRepo:   http.StatusBadRequest,
+	core.NotFound:    http.StatusNotFound,
+	core.Forbidden:   http.StatusConflict,
+	core.Conflict:    http.StatusConflict,
+	core.Busy:        http.StatusServiceUnavailable,
+	core.Quota:       http.StatusConflict,
+	core.ReadOnly:    http.StatusLocked,
+	core.NotApproved: http.StatusLocked,
 }
 
 // UnavailableError is a failure of something the server reads from, a remote repository or

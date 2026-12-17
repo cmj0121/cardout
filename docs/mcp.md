@@ -212,6 +212,8 @@ needs to write it into the file, and agents use the server's hash in trailers. `
 holds a read token for it and `tokenSource` where that comes from (`none`, `repo` or `login`), never the token itself.
 `needsRelink` is true for a repository a workspace import brought in with no token and no GitHub App installation,
 until the server first reads it: tell the user to set a token or link the App in Repo setup.
+`review` is `pending`, `approved` or `rejected`, a CardOut admin's decision on the repository; one that was never
+reviewed is `approved`.
 `rulesFile` is `present` or `missing`
 from the last read (null before one), `rulesSource` is `remote` or `agent` for the rules in force (null before any
 sync), and `rulesSyncedBy` and `rulesSyncedAt` name who synced them (an agent's name, or `merge-check` for the
@@ -622,12 +624,13 @@ through the `/api/v1` REST API.
 A tool that fails returns a tool error whose text is `<code>: <message>`, such as
 `forbidden: agent-1 does not hold CO-3F9A1B2C-7`.
 
-| Code         | Meaning                                                                                              |
-| ------------ | ---------------------------------------------------------------------------------------------------- |
-| `invalid`    | A bad input: a missing field, a bad `agent`, a move that is not the next step, bad rules.            |
-| `not_found`  | No such repository or card.                                                                          |
-| `forbidden`  | Not allowed: not the holder or a wrong `pick_token`, cannot be picked or queued, or a closed parent. |
-| `conflict`   | Someone else holds the card, or the repository already exists.                                       |
-| `busy`       | Too many `card_wait` calls, or the repository is busy with another write; call again later.          |
-| `cross_repo` | The cards belong to different repositories.                                                          |
-| `internal`   | An unexpected server error; the details are in the server log.                                       |
+| Code           | Meaning                                                                                            |
+| -------------- | -------------------------------------------------------------------------------------------------- |
+| `invalid`      | A bad input: a missing field, a bad `agent`, a move that is not the next step, bad rules.          |
+| `not_found`    | No such repository or card.                                                                        |
+| `forbidden`    | Not allowed: not the holder or a wrong `pick_token`, cannot be picked or queued, or closed parent. |
+| `conflict`     | Someone else holds the card, or the repository already exists.                                     |
+| `busy`         | Too many `card_wait` calls, or the repository is busy with another write; call again later.        |
+| `cross_repo`   | The cards belong to different repositories.                                                        |
+| `not_approved` | The repository waits for a CardOut admin's approval, or was rejected by one.                       |
+| `internal`     | An unexpected server error; the details are in the server log.                                     |

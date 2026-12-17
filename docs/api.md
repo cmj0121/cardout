@@ -275,7 +275,9 @@ never checked the repository or cannot read it. `needsRelink` is true for a repo
 [workspace import](#import) brought in while the workspace had no GitHub App installation: the file carries
 no token, so set one or link the App; the server's first successful read clears it. `linkDeactivated` is true while
 the repository is linked to the GitHub sign-in of a [deactivated user](modes.md#deactivating-a-user): its
-`tokenSource` is then `none` and it reads without a token, and the link may be replaced.
+`tokenSource` is then `none` and it reads without a token, and the link may be replaced. `review` says whether a
+CardOut admin has approved the repository: `pending`, `approved` or `rejected`. One that was never reviewed is
+`approved`.
 
 `link-login` needs a board session (`401` without one, `404` while GitHub sign-in is off) and links a
 `github.com` repository that has no token to the signed-in account, as an import does. It first reads the
@@ -472,8 +474,10 @@ sign-in, or would again once they are reactivated.
 for a protected user, the caller included, and for anyone while the server's owner has never signed in. A user
 nobody knows answers `not_found`.
 
-A repository is `{hash, name, url, workspace, readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated}`, as
-in [Repositories](#repositories), with `workspace` `default` for that one. A workspace is its `GET /plan` body with
+A repository is `{hash, name, url, workspace, readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated,
+review, reviewRequestedBy, reviewRequestedAt, reviewedBy, reviewedAt}`, as in [Repositories](#repositories), with
+`workspace` `default` for that one; the last four name who asked for the review and who decided it, and when, and are
+null when that never happened. A workspace is its `GET /plan` body with
 `name`, `createdAt` and `owners`, their logins. A plan is `{name, maxRepos, maxMembers, maxCards, builtin, workspaces}`;
 a `PUT` of a plan that leaves a limit out removes it, so send back the ones listed.
 
@@ -617,7 +621,8 @@ and answers `not_found` while sign-in is off. Unknown body fields are rejected. 
 `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or
 `cross_repo` (400), `unauthorized` (401, sign in with GitHub, or send the bearer token in service mode), `not_found`
 (404), `forbidden`, `conflict` or `quota_exceeded` (409), `read_only` (423, see
-[Over a plan](#over-a-plan-grace-and-read-only)), `rate_limited` (429, see [Rate limits](#rate-limits)),
+[Over a plan](#over-a-plan-grace-and-read-only)), `not_approved` (423) when the repository waits for a CardOut
+admin's approval or was rejected by one, `rate_limited` (429, see [Rate limits](#rate-limits)),
 `unavailable` (502) when the repository could not be reached for a reason that may pass, such as a network failure,
 a rate limit or a timeout, `busy` (503) when the database stayed locked too long to write (try again), or `internal`
 (500).

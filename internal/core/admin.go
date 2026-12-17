@@ -81,6 +81,13 @@ type AdminRepo struct {
 	LastCheckAt     *string `json:"lastCheckAt"`
 	TokenSource     string  `json:"tokenSource"`
 	LinkDeactivated bool    `json:"linkDeactivated"`
+	Review          string  `json:"review"`
+
+	// Who asked for the review and who decided, and when; null for what never happened.
+	ReviewRequestedBy *string `json:"reviewRequestedBy"`
+	ReviewRequestedAt *string `json:"reviewRequestedAt"`
+	ReviewedBy        *string `json:"reviewedBy"`
+	ReviewedAt        *string `json:"reviewedAt"`
 }
 
 // AdminWorkspace is a workspace with its plan, usage and owners.

@@ -267,7 +267,8 @@ export function createApi({
     signOutUser: (id) => adminWrite("POST", `${userPath(id)}/signout`),
 
     // { q, workspace, status, limit, offset } → { repos: [{ hash, name, url, workspace,
-    // readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated }], total }.
+    // readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated,
+    // review, reviewRequestedBy, reviewRequestedAt, reviewedBy, reviewedAt }], total }.
     adminRepos: (params) => adminList("repos", params),
 
     // { q, limit, offset } → { workspaces: [{ workspace, name, createdAt, owners, plan, usage,

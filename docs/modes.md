@@ -886,11 +886,12 @@ bin/cardout migrate down-to 3
 Going down to 3 drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
 repositories imported from GitHub lose their token. Add a token again in **Repo setup** for each private one.
 
-The current table version is 40. Versions from 8 on each add columns, a table or a policy, or rewrite stored values;
+The current table version is 41. Versions from 8 on each add columns, a table or a policy, or rewrite stored values;
 going down past one drops what it added, with its values. For a release from before version N, go down to N − 1. The
-table names the versions up to 25 (see also [Workspaces](#workspaces)), and 40, which takes the deactivations with it:
-a deactivated user may sign in again after `down-to 39`. On PostgreSQL, back the database up (`pg_dump`, see
-[Backup and restore](#backup-and-restore)) before you upgrade to version 40, since `make up` snapshots SQLite only.
+table names the versions up to 25 (see also [Workspaces](#workspaces)), 40, which takes the deactivations with it: a
+deactivated user may sign in again after `down-to 39`, and 41: `down-to 40` drops every repository's review. On
+PostgreSQL, back the database up (`pg_dump`, see [Backup and restore](#backup-and-restore)) before you upgrade to
+version 40, since `make up` snapshots SQLite only.
 
 | Version | Adds                                                                               |
 | ------- | ---------------------------------------------------------------------------------- |
@@ -913,6 +914,7 @@ a deactivated user may sign in again after `down-to 39`. On PostgreSQL, back the
 | 24      | Plans.                                                                             |
 | 25      | The GitHub App installation linked to each workspace.                              |
 | 40      | Everyone who signed in, whether they are deactivated, and the admins' user ids.    |
+| 41      | Whether a CardOut admin approved each repository; every existing one is approved.  |
 
 ```sh
 bin/cardout migrate down-to 7

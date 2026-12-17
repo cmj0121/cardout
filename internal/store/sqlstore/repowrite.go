@@ -135,6 +135,11 @@ func (s *SQL) CreateRepo(ctx context.Context, in core.NewRepo) (core.Repo, error
 				hash, workspace, name, u.Canonical, tok.cipher, tok.salt, tok.nonce, tokenDataKey, in.TokenLogin); err != nil {
 				return err
 			}
+			if in.Pending {
+				if err := s.requestReview(ctx, tx, hash); err != nil {
+					return err
+				}
+			}
 			if repo, err = s.getRepo(ctx, tx, hash); err != nil {
 				return err
 			}
@@ -145,6 +150,15 @@ func (s *SQL) CreateRepo(ctx context.Context, in core.NewRepo) (core.Repo, error
 		return fmt.Errorf("no free repository hash after %d attempts", hashAttempts)
 	})
 	return repo, err
+}
+
+// requestReview turns repo hash pending, requested now by the member behind ctx's request, or by
+// its actor when there is none: an agent picks its own name. An earlier decision is forgotten.
+func (s *SQL) requestReview(ctx context.Context, tx *sql.Tx, hash string) error {
+	by := store.AuditActor(ctx)
+	_, err := tx.ExecContext(ctx, s.q("UPDATE repos SET review = ?, review_requested_by = ?, review_requested_at = ?, reviewed_by = NULL, reviewed_at = NULL WHERE hash = ?"),
+		core.ReviewPending, cmp.Or(by.Member, by.Name), s.stamp(), hash)
+	return err
 }
 
 // resetRead marks a repo as not read since its URL or token changed.
@@ -197,6 +211,11 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p core.RepoPatch) (co
 				}
 				if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET url = ?"+resetRead+" WHERE hash = ?"), u.Canonical, hash); err != nil {
 					return err
+				}
+				if p.Pending {
+					if err := s.requestReview(ctx, tx, hash); err != nil {
+						return err
+					}
 				}
 				cur.URL = &u.Canonical
 			}

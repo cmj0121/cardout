@@ -259,7 +259,8 @@ merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規�
 兩者皆為 null。`needsRelink` 為 true 表示這個儲存庫是在 workspace 沒有 GitHub App installation 時由
 [workspace 匯入](#匯入)帶進來的：匯出檔不含 token，需要設定 token 或連結 App；伺服器第一次讀取成功後就會清除。
 `linkDeactivated` 為 true 表示儲存庫連結的是[已停用使用者](modes.zh-TW.md#停用使用者)的 GitHub 登入：此時 `tokenSource`
-為 `none`，儲存庫不帶 token 讀取，且這個連結可以被取代。
+為 `none`，儲存庫不帶 token 讀取，且這個連結可以被取代。`review` 表示 CardOut 管理員是否已核准這個儲存庫：`pending`、
+`approved` 或 `rejected`；從未審核過的儲存庫為 `approved`。
 
 `link-login` 需要看板的 session（沒有時回 `401`，GitHub 登入未開啟時回 `404`），會把沒有 token 的 `github.com`
 儲存庫連結到登入的帳號，與匯入相同。它會先用該帳號的 token 讀一次儲存庫：讀不到時回 `invalid`，儲存庫已有自己的 token
@@ -422,8 +423,10 @@ GitHub user id。版本 18 之前建立、之後未再登入的帳號 `userId` �
 `deactivate` 與 `reactivate` 回傳該使用者，已是該狀態時不做任何變更；對受保護的使用者（包括呼叫者自己），以及伺服器的
 擁有者從未登入過時對任何人，`deactivate` 都回 `conflict`。不存在的使用者回 `not_found`。
 
-儲存庫為 `{hash, name, url, workspace, readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated}`，意義與
-[儲存庫](#儲存庫)相同，預設 workspace 的 `workspace` 為 `default`。workspace 為它的 `GET /plan` 內容，加上 `name`、
+儲存庫為 `{hash, name, url, workspace, readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated,
+review, reviewRequestedBy, reviewRequestedAt, reviewedBy, reviewedAt}`，意義與
+[儲存庫](#儲存庫)相同，預設 workspace 的 `workspace` 為 `default`；最後四個欄位是誰要求審核、誰做出決定，以及各自的時間，
+未發生時為 null。workspace 為它的 `GET /plan` 內容，加上 `name`、
 `createdAt` 與 `owners`（login）。方案為 `{name, maxRepos, maxMembers, maxCards, builtin, workspaces}`；`PUT` 方案時省略的
 限制會被移除，所以請把列出的限制一併送回。
 
@@ -545,6 +548,7 @@ login（bearer token 則為擁有者；agent token 見 [Agent token](#agent-toke
 Body 中的未知欄位會被拒絕。錯誤以 `{"error":{"code":"…","message":"…"}}` 回傳，`code` 為 `invalid` 或
 `cross_repo`（400）、`unauthorized`（401，請以 GitHub 登入，在 service 模式下也可送出 bearer token）、`not_found`（404）、
 `forbidden`、`conflict` 或 `quota_exceeded`（409）、`read_only`（423，見[超出方案](#超出方案寬限期與唯讀)）、
+`not_approved`（423，儲存庫正在等待 CardOut 管理員核准，或已被拒絕）、
 `rate_limited`（429，見 [Rate limit](#rate-limit)）之一；
 儲存庫因可能會恢復的原因（例如網路失敗、rate limit 或逾時）而無法連線時，則為 `unavailable`（502）；資料庫鎖定太久而無法寫入時為 `busy`（503，請稍後再試）；
 其他錯誤為 `internal`（500）。

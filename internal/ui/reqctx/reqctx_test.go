@@ -135,6 +135,7 @@ func TestFail(t *testing.T) {
 		{"busy", domain(core.Busy), http.StatusServiceUnavailable, string(core.Busy), "why", false},
 		{"quota", domain(core.Quota), http.StatusConflict, string(core.Quota), "why", false},
 		{"read only", domain(core.ReadOnly), http.StatusLocked, string(core.ReadOnly), "why", false},
+		{"not approved", domain(core.NotApproved), http.StatusLocked, "not_approved", "why", false},
 		{"wrapped", errors.Join(errors.New("ctx"), domain(core.NotFound)), http.StatusNotFound, string(core.NotFound), "why", false},
 		{"unavailable", &UnavailableError{Msg: "github is down"}, http.StatusBadGateway, "unavailable", "github is down", false},
 		{"unknown code", domain(core.Code("mystery")), http.StatusInternalServerError, "internal", "internal error", true},

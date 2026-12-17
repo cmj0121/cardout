@@ -30,11 +30,20 @@ type Repo struct {
 	// token is not used (TokenSource is TokenNone) and the link may be replaced.
 	LinkDeactivated bool `json:"linkDeactivated"`
 
+	Review string `json:"review"` // ReviewPending | ReviewApproved | ReviewRejected
+
 	TokenLogin string     `json:"-"` // the GitHub account whose token the repo borrows, deactivated or not; "" = none
 	CursorSHA  string     `json:"-"` // last scanned commit; "" = none
 	CursorAt   *time.Time `json:"-"`
 	CheckAt    *time.Time `json:"-"` // last remote read (last_check_at); nil = never
 }
+
+// Whether a CardOut admin has approved a repo; one that was never reviewed is approved.
+const (
+	ReviewPending  = "pending"
+	ReviewApproved = "approved"
+	ReviewRejected = "rejected"
+)
 
 // Where a repo's token comes from.
 const (
@@ -66,6 +75,18 @@ const (
 	RulesFileMissing = "missing"
 )
 
+// CheckReview returns nil for an approved repository and a NotApproved error, saying why, for
+// repository hash in any other review state.
+func CheckReview(hash, review string) error {
+	switch review {
+	case ReviewApproved:
+		return nil
+	case ReviewRejected:
+		return Errorf(NotApproved, "repository %s was rejected by a CardOut admin", hash)
+	}
+	return Errorf(NotApproved, "repository %s waits for a CardOut admin's approval", hash)
+}
+
 // NewRepo creates a repo; the hash is always generated.
 type NewRepo struct {
 	// Workspace owns the repo, and its URL must be free within it; 0 = the context's workspace
@@ -77,6 +98,8 @@ type NewRepo struct {
 	// TokenLogin links a GitHub account whose current token the repo reads with; github.com only,
 	// mutually exclusive with Token, must name an existing account.
 	TokenLogin *string
+	// Pending starts the repo as ReviewPending, requested by the context's audit actor; false = ReviewApproved.
+	Pending bool
 }
 
 // RepoPatch edits a repo; a false Set* field is unchanged.
@@ -92,4 +115,7 @@ type RepoPatch struct {
 	// account is deactivated; relinking the same account is a no-op. Not with SetToken.
 	SetTokenLogin bool
 	TokenLogin    string
+	// Pending turns the repo ReviewPending, requested by the context's audit actor, when the patch
+	// gives it its first URL; any other patch ignores it and keeps the state.
+	Pending bool
 }
