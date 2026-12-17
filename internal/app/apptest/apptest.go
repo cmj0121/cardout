@@ -218,3 +218,10 @@ func NewInstalled(t *testing.T) *Installed {
 	return &Installed{Store: st, Path: path, Acme: acme, App: &App{},
 		Reader: &InstallReader{Reader: NewReader(), Private: map[string]bool{HookURL: true}}}
 }
+
+// Review puts repository hash, in the SQLite database at path, in a review state, whatever state
+// it has: a test files and picks its cards while the repository is approved, then closes it.
+func Review(t *testing.T, path, hash, state string) {
+	t.Helper()
+	ExecAt(t, path, "UPDATE repos SET review = ? WHERE hash = ?", state, hash)
+}

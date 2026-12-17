@@ -113,10 +113,14 @@ func (s *SQL) importWorkspace(ctx context.Context, workspace int64, b core.Board
 	}
 	var p core.ImportPreview
 	err := s.writeIn(ctx, workspace, workspacesLock, func(tx *sql.Tx) error {
-		for _, key := range []string{reposLock, "cards:" + strconv.FormatInt(workspace, 10)} {
-			if err := s.d.lock(ctx, tx, key); err != nil {
-				return err
-			}
+		if err := s.d.lock(ctx, tx, reposLock); err != nil {
+			return err
+		}
+		if err := s.lockReplaced(ctx, tx, b, workspace); err != nil {
+			return err
+		}
+		if err := s.d.lock(ctx, tx, "cards:"+strconv.FormatInt(workspace, 10)); err != nil {
+			return err
 		}
 		if s.d.name() == "sqlite" {
 			if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys = ON"); err != nil {

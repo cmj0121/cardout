@@ -5,6 +5,7 @@ package apptest
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cmj0121/cardout/internal/gitsrc"
@@ -224,4 +225,35 @@ func (g *GatedReader) Counts() (int, int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.inFlight, g.peak
+}
+
+// CountingReader counts every read of any kind that reaches its Reader.
+type CountingReader struct {
+	gitsrc.Reader
+	Reads atomic.Int64
+}
+
+func (r *CountingReader) Probe(ctx context.Context, src gitsrc.Source) (string, error) {
+	r.Reads.Add(1)
+	return r.Reader.Probe(ctx, src)
+}
+
+func (r *CountingReader) Head(ctx context.Context, src gitsrc.Source, branch string) (string, error) {
+	r.Reads.Add(1)
+	return r.Reader.Head(ctx, src, branch)
+}
+
+func (r *CountingReader) ReadFile(ctx context.Context, src gitsrc.Source, branch, path string) ([]byte, error) {
+	r.Reads.Add(1)
+	return r.Reader.ReadFile(ctx, src, branch, path)
+}
+
+func (r *CountingReader) Range(ctx context.Context, src gitsrc.Source, base, branch, key string) ([]gitsrc.Commit, error) {
+	r.Reads.Add(1)
+	return r.Reader.Range(ctx, src, base, branch, key)
+}
+
+func (r *CountingReader) Commits(ctx context.Context, src gitsrc.Source, branch, key string, since time.Time, cur gitsrc.Cursor) ([]gitsrc.Commit, gitsrc.Cursor, error) {
+	r.Reads.Add(1)
+	return r.Reader.Commits(ctx, src, branch, key, since, cur)
 }

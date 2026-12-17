@@ -137,7 +137,7 @@ func (s *SQL) ListRepos(ctx context.Context) ([]core.Repo, error) {
 }
 
 func (s *SQL) ListReadable(ctx context.Context) ([]core.Repo, error) {
-	return s.listRepos(ctx, "r.url IS NOT NULL")
+	return s.listRepos(ctx, "r.url IS NOT NULL AND r.review = 'approved'")
 }
 
 // listRepos returns the repos matching where within ctx's workspace, in ListRepos order.
@@ -182,7 +182,8 @@ func (s *SQL) mustRepo(ctx context.Context, q querier, hash string) error {
 }
 
 // approved is mustRepo, in the same one query, that also answers NotApproved for a repository
-// whose review is pending or rejected: no card is filed, queued or picked there.
+// whose review is pending or rejected: no card is filed, queued or picked there, and no rules
+// are taken.
 func (s *SQL) approved(ctx context.Context, q querier, repo string) error {
 	var review string
 	err := q.QueryRowContext(ctx, s.q("SELECT review FROM repos WHERE hash = ?"+repoScope(ctx, "")), repo).Scan(&review)

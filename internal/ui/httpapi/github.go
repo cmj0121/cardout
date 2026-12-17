@@ -285,8 +285,8 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 }
 
 // linkLogin links repository :hash, a github.com repo without a token of its own, to the
-// signed-in account once its token reads the repository, then reads it again at once. Only a
-// browser session reaches it; the token never leaves the server.
+// signed-in account once its token reads the repository, then reads it again at once unless no
+// CardOut admin approved it. Only a browser session reaches it; the token never leaves the server.
 func (p *picker) linkLogin(c *gin.Context) {
 	login, token, ok := p.signedIn(c)
 	if !ok {
@@ -312,10 +312,29 @@ func (p *picker) linkLogin(c *gin.Context) {
 		p.fail(c, &core.Error{Code: core.Conflict, Message: "repository " + hash + " has its own token; remove it before using a GitHub sign-in"})
 		return
 	}
-	fullName := u.Owner + "/" + u.Name
+	if !p.signInReads(ctx, c, login, token, hash, u.Owner+"/"+u.Name) {
+		return
+	}
+	repo, err = p.st.UpdateRepo(ctx, hash, core.RepoPatch{SetTokenLogin: true, TokenLogin: login})
+	if err != nil {
+		p.fail(c, err)
+		return
+	}
+	reqctx.Log(c.Request.Context(), &p.logger).Info().Str("repo", hash).Str("login", login).Msg("repository linked to a GitHub sign-in")
+	repo, err = p.mc.ReadNow(ctx, repo)
+	if err != nil {
+		p.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, repo)
+}
+
+// signInReads answers and reports false unless token, login's sign-in, reads fullName, the GitHub
+// repository of hash.
+func (p *picker) signInReads(ctx context.Context, c *gin.Context, login, token, hash, fullName string) bool {
 	gctx, gcancel := context.WithTimeout(ctx, githubTimeout)
-	_, err = p.gh.RepoInfo(gctx, token, fullName)
-	gcancel()
+	defer gcancel()
+	_, err := p.gh.RepoInfo(gctx, token, fullName)
 	if err != nil {
 		ev := reqctx.Log(c.Request.Context(), &p.logger).Warn().Str("repo", hash).Str("login", login)
 		e, ok := errors.AsType[*gitsrc.ReadError](err)
@@ -331,19 +350,8 @@ func (p *picker) linkLogin(c *gin.Context) {
 		} else {
 			p.fail(c, &reqctx.UnavailableError{Msg: msg})
 		}
-		return
 	}
-	if _, err := p.st.UpdateRepo(ctx, hash, core.RepoPatch{SetTokenLogin: true, TokenLogin: login}); err != nil {
-		p.fail(c, err)
-		return
-	}
-	reqctx.Log(c.Request.Context(), &p.logger).Info().Str("repo", hash).Str("login", login).Msg("repository linked to a GitHub sign-in")
-	repo, _, err = p.mc.Refresh(ctx, hash)
-	if err != nil {
-		p.fail(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, repo)
+	return err == nil
 }
 
 func (p *picker) fail(c *gin.Context, err error) {

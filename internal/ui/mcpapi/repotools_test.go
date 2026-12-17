@@ -343,3 +343,32 @@ func TestMCPRepoRulesNeedsRelink(t *testing.T) {
 		t.Fatalf("repo_rules after a successful read = %+v", got.Repo)
 	}
 }
+
+// TestMCPRepoSyncClosed: repo_sync of a repository no admin approved answers not_approved before it
+// looks at the rules sent, reads nothing and stores no rules.
+func TestMCPRepoSyncClosed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	st := apptest.OpenStoreAt(t, path)
+	rd := &apptest.CountingReader{Reader: apptest.NewReader()}
+	repo, err := st.CreateRepo(context.Background(), core.NewRepo{URL: "https://github.com/cmj/cardout", Pending: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := uitest.MCPSession(t, uitest.MCPServerOn(t, st, server.WithReader(rd)).URL)
+	for _, state := range []string{core.ReviewPending, core.ReviewRejected} {
+		apptest.Review(t, path, repo.Hash, state)
+		for name, args := range map[string]map[string]any{
+			"plain":        {},
+			"rules":        {"rules_yaml": "version: 1\nverify:\n  - sent\n"},
+			"bad rules":    {"rules_yaml": "version: ["},
+			"bad defaults": {"defaults_yaml": "version: ["},
+		} {
+			args["agent"], args["repo"] = "a", repo.Hash
+			t.Run(state+" "+name, func(t *testing.T) { uitest.CallFail(t, sess, "repo_sync", args, "not_approved") })
+		}
+	}
+	r, err := store.FindRepo(context.Background(), st, repo.Hash)
+	if err != nil || r.ReadStatus != core.ReadUnknown || r.RulesSource != nil || rd.Reads.Load() != 0 {
+		t.Fatalf("after the syncs = %+v, %v, with %d reads", r, err, rd.Reads.Load())
+	}
+}

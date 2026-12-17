@@ -11,7 +11,7 @@ import (
 // Repos is the repositories: their settings, their token and how the last read of them went.
 type Repos interface {
 	ListRepos(ctx context.Context) ([]core.Repo, error)
-	// ListReadable returns the repositories with a URL, in ListRepos order.
+	// ListReadable returns the approved repositories with a URL, in ListRepos order.
 	ListReadable(ctx context.Context) ([]core.Repo, error)
 	// PublicRepos returns the approved repositories whose seo.visibility is public, in ListRepos
 	// order, from one query.

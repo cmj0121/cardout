@@ -278,6 +278,12 @@ func TestSetRepoReadAndListReadable(t *testing.T) {
 	if err != nil || len(readable) != 1 || readable[0].Hash != repoA {
 		t.Fatalf("ListReadable = %+v, %v", readable, err)
 	}
+	for _, state := range []string{core.ReviewPending, core.ReviewRejected} {
+		setReview(t, s, repoA, state)
+		if readable, err := s.ListReadable(ctx); err != nil || len(readable) != 0 {
+			t.Fatalf("ListReadable of a %s repository = %+v, %v", state, readable, err)
+		}
+	}
 	all, _ := s.ListRepos(ctx)
 	if len(all) != 2 || all[0].Hash != repoA || all[1].ReadStatus != core.ReadNoURL {
 		t.Fatalf("ListRepos = %+v", all)

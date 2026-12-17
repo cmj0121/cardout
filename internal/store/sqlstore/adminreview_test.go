@@ -355,7 +355,8 @@ func TestDecideRepoWaitsForImport(t *testing.T) {
 	}{{swapped, core.Conflict, core.ReviewPending}, {seen, "", core.ReviewApproved}} {
 		r := pendingRepo(t, s, core.DefaultWorkspace, seen)
 		done := make(chan error, 1)
-		// the lock an import holds meanwhile; it does not take the repository's own
+		// the first lock an import takes; the repository's own, which it takes next, is left free here
+		// so that only this one can hold the decision up
 		err := s.write(ctx, reposLock, func(tx *sql.Tx) error {
 			if err := s.deleteRepo(ctx, tx, r.Hash); err != nil {
 				return err

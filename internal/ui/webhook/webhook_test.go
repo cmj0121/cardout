@@ -651,3 +651,24 @@ func TestWebhookInReadOnly(t *testing.T) {
 		t.Fatalf("card = %s, want merged", got)
 	}
 }
+
+// TestWebhookSkipsClosedRepo: a push to, or a pull request of, a repository no admin approved
+// starts no read, asks GitHub for no token and sets no status.
+func TestWebhookSkipsClosedRepo(t *testing.T) {
+	for _, state := range []string{core.ReviewPending, core.ReviewRejected} {
+		t.Run(state, func(t *testing.T) {
+			e := newHookEnv(t)
+			apptest.PassedIn(t, e.st, e.repo[e.acme])
+			apptest.Review(t, e.dbPath, e.repo[e.acme], state)
+			if rec := e.push(t, "d-1"); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"checks":0`) {
+				t.Errorf("push = %d %s", rec.Code, rec.Body)
+			}
+			if rec := e.pull(t, "d-2", pullBody("opened", 7, "Octo/Private")); rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"guards":0`) {
+				t.Errorf("pull request = %d %s", rec.Code, rec.Body)
+			}
+			if n, set := e.reads(), e.guarded(); n != 0 || len(set) != 0 || e.app.Mints != 0 {
+				t.Errorf("reads = %d, statuses = %v, tokens = %d, want none", n, set, e.app.Mints)
+			}
+		})
+	}
+}

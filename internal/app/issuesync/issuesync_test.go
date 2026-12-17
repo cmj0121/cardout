@@ -23,6 +23,7 @@ import (
 )
 
 type syncEnv struct {
+	path   string
 	st     store.Store // publishes on b
 	b      *notify.Broker
 	api    *apptest.IssueAPI
@@ -37,7 +38,8 @@ func newSyncEnv(t *testing.T) *syncEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := apptest.OpenStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithSecret(box))
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	raw := apptest.OpenStoreAt(t, path, sqlstore.WithSecret(box))
 	ctx := context.Background()
 	token := apptest.OwnToken
 	repo, err := raw.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/issues", Token: &token})
@@ -56,7 +58,7 @@ func newSyncEnv(t *testing.T) *syncEnv {
 	b := notify.NewBroker(zerolog.Nop(), notify.DefaultCaps)
 	st := notify.Wrap(raw, b, nil)
 	api := apptest.NewIssueAPI()
-	return &syncEnv{st: st, b: b, api: api, sync: New(st, api, repocreds.New(st, nil, nil), 0, wakeOf(b), zerolog.Nop()),
+	return &syncEnv{path: path, st: st, b: b, api: api, sync: New(st, api, repocreds.New(st, nil, nil), 0, wakeOf(b), zerolog.Nop()),
 		linked: out.Imported[0].Key, plain: plain.Key}
 }
 
@@ -481,4 +483,35 @@ func TestSyncMessage(t *testing.T) {
 func wakeOf(b *notify.Broker) <-chan struct{} {
 	w, _ := b.Wake(notify.EveryWorkspace)
 	return w
+}
+
+// TestClosedRepoWritesNothing: the events of a repository no admin approved stay off GitHub, the
+// card saying why, with one warning however many ticks pass; once approved they are written.
+func TestClosedRepoWritesNothing(t *testing.T) {
+	for state, why := range map[string]string{core.ReviewPending: "waits for a CardOut admin", core.ReviewRejected: "was rejected"} {
+		t.Run(state, func(t *testing.T) {
+			e := newSyncEnv(t)
+			ctx := context.Background()
+			logs := &apptest.LogBuf{}
+			e.sync.logger = zerolog.New(logs).Level(zerolog.InfoLevel)
+			hash := e.card(t, e.linked).Repo
+			if _, err := e.st.Comment(ctx, e.linked, "Seen.", apptest.Ada); err != nil {
+				t.Fatal(err)
+			}
+			apptest.Review(t, e.path, hash, state)
+			due := func() { apptest.ExecAt(t, e.path, "UPDATE cards SET issue_sync_at = NULL") }
+			for range 3 {
+				wantCalls(t, e.run(t))
+				due()
+			}
+			if s := e.card(t, e.linked).Issue.Sync; s == nil || !strings.Contains(s.Error, why) {
+				t.Errorf("sync state = %+v, want %q", s, why)
+			}
+			if n := strings.Count(logs.String(), "\n"); n != 1 {
+				t.Errorf("logged %d lines: %s", n, logs.String())
+			}
+			apptest.Review(t, e.path, hash, core.ReviewApproved)
+			wantCalls(t, e.run(t), "comment #4 Comment by `ada` on card `"+e.linked+"`:\n\nSeen.")
+		})
+	}
 }

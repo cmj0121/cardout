@@ -79,7 +79,7 @@ func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source st
 	var out core.Repo
 	var r core.Rules
 	err = s.write(ctx, repo, func(tx *sql.Tx) error {
-		if err := s.mustRepo(ctx, tx, repo); err != nil {
+		if err := s.approved(ctx, tx, repo); err != nil {
 			return err
 		}
 		row, err := s.rulesRow(ctx, tx, repo)
@@ -127,7 +127,7 @@ func (s *SQL) SyncDefaults(ctx context.Context, repo string, defaults []byte, by
 	var out core.Repo
 	var r core.Rules
 	err = s.write(ctx, repo, func(tx *sql.Tx) error {
-		if err := s.mustRepo(ctx, tx, repo); err != nil {
+		if err := s.approved(ctx, tx, repo); err != nil {
 			return err
 		}
 		row, err := s.rulesRow(ctx, tx, repo)

@@ -141,11 +141,11 @@ func (m *Checker) Trigger(ws int64, hash string) bool {
 	return true
 }
 
-// check runs CheckRepo on hash under Timeout, logging a failure.
+// check runs CheckRepo on hash under Timeout, logging a failure unless the read is moot.
 func (m *Checker) check(ctx context.Context, hash string) {
 	cctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	if err := m.CheckRepo(cctx, hash); err != nil && !m.deleted(ctx, hash) {
+	if err := m.CheckRepo(cctx, hash); err != nil && !moot(err) && !m.deleted(ctx, hash) {
 		m.log.Of(ctx, &m.logger).Error().Err(err).Str("repo", hash).Msg("merge check failed")
 	}
 }

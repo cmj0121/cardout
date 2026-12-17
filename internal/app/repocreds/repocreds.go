@@ -39,8 +39,13 @@ func New(st Store, app *AppTokens, accounts *AccountTokens) *Picker {
 // TokenOf returns the token for repository hash at u, "" to read anonymously, and the
 // installation the token is from, 0 for any other token. While that installation is paused by a
 // rate limit it answers rate_limited without calling GitHub. A failure of the App is a
-// *gitsrc.ReadError; any other error is the stored token's.
+// *gitsrc.ReadError, and a repository no CardOut admin approved answers not_approved before any
+// token is fetched; any other error is the stored token's.
 func (r *Picker) TokenOf(ctx context.Context, hash string, u core.RepoURL) (string, int64, error) {
+	repo, err := r.approved(ctx, hash)
+	if err != nil {
+		return "", 0, err
+	}
 	linked := false
 	if r.app != nil && u.GitHub && u.Owner != "" {
 		ws, err := r.st.RepoWorkspace(ctx, hash)
@@ -64,13 +69,13 @@ func (r *Picker) TokenOf(ctx context.Context, hash string, u core.RepoURL) (stri
 		case core.CodeOf(err) != core.NotFound:
 			return "", 0, err
 		}
+		// read again, as its source may have changed while GitHub was asked
+		if repo, err = r.approved(ctx, hash); err != nil {
+			return "", 0, err
+		}
 	}
 	// the source is read before the token: were it read after, an account deactivated in between
 	// would no longer count as one the token is borrowed from, and its token would pass unchecked
-	repo, err := store.FindRepo(ctx, r.st, hash)
-	if err != nil {
-		return "", 0, err
-	}
 	borrowed := repo.TokenSource == core.TokenFromLogin
 	if repo.TokenSource == core.TokenNone || borrowed && linked && r.st.MultiWorkspace() {
 		return "", 0, nil
@@ -85,6 +90,15 @@ func (r *Picker) TokenOf(ctx context.Context, hash string, u core.RepoURL) (stri
 		return "", 0, nil
 	}
 	return token, 0, err
+}
+
+// approved returns repository hash, or not_approved when no CardOut admin approved it.
+func (r *Picker) approved(ctx context.Context, hash string) (core.Repo, error) {
+	repo, err := store.FindRepo(ctx, r.st, hash)
+	if err != nil {
+		return core.Repo{}, err
+	}
+	return repo, core.CheckReview(hash, repo.Review)
 }
 
 // RateLimited pauses installation inst when cause is GitHub's rate limit on its token.

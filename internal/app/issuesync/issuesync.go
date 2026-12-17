@@ -141,7 +141,7 @@ func (s *Syncer) target(ctx context.Context, hash string) issueTarget {
 		return issueTarget{err: errors.New("the repository is not on github.com")}
 	}
 	token, inst, err := s.creds.TokenOf(ctx, hash, u)
-	if _, ok := errors.AsType[*gitsrc.ReadError](err); ok {
+	if _, ok := errors.AsType[*gitsrc.ReadError](err); ok || core.CodeOf(err) == core.NotApproved {
 		return issueTarget{err: err}
 	}
 	if err != nil {

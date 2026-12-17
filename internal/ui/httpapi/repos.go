@@ -84,14 +84,15 @@ func (a *api) createRepo(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
-	if err := a.probe(ctx, u, in.Token); err != nil {
+	n := core.NewRepo{URL: in.URL, Name: in.Name, Token: in.Token, Workspace: workspace}
+	if err := a.probe(ctx, u, n.Token, n.Pending); err != nil {
 		a.fail(c, err)
 		return
 	}
-	repo, err := a.st.CreateRepo(ctx, core.NewRepo{URL: in.URL, Name: in.Name, Token: in.Token, Workspace: workspace})
+	repo, err := a.st.CreateRepo(ctx, n)
 	if err == nil {
 		a.newRepos(c, slug, repo.Name)
-		repo, _, err = a.mc.Refresh(ctx, repo.Hash)
+		repo, err = a.mc.ReadNow(ctx, repo)
 	}
 	respond(a, c, http.StatusCreated, repo, err)
 }
@@ -135,14 +136,18 @@ func repoByURL(ctx context.Context, st store.RepoLister, canonical string) (core
 	return core.Repo{}, false, nil
 }
 
-// probe rejects a token for a non-GitHub host, then checks the repository is readable.
-func (a *api) probe(ctx context.Context, u core.RepoURL, token *string) error {
+// probe rejects a token for a non-GitHub host, then checks the repository is readable, unless it
+// is closed: not approved by a CardOut admin, so never read.
+func (a *api) probe(ctx context.Context, u core.RepoURL, token *string, closed bool) error {
 	var tok string
 	if token != nil {
 		if !u.GitHub {
 			return reqctx.Invalid("a token is only accepted for github.com repositories")
 		}
 		tok = strings.TrimSpace(*token)
+	}
+	if closed {
+		return nil
 	}
 	return probeRepo(ctx, a.rd, u, tok)
 }
@@ -197,7 +202,7 @@ func (a *api) updateRepo(c *gin.Context) {
 	}
 	repo, err := a.st.UpdateRepo(ctx, hash, p)
 	if err == nil && (p.SetURL || p.SetToken) {
-		repo, _, err = a.mc.Refresh(ctx, hash)
+		repo, err = a.mc.ReadNow(ctx, repo)
 	}
 	respond(a, c, http.StatusOK, repo, err)
 }
@@ -242,7 +247,8 @@ func (a *api) probePatch(ctx context.Context, hash string, cur core.Repo, p core
 	if p.SetToken {
 		token = p.Token
 	}
-	return a.probe(ctx, u, token)
+	closed := core.CheckReview(hash, cur.Review) != nil || cur.URL == nil && p.Pending
+	return a.probe(ctx, u, token, closed)
 }
 
 // deleteRepo removes the repository and all its cards for good; only a person on the board may.
