@@ -320,6 +320,8 @@ func (f FakeStore) SyncDefaults(context.Context, string, []byte, core.Actor) (co
 	return core.Repo{Hash: RepoA}, core.Rules{}, f.Err
 }
 
+func (f FakeStore) CheckDefaults(context.Context, string) error { return f.Err }
+
 func (f FakeStore) RulesSources(context.Context, string) (map[string]string, string, error) {
 	return nil, "", f.Err
 }

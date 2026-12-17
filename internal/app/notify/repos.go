@@ -84,6 +84,10 @@ func (n *notifying) SyncDefaults(ctx context.Context, repo string, defaults []by
 	return r, rules, err
 }
 
+func (n *notifying) CheckDefaults(ctx context.Context, repo string) error {
+	return n.st.CheckDefaults(ctx, repo)
+}
+
 func (n *notifying) RulesSources(ctx context.Context, repo string) (map[string]string, string, error) {
 	return n.st.RulesSources(ctx, repo)
 }

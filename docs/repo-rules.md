@@ -187,6 +187,11 @@ The server reads the file strictly, at most 64 KiB: an unknown key or a value ou
 and the rules in force stay as they were. A repository with no `.cardout.yaml` uses the defaults. A new handle time
 applies at once, to cards already picked too.
 
+A file that is not valid UTF-8 is rejected as `invalid` too, and so is one that would be expensive to parse: more than
+500 YAML tokens (each key, value, bracket, dash, colon and comma is one; comments are free), more than 10 aliases
+(`*name`), more than 100 blank lines in a row, or thousands of tabs or `<` characters on long lines. A file that sets
+every key stays well below these limits; a deeply nested one exceeds them.
+
 ## Issue references
 
 A card imported from a GitHub issue (its `issue` is set) is referenced from both sides. Each of its commits also

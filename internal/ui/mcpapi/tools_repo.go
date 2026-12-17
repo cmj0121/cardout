@@ -120,7 +120,7 @@ func (m *mcpTools) repoTools(s *mcp.Server) {
 			}
 			ctx, cancel := context.WithTimeout(ctx, mergecheck.Timeout)
 			defer cancel()
-			out, err := m.syncRules(ctx, in, by)
+			out, err := m.syncRules(ctx, in, manager, defaults, by)
 			if err != nil {
 				return repoSyncOut{}, err
 			}
@@ -181,12 +181,19 @@ func (m *mcpTools) mergeStubs(s *mcp.Server) {
 var errMergeMoved = reqctx.Invalid("the merge check now runs on the server; add this repository's URL on the board (Repo setup)")
 
 // syncRules is repo_sync before the home defaults: the server re-reads .cardout.yaml, or takes
-// rules_yaml when it cannot read the repository or the default branch has none.
-func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, by core.Actor) (repoSyncOut, error) {
+// rules_yaml when it cannot read the repository or the default branch has none. No rules can be
+// built over stored home defaults that no longer parse, so a manager's defaults (nil = none) replace
+// those first.
+func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, manager bool, defaults []byte, by core.Actor) (repoSyncOut, error) {
 	st := m.st
 	repo, err := store.FindRepo(ctx, st, in.Repo)
 	if err != nil {
 		return repoSyncOut{}, err
+	}
+	if manager && core.CodeOf(st.CheckDefaults(ctx, in.Repo)) == core.Invalid {
+		if _, _, err := st.SyncDefaults(ctx, in.Repo, defaults, by); err != nil {
+			return repoSyncOut{}, err
+		}
 	}
 	if repo.URL != nil {
 		var read bool
@@ -205,6 +212,9 @@ func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, by core.Actor) 
 		}
 	}
 	if in.RulesYAML == "" {
+		if err := st.CheckDefaults(ctx, in.Repo); err != nil {
+			return repoSyncOut{}, err // why the rules could not be read, and what to do
+		}
 		return repoSyncOut{}, reqctx.Invalid("rules_yaml is required: the server cannot read repository " + in.Repo)
 	}
 	repo, rules, err := st.SyncRules(ctx, in.Repo, []byte(in.RulesYAML), core.SourceAgent, by)

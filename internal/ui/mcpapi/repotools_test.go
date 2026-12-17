@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -250,6 +251,61 @@ func TestMCPRepoSyncYAMLPanic(t *testing.T) {
 	}
 	uitest.Call[mcpapi.RepoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": apptest.RepoA, "rules_yaml": "version: 1\n"})
 }
+
+// TestMCPRepoSyncStaleDefaults: a manager's sync replaces stored home defaults that no longer parse,
+// or clears them when it sends none, wherever the repository's file comes from.
+func TestMCPRepoSyncStaleDefaults(t *testing.T) {
+	const url = "https://github.com/cmj/cardout"
+	const home = "version: 1\nagents:\n  language: zh-TW\n"
+	for name, args := range map[string]map[string]any{
+		"read by the server": {"agent": "a", "repo": apptest.RepoA},
+		"sent by the agent":  {"agent": "a", "repo": apptest.RepoA, "rules_yaml": "version: 1\nagents:\n  parallel: 2\n"},
+	} {
+		rd := apptest.NewReader()
+		path := filepath.Join(t.TempDir(), "cardout.db")
+		sess := uitest.MCPSession(t, uitest.MCPServerOn(t, apptest.OpenStoreAt(t, path), server.WithReader(rd)).URL)
+		uitest.Call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": url})
+		if args["rules_yaml"] == nil {
+			rd.SetFile(url, "version: 1\nagents:\n  parallel: 2\n")
+		} else {
+			rd.SetErr(url, &gitsrc.ReadError{Reason: gitsrc.ReasonAuth})
+		}
+		apptest.ExecAt(t, path, "UPDATE repo_rules SET defaults = ?", staleDefaults)
+		synced := uitest.Call[mcpapi.RepoSyncOut](t, sess, "repo_sync", args)
+		if synced.Rules.Parallel != 2 || synced.Rules.Language != "" || synced.Sources != nil {
+			t.Errorf("%s: without defaults = %+v", name, synced)
+		}
+
+		apptest.ExecAt(t, path, "UPDATE repo_rules SET defaults = ?", staleDefaults)
+		args["defaults_yaml"] = home
+		synced = uitest.Call[mcpapi.RepoSyncOut](t, sess, "repo_sync", args)
+		if synced.Rules.Parallel != 2 || synced.Rules.Language != "zh-TW" || synced.Sources["agents.language"] != "home" {
+			t.Errorf("%s: with fixed defaults = %+v", name, synced)
+		}
+	}
+}
+
+// TestMCPRepoSyncStaleDefaultsMember: a member cannot change stale home defaults, so their sync
+// says who must do what, and leaves them stored.
+func TestMCPRepoSyncStaleDefaultsMember(t *testing.T) {
+	rd := apptest.NewReader()
+	e := uitest.NewTok(t, server.WithReader(rd))
+	rd.SetFile("https://example.invalid/o/one", "version: 1\n")
+	_, member := e.Mint(t, e.Hubot, "/api/v1/tokens", `{"name":"m","access":"write","allRepos":true}`)
+	sess := e.MCP(t, member)
+	uitest.Call[mcpapi.RepoSyncOut](t, sess, "repo_sync", map[string]any{"agent": "a", "repo": e.R1})
+	apptest.ExecAt(t, e.Path, "UPDATE repo_rules SET defaults = ?", staleDefaults)
+	for range 2 {
+		res := uitest.CallTool(t, sess, "repo_sync", map[string]any{"agent": "a", "repo": e.R1})
+		if text := uitest.ResultText(res); !res.IsError || !strings.HasPrefix(text, "invalid: the home defaults stored") ||
+			!strings.Contains(text, "an owner or admin must run repo_sync") {
+			t.Fatalf("member's sync = %q, want who must do what", text)
+		}
+	}
+}
+
+// staleDefaults are home defaults stored before a limit that now rejects them.
+var staleDefaults = "version: 1\n" + strings.Repeat("\n", 150)
 
 // TestMCPRepoRulesNeedsRelink: a repository a workspace import brought in without a token or
 // an installation says so in repo_rules until the server first reads it.

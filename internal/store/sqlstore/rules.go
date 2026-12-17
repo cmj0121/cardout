@@ -94,7 +94,11 @@ func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source st
 			out, err = s.getRepo(ctx, tx, repo)
 			return err
 		}
-		if r, err = s.storeRules(ctx, tx, repo, row, text, nullBytes(row.defaults), row.defaultsBy.String, source, by); err != nil {
+		defaults := nullBytes(row.defaults)
+		if r, err = s.storeRules(ctx, tx, repo, row, text, defaults, row.defaultsBy.String, source, by); err != nil {
+			if core.CodeOf(err) == core.Invalid {
+				return cmp.Or(checkDefaults(defaults), err)
+			}
 			return err
 		}
 		out, err = s.getRepo(ctx, tx, repo)
@@ -108,7 +112,8 @@ func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source st
 
 // SyncDefaults stores the home defaults an agent sent (nil = none) and rebuilds the rules in force
 // from them and the repository file they were last built from. Unchanged defaults write nothing;
-// rows synced before the file was kept get the defaults on their next SyncRules.
+// rows synced before the file was kept get the defaults on their next SyncRules, and so do rows
+// whose stored defaults and file both no longer parse, which neither sync could replace alone.
 func (s *SQL) SyncDefaults(ctx context.Context, repo string, defaults []byte, by core.Actor) (core.Repo, core.Rules, error) {
 	by, err := core.WorkerActor(by)
 	if err != nil {
@@ -132,7 +137,7 @@ func (s *SQL) SyncDefaults(ctx context.Context, repo string, defaults []byte, by
 		switch {
 		case row.defaults.Valid == (defaults != nil) && row.defaults.String == string(defaults):
 			r, err = s.rules(ctx, tx, repo)
-		case row.exists && !row.text.Valid:
+		case row.exists && !row.text.Valid, checkDefaults(nullBytes(row.defaults)) != nil && !parses(nullBytes(row.text)):
 			if _, err = tx.ExecContext(ctx, s.q("UPDATE repo_rules SET defaults = ?, defaults_by = ? WHERE repo = ?"),
 				core.NonEmpty(string(defaults)), by.Name, repo); err == nil {
 				r, err = s.rules(ctx, tx, repo)
@@ -151,6 +156,46 @@ func (s *SQL) SyncDefaults(ctx context.Context, repo string, defaults []byte, by
 		return core.Repo{}, core.Rules{}, err
 	}
 	return out, r, nil
+}
+
+// CheckDefaults answers invalid, saying how to replace them, when the stored home defaults no
+// longer parse.
+func (s *SQL) CheckDefaults(ctx context.Context, repo string) error {
+	var defaults sql.NullString
+	err := s.read(ctx, func(q querier) error {
+		if err := s.mustRepo(ctx, q, repo); err != nil {
+			return err
+		}
+		err := q.QueryRowContext(ctx, s.q("SELECT defaults FROM repo_rules WHERE repo = ?"), repo).Scan(&defaults)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return checkDefaults(nullBytes(defaults))
+}
+
+// checkDefaults is CheckDefaults for the stored text, nil for none.
+func checkDefaults(defaults []byte) error {
+	if defaults == nil {
+		return nil
+	}
+	if err := core.ParseDefaults(defaults); err != nil {
+		return core.Errorf(core.Invalid, "the home defaults stored for this repository no longer parse: %s; an owner or admin must run repo_sync with a fixed defaults_yaml, or without one to clear them", err)
+	}
+	return nil
+}
+
+// parses reports whether text, nil for none, is a valid repository file.
+func parses(text []byte) bool {
+	if text == nil {
+		return true
+	}
+	_, _, _, err := core.ParseRules(text)
+	return err == nil
 }
 
 // RulesSources returns the source of each of RuleKeys in force, and the agent that sent the home

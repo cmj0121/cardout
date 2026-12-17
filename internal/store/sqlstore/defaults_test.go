@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cmj0121/cardout/internal/core"
@@ -117,5 +118,52 @@ func TestSyncDefaultsLegacyRow(t *testing.T) {
 	r := syncRules(t, s, "version: 1\nagents:\n  parallel: 2\n")
 	if r.Language != "zh-TW" {
 		t.Fatalf("next sync = %+v", r)
+	}
+}
+
+// TestSyncStaleDefaults: stored home defaults a newer limit rejects fail a sync with what to do,
+// and valid ones replace them, or none clear them, even when the stored file no longer parses either.
+func TestSyncStaleDefaults(t *testing.T) {
+	ctx := context.Background()
+	stale := "version: 1\n" + strings.Repeat("\n", 150)
+	file := []byte("version: 1\nagents:\n  parallel: 2\n")
+	for name, text := range map[string]string{"valid file": string(file), "stale file": stale} {
+		s := fixture(t)
+		syncRules(t, s, string(file))
+		if err := s.CheckDefaults(ctx, repoA); err != nil {
+			t.Fatalf("%s: CheckDefaults without defaults = %v", name, err)
+		}
+		if _, err := s.db.Exec(s.q("UPDATE repo_rules SET defaults = ?, text = ?"), stale, text); err != nil {
+			t.Fatal(err)
+		}
+		_, _, syncErr := s.SyncRules(ctx, repoA, file, core.SourceRemote, core.System)
+		for _, err := range []error{syncErr, s.CheckDefaults(ctx, repoA)} {
+			wantCode(t, err, core.Invalid)
+			if !strings.Contains(err.Error(), "blank lines") || !strings.Contains(err.Error(), "run repo_sync with a fixed defaults_yaml") {
+				t.Errorf("%s: err = %v, want the cause and what to do", name, err)
+			}
+		}
+		// A file that takes no home defaults does not need them to parse.
+		if _, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\ninherit: false\n"), core.SourceRemote, core.System); err != nil {
+			t.Errorf("%s: inherit: false = %v", name, err)
+		}
+		if _, err := s.db.Exec(s.q("UPDATE repo_rules SET text = ?"), text); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.SyncDefaults(ctx, repoA, nil, agentA); err != nil {
+			t.Fatalf("%s: SyncDefaults(nil) = %v", name, err)
+		}
+		if _, r, err := s.SyncRules(ctx, repoA, file, core.SourceRemote, core.System); err != nil || r.Parallel != 2 || r.Language != "" {
+			t.Errorf("%s: sync after clearing = %+v, %v", name, r, err)
+		}
+		if _, err := s.db.Exec(s.q("UPDATE repo_rules SET defaults = ?, text = ?"), stale, text); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.SyncDefaults(ctx, repoA, []byte(homeDefaults), agentA); err != nil {
+			t.Fatalf("%s: SyncDefaults = %v", name, err)
+		}
+		if _, r, err := s.SyncRules(ctx, repoA, file, core.SourceRemote, core.System); err != nil || r.Parallel != 2 || r.Language != "zh-TW" {
+			t.Errorf("%s: next sync = %+v, %v", name, r, err)
+		}
 	}
 }

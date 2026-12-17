@@ -107,6 +107,9 @@ type Rules interface {
 	// SyncDefaults stores the home defaults an agent sent with repo_sync (nil = none) and rebuilds the
 	// rules in force: the built-in defaults, then these, then the repository's .cardout.yaml.
 	SyncDefaults(ctx context.Context, repo string, defaults []byte, by core.Actor) (core.Repo, core.Rules, error)
+	// CheckDefaults answers invalid, saying how to replace them, when the stored home defaults no
+	// longer parse, as after a server update that added a limit.
+	CheckDefaults(ctx context.Context, repo string) error
 	// RulesSources returns where each of RuleKeys in force comes from (FromBuiltIn, FromHome or
 	// FromRepo; nil for rules synced before sources were kept) and, when a key comes from the home
 	// defaults, the agent that sent them.
