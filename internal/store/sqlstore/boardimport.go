@@ -196,10 +196,10 @@ func (s *SQL) insertRepo(ctx context.Context, tx *sql.Tx, workspace int64, r cor
 	}
 	if _, err := tx.ExecContext(ctx, s.q(`
 		INSERT INTO repos (hash, workspace_id, name, next_id, url, default_branch, read_status, last_read_error, last_read_at,
-			rules_hash, cursor_sha, cursor_at, last_check_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			rules_hash, cursor_sha, cursor_at, last_check_at, review)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		r.Hash, workspace, r.Name, r.NextID, r.URL, r.DefaultBranch, status, r.LastReadError, r.LastReadAt,
-		r.RulesHash, core.NonEmpty(r.CursorSHA), r.CursorAt, r.LastCheckAt); err != nil {
+		r.RulesHash, core.NonEmpty(r.CursorSHA), r.CursorAt, r.LastCheckAt, cmp.Or(r.Review, core.ReviewApproved)); err != nil {
 		return err
 	}
 	if r.Rules != nil {

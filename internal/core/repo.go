@@ -116,6 +116,7 @@ type RepoPatch struct {
 	SetTokenLogin bool
 	TokenLogin    string
 	// Pending turns the repo ReviewPending, requested by the context's audit actor, when the patch
-	// gives it its first URL; any other patch ignores it and keeps the state.
+	// gives it its first URL; any other patch ignores it and keeps the state. A repo that is not
+	// approved turns ReviewPending with its first URL whatever Pending says.
 	Pending bool
 }

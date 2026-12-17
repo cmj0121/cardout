@@ -48,6 +48,23 @@ func TestValidateBoard(t *testing.T) {
 	}
 }
 
+// TestValidateBoardReview: a version 3 file may name a workspace, and a version 4 one may carry
+// each review state or none.
+func TestValidateBoardReview(t *testing.T) {
+	b := validBoard()
+	b.Version, b.Repositories[0].Workspace = 3, "team"
+	if err := ValidateBoard(b); err != nil {
+		t.Errorf("version 3 with a workspace: %v", err)
+	}
+	for _, review := range []string{"", ReviewPending, ReviewApproved, ReviewRejected} {
+		b := validBoard()
+		b.Version, b.Repositories[0].Review = 4, review
+		if err := ValidateBoard(b); err != nil {
+			t.Errorf("version 4 with review %q: %v", review, err)
+		}
+	}
+}
+
 func TestValidateBoardRejects(t *testing.T) {
 	task := func(b *BoardFile) *BoardCard { return &b.Repositories[0].Cards[1] }
 	repo := func(b *BoardFile) *BoardRepo { return &b.Repositories[0] }
@@ -62,6 +79,9 @@ func TestValidateBoardRejects(t *testing.T) {
 		{"is not 8 hex digits", func(b *BoardFile) { repo(b).Hash = "xyz" }},
 		{"is listed twice", func(b *BoardFile) { b.Repositories = append(b.Repositories, *repo(b)) }},
 		{"names a workspace", func(b *BoardFile) { b.Version, repo(b).Workspace = LegacyBoardVersion, "team" }},
+		{"names a workspace", func(b *BoardFile) { b.Version, repo(b).Workspace = 2, "team" }},
+		{"has a review state, which a version 3 board file cannot", func(b *BoardFile) { b.Version, repo(b).Review = 3, ReviewApproved }},
+		{`has review state "maybe"`, func(b *BoardFile) { repo(b).Review = "maybe" }},
 		{"name is required", func(b *BoardFile) { repo(b).Name = " " }},
 		{"bad repository URL", func(b *BoardFile) { repo(b).URL = new("not a url") }},
 		{"is used by", func(b *BoardFile) {

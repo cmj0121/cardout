@@ -465,7 +465,7 @@ detail}], next}`，由新到舊，最多 `?limit=` 筆（1 到 200，預設 50�
 
 `GET /export`（或 `GET /w/:slug/export`）讓 workspace 的 owner 與 admin 下載它的 board
 （`Content-Disposition: attachment; filename="cardout-<slug>-<date>.json"`）：與 `cardout export` 相同的 `cardout-board`
-第 3 版檔案，只含這個 workspace 的 repo（帶 `workspace` slug，預設 workspace 不帶）、規則與 card 及其 activity。與 CLI
+第 4 版檔案，只含這個 workspace 的 repo（帶 `workspace` slug，預設 workspace 不帶）、規則與 card 及其 activity。與 CLI
 的檔案一樣，不含任何 token、session、secret、member、grant 或 installation。member、viewer 與 agent token 回
 `forbidden`；不在該 workspace 的人回 `not_found`。唯讀的 workspace 仍可匯出。每次匯出都在 workspace 的稽核紀錄寫一筆
 `workspace.export`，記錄誰、何時，以及檔案含多少 repo 與 card。
@@ -491,7 +491,9 @@ body 回 `413 too_large`：較大的檔案請在伺服器上用 `cardout import`
 `forbidden`；不在該 workspace 的人回 `not_found`。
 
 回應（dry run 的預覽與匯入結果）為 `{dryRun, added, replaced, refused, repos, cards}`：`added` 與 `replaced` 列出
-`{hash, name, cards, currentCards}`（檔案中的 card 數，以及被取代的 repo 目前的 card 數），`refused` 為 dry run 會被
+`{hash, name, url, cards, currentCards, review}`（檔案中的 card 數，以及被取代的 repo 目前的 card 數；`url` 為檔案中的
+URL，沒有則為 `null`；`review` 為匯入後 repo 的狀態：`pending`、`approved` 或 `rejected`，與檔案所帶的 `review` 無關），
+`refused` 為 dry run 會被
 拒絕的原因（匯入成功時為空），`repos` 與 `cards` 為匯入後 workspace 的總數。除了 dry run，每次匯入（含被拒絕的）都在
 workspace 的稽核紀錄寫一筆 `workspace.import`。
 

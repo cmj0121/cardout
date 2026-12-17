@@ -1222,7 +1222,7 @@ hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 
   repository 的 workspace 會被帶回看板：要匯入空的 workspace，請用 API，或在伺服器上執行 `cardout import`。
 - **API。** `GET /api/v1/export` 與 `POST /api/v1/import`；`default` 以外的 workspace 用 `/api/v1/w/<slug>/export`
   與 `/api/v1/w/<slug>/import`（見[匯出](api.zh-TW.md#匯出)與[匯入](api.zh-TW.md#匯入)）。
-- **檔案。** 與 `cardout export` 相同的 `cardout-board` 版本 3 檔案，只含這個 workspace 的 repository、它們的規則，
+- **檔案。** 與 `cardout export` 相同的 `cardout-board` 版本 4 檔案，只含這個 workspace 的 repository、它們的規則，
   以及 card 與其 activity。檔案不含 token、session 或其他 secret，也不含 member、grant 或 installation。唯讀的
   workspace 仍可匯出，方便搬走。
 - **不帶入。** 匯入不會帶入 card 的 pick（檔案沒有可釋放它的 pick token），也不會帶入它的 GitHub issue 連結，因此
@@ -1480,15 +1480,16 @@ Caddy 預設不信任任何 peer：它把 `X-Forwarded-For` 設為連線來源�
 （`.env.example` 列出這些變數），因此除非設定了 `CARDOUT_MODE`，`make up` 仍維持公開模式。設定 `CARDOUT_DEMO=true`
 即可執行上述 smoke test。
 
-`make export FILE=board.json` 從正在服務的顏色寫出一份 `cardout-board` 版本 3 的 JSON 檔。檔案含有 repositories、
+`make export FILE=board.json` 從正在服務的顏色寫出一份 `cardout-board` 版本 4 的 JSON 檔。檔案含有 repositories、
 cards（activity、rank 與儲存的狀態）與 rules。不在 default workspace 的 repository 帶有 `workspace` 欄位，值為其
 workspace 的 slug；在 default workspace 的則沒有。它不含 token、session 或其他 secret，也不含 member、grant 或
 installation，並以 `0600` 權限建立。`make import FILE=board.json` 會先停止兩個顏色，執行一次 `cardout import`，再啟動
 原先正在服務的顏色。每個 repository 會回到 `workspace` 指定的 workspace，沒有指定則進 default。匯入絕不建立
 workspace：檔案指定了資料庫沒有的 workspace 時會拒絕，訊息為 `unknown workspace <slug>; create it first`，且不寫入
 任何東西。workspace 推出前的版本 2 檔案仍可匯入到 default workspace；目標驗收推出前的版本 1 檔案也可以：底下 card
-全部結束且至少一張 merged 的 epic 或 story 會以 `merged` 匯入。這兩種版本都不得帶 `workspace`。檔案中數值類的 rules
-必須符合 `.cardout.yaml` 允許的範圍（例如 `handleTimeMinutes` 為 5 到 1440），`defaultBranch` 必須由
+全部結束且至少一張 merged 的 epic 或 story 會以 `merged` 匯入。這兩種版本都不得帶 `workspace`。
+repository 的 `review` 狀態推出前的版本 3 檔案仍可匯入，其 repository 視為已核准；只有版本 4 可帶 `review`。
+檔案中數值類的 rules 必須符合 `.cardout.yaml` 允許的範圍（例如 `handleTimeMinutes` 為 5 到 1440），`defaultBranch` 必須由
 `[A-Za-z0-9._/-]` 組成，card 的 `branch` 必須由 `[A-Za-z0-9._/-]` 組成、不以 `-` 開頭且不含 `..`，`pr` 必須是
 http(s) URL，`rank` 必須在 ±2^52 之內。這些比現行的 branch 檢查寬鬆，因此先前版本儲存的 default branch（如 `x..y`）或 card branch
 （如 `feature.lock`）仍可匯入。若 repository 的 hash 已存在，或 URL 在同一個 workspace 內屬於另一個 hash，

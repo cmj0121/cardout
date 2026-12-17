@@ -55,7 +55,7 @@ func (s *SQL) ExportWorkspace(ctx context.Context, workspace int64) (core.BoardF
 func (s *SQL) exportRepos(ctx context.Context, q querier) ([]core.BoardRepo, error) {
 	rows, err := q.QueryContext(ctx, s.q(`
 		SELECT hash, name, next_id, url, default_branch, read_status, last_read_error, last_read_at,
-			rules_hash, cursor_sha, cursor_at, last_check_at,
+			rules_hash, cursor_sha, cursor_at, last_check_at, review,
 			(SELECT rules FROM repo_rules rr WHERE rr.repo = repos.hash),
 			(SELECT synced_at FROM repo_rules rr WHERE rr.repo = repos.hash),
 			(SELECT synced_by FROM repo_rules rr WHERE rr.repo = repos.hash),
@@ -71,10 +71,13 @@ func (s *SQL) exportRepos(ctx context.Context, q querier) ([]core.BoardRepo, err
 		var r core.BoardRepo
 		var url, branch, readErr, readAt, rulesHash, cursorSHA, cursorAt, checkAt, rules, syncedAt, syncedBy, source, workspace sql.NullString
 		if err := rows.Scan(&r.Hash, &r.Name, &r.NextID, &url, &branch, &r.ReadStatus, &readErr, &readAt,
-			&rulesHash, &cursorSHA, &cursorAt, &checkAt, &rules, &syncedAt, &syncedBy, &source, &workspace); err != nil {
+			&rulesHash, &cursorSHA, &cursorAt, &checkAt, &r.Review, &rules, &syncedAt, &syncedBy, &source, &workspace); err != nil {
 			return nil, err
 		}
 		r.Workspace = workspace.String
+		if r.Review == core.ReviewApproved {
+			r.Review = "" // the file's default, as the default workspace's slug is left out
+		}
 		r.URL, r.DefaultBranch, r.LastReadError, r.LastReadAt = nullStr(url), nullStr(branch), nullStr(readErr), nullStr(readAt)
 		r.RulesHash, r.CursorAt, r.LastCheckAt = nullStr(rulesHash), nullStr(cursorAt), nullStr(checkAt)
 		r.CursorSHA = cursorSHA.String

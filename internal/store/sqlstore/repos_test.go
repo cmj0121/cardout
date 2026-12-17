@@ -52,6 +52,16 @@ func TestPublicRepos(t *testing.T) {
 		wantCode(t, err, core.NotFound)
 	}
 
+	// a closed repository is not public, whatever its rules say
+	for _, state := range []string{core.ReviewPending, core.ReviewRejected} {
+		setReview(t, s, repoB, state)
+		if repos, err := s.PublicRepos(ctx); err != nil || len(repos) != 1 || repos[0].Hash != "C0FFEE00" {
+			t.Errorf("PublicRepos with %s %s = %+v, %v", state, repoB, repos, err)
+		}
+		_, err := s.PublicRepo(ctx, repoB)
+		wantCode(t, err, core.NotFound)
+	}
+
 	empty := open(t)
 	if repos, err := empty.PublicRepos(ctx); err != nil || repos == nil || len(repos) != 0 {
 		t.Errorf("empty PublicRepos = %#v, %v, want empty non-nil", repos, err)

@@ -492,6 +492,14 @@ func reviewOf(t *testing.T, s *SQL, hash string) core.AdminRepo {
 	return core.AdminRepo{}
 }
 
+// setReview stores state as boss's decision on repo hash.
+func setReview(t *testing.T, s *SQL, hash, state string) {
+	t.Helper()
+	if _, err := s.db.Exec(s.q("UPDATE repos SET review = ?, reviewed_by = 'boss', reviewed_at = 'then' WHERE hash = ?"), state, hash); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestCreateRepoPending: a repository starts approved and never reviewed, or pending with who asked,
 // an agent token's member and not the agent's own name, and the time; every read answers the state.
 func TestCreateRepoPending(t *testing.T) {
@@ -586,6 +594,19 @@ func TestUpdateRepoPending(t *testing.T) {
 	}
 	if got := reviewOf(t, s, repoB); got.ReviewRequestedBy != nil || got.ReviewRequestedAt != nil {
 		t.Fatalf("a first URL without Pending asked for a review: %+v", got)
+	}
+
+	// a closed repository that lost its URL waits for a review of the one it gets
+	for hash, state := range map[string]string{"C0FFEE01": core.ReviewPending, "C0FFEE02": core.ReviewRejected} {
+		legacyRepo(t, s, hash)
+		setReview(t, s, hash, state)
+		r, err := s.UpdateRepo(ctx, hash, core.RepoPatch{SetURL: true, URL: "https://h/o/" + hash})
+		if err != nil || r.Review != core.ReviewPending {
+			t.Fatalf("a first URL on a %s repository = %+v, %v, want pending", state, r, err)
+		}
+		if got, want := reviewOf(t, s, hash), (core.AdminRepo{Hash: hash, Review: core.ReviewPending, ReviewRequestedBy: new("alice"), ReviewRequestedAt: &at}); !reflect.DeepEqual(got, want) {
+			t.Fatalf("review = %+v, want %+v", got, want)
+		}
 	}
 }
 

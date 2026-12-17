@@ -10,14 +10,6 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 )
 
-// setReview records a decision on repo hash, as an admin's would.
-func setReview(t *testing.T, s *SQL, hash, review string) {
-	t.Helper()
-	if _, err := s.db.Exec(s.q("UPDATE repos SET review = ? WHERE hash = ?"), review, hash); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // closeRepo gives legacy repo hash, which has no URL, its first one, which leaves it pending,
 // and then the review state asked for.
 func closeRepo(t *testing.T, s *SQL, hash, review string) {

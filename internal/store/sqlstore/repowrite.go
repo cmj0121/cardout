@@ -212,7 +212,7 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p core.RepoPatch) (co
 				if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET url = ?"+resetRead+" WHERE hash = ?"), u.Canonical, hash); err != nil {
 					return err
 				}
-				if p.Pending {
+				if p.Pending || cur.Review != core.ReviewApproved {
 					if err := s.requestReview(ctx, tx, hash); err != nil {
 						return err
 					}

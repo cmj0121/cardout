@@ -3,10 +3,14 @@ package sqlstore
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
@@ -90,7 +94,7 @@ func TestImportWorkspace(t *testing.T) {
 	if err != nil || !p.DryRun || len(p.Added) != 2 || len(p.Replaced) != 0 || len(p.Refused) != 0 || p.Repos != 2 || p.Cards != 2 {
 		t.Fatalf("dry run = %+v, %v", p, err)
 	}
-	if p.Added[0] != (core.ImportedRepo{Hash: "00001AAA", Name: "00001AAA", Cards: 2}) || p.Added[1].Cards != 0 {
+	if !reflect.DeepEqual(p.Added[0], core.ImportedRepo{Hash: "00001AAA", Name: "00001AAA", URL: new(testURL("00001AAA")), Cards: 2, Review: core.ReviewApproved}) || p.Added[1].Cards != 0 {
 		t.Fatalf("dry run added = %+v", p.Added)
 	}
 	if u := usageOf(t, s, acme); u.Repos != 0 || u.Cards != 0 || len(imports(t, s, acme)) != 0 {
@@ -143,7 +147,7 @@ func TestImportWorkspace(t *testing.T) {
 	}
 	p, err = in(acme, core.WorkspaceImport{OnConflict: core.OnConflictReplace, DryRun: true})
 	if err != nil || len(p.Added) != 0 || len(p.Replaced) != 2 || len(p.Refused) != 1 || p.Cards != 2 ||
-		p.Replaced[0] != (core.ImportedRepo{Hash: "00001AAA", Name: "00001AAA", Cards: 2, CurrentCards: 3}) {
+		!reflect.DeepEqual(p.Replaced[0], core.ImportedRepo{Hash: "00001AAA", Name: "00001AAA", URL: new(testURL("00001AAA")), Cards: 2, CurrentCards: 3, Review: core.ReviewApproved}) {
 		t.Fatalf("replace dry run = %+v, %v", p, err)
 	}
 	if p, err = in(acme, core.WorkspaceImport{OnConflict: core.OnConflictReplace, Confirm: "acme"}); err != nil || len(p.Replaced) != 2 {
@@ -402,5 +406,120 @@ func TestImportWorkspaceRelink(t *testing.T) {
 	}
 	if got, none := relinkOf(t, other, linked), map[string]bool{"00001AAA": false, "00001BBB": false}; !maps.Equal(got, none) {
 		t.Fatalf("with an installation = %v, want %v", got, none)
+	}
+}
+
+// TestImportWorkspaceReview: a workspace import ignores the file's states. A new repository is
+// pending when the import asks for it; a replaced one keeps its review only with the URL it had,
+// and one that was not approved never opens under its hash. One without a URL has nothing to
+// review. The preview and the answer tell each state and which ones the import asked for, and a
+// closed repository comes in unread.
+func TestImportWorkspaceReview(t *testing.T) {
+	const a, b, x, y = "00001AAA", "00001BBB", "https://h/o/x", "https://h/o/y"
+	now := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
+	first, second := now.Format(core.TimeLayout), now.Add(time.Hour).Format(core.TimeLayout)
+	kept := func(state string) core.AdminRepo {
+		return core.AdminRepo{Review: state, ReviewRequestedBy: new("alice"), ReviewRequestedAt: &first, ReviewedBy: new("boss"), ReviewedAt: new("then")}
+	}
+	asked := core.AdminRepo{Review: core.ReviewPending, ReviewRequestedBy: new("mallory"), ReviewRequestedAt: &second}
+	open := core.AdminRepo{Review: core.ReviewApproved}
+	type repos map[string]string // hash to URL, "" for none
+	for _, tc := range []struct {
+		name    string
+		state   string // of every repository in have
+		have    repos
+		file    repos
+		pending bool
+		want    map[string]core.AdminRepo
+	}{
+		{"new", "", nil, repos{a: x, b: ""}, true, map[string]core.AdminRepo{a: asked, b: open}},
+		{"new, no review", "", nil, repos{a: x}, false, map[string]core.AdminRepo{a: open}},
+		{"approved, same URL", core.ReviewApproved, repos{a: x}, repos{a: "https://H/o/x.git"}, true, map[string]core.AdminRepo{a: kept(core.ReviewApproved)}},
+		{"pending, same URL", core.ReviewPending, repos{a: x}, repos{a: x}, true, map[string]core.AdminRepo{a: kept(core.ReviewPending)}},
+		{"rejected, same URL", core.ReviewRejected, repos{a: x}, repos{a: x}, true, map[string]core.AdminRepo{a: kept(core.ReviewRejected)}},
+		{"rejected, same URL, no review", core.ReviewRejected, repos{a: x}, repos{a: x}, false, map[string]core.AdminRepo{a: kept(core.ReviewRejected)}},
+		{"approved, another URL", core.ReviewApproved, repos{a: x}, repos{a: y}, true, map[string]core.AdminRepo{a: asked}},
+		{"approved, URL dropped", core.ReviewApproved, repos{a: x}, repos{a: ""}, true, map[string]core.AdminRepo{a: open}},
+		{"pending, URL dropped", core.ReviewPending, repos{a: x}, repos{a: ""}, true, map[string]core.AdminRepo{a: kept(core.ReviewPending)}},
+		{"rejected, URL dropped, no review", core.ReviewRejected, repos{a: x}, repos{a: ""}, false, map[string]core.AdminRepo{a: kept(core.ReviewRejected)}},
+		{"rejected, URL again, no review", core.ReviewRejected, repos{a: ""}, repos{a: x}, false, map[string]core.AdminRepo{a: asked}},
+		{"approved, first URL", core.ReviewApproved, repos{a: ""}, repos{a: x}, true, map[string]core.AdminRepo{a: asked}},
+		{"approved, still no URL", core.ReviewApproved, repos{a: ""}, repos{a: ""}, true, map[string]core.AdminRepo{a: kept(core.ReviewApproved)}},
+		{"approved, another URL, no review", core.ReviewApproved, repos{a: x}, repos{a: y}, false, map[string]core.AdminRepo{a: open}},
+		{"approved URL moved to a new hash", core.ReviewApproved, repos{a: x}, repos{a: y, b: x}, true, map[string]core.AdminRepo{a: asked, b: asked}},
+		{"pending, another URL, no review", core.ReviewPending, repos{a: x}, repos{a: y}, false, map[string]core.AdminRepo{a: asked}},
+		{"rejected, another URL, no review", core.ReviewRejected, repos{a: x}, repos{a: y}, false, map[string]core.AdminRepo{a: asked}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := now
+			s := openFixed(t, &now)
+			board := func(in repos, review string) *bytes.Buffer {
+				t.Helper()
+				f := core.BoardFile{Format: core.BoardFormat, Version: core.BoardVersion, ExportedAt: first}
+				for _, hash := range slices.Sorted(maps.Keys(in)) {
+					r := core.BoardRepo{Hash: hash, Name: hash, NextID: 1, Review: review,
+						ReadStatus: core.ReadUnreadable, LastReadError: new("gone"), LastReadAt: &first, LastCheckAt: &first}
+					if in[hash] != "" {
+						r.URL = new(in[hash])
+					}
+					f.Repositories = append(f.Repositories, r)
+				}
+				var buf bytes.Buffer
+				if err := core.WriteBoard(&buf, f); err != nil {
+					t.Fatal(err)
+				}
+				return &buf
+			}
+			in := func(by string, file *bytes.Buffer, opt core.WorkspaceImport) core.ImportPreview {
+				t.Helper()
+				ctx := store.AuditAs(context.Background(), core.Actor{Kind: "human", Name: by})
+				opt.OnConflict, opt.Confirm = core.OnConflictReplace, "default"
+				p, err := s.ImportWorkspace(ctx, core.DefaultWorkspace, file, opt)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}
+			in("alice", board(tc.have, ""), core.WorkspaceImport{Pending: true})
+			for hash := range tc.have {
+				setReview(t, s, hash, tc.state)
+				if _, err := s.db.Exec(s.q("UPDATE repos SET review_requested_by = 'alice', review_requested_at = ? WHERE hash = ?"), first, hash); err != nil {
+					t.Fatal(err)
+				}
+			}
+			now = now.Add(time.Hour)
+			for _, dry := range []bool{true, false} {
+				p := in("mallory", board(tc.file, core.ReviewApproved), core.WorkspaceImport{Pending: tc.pending, DryRun: dry})
+				told := append(p.Added, p.Replaced...)
+				if len(told) != len(tc.want) {
+					t.Fatalf("dry run %t told %+v", dry, told)
+				}
+				for _, r := range told {
+					want := tc.want[r.Hash]
+					if r.Review != want.Review || r.ReviewRequested != reflect.DeepEqual(want, asked) || (r.URL == nil) != (tc.file[r.Hash] == "") {
+						t.Errorf("dry run %t told %+v, want %s", dry, r, want.Review)
+					}
+				}
+			}
+			stored, err := s.ExportBoard(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range stored.Repositories {
+				read := r.ReadStatus == core.ReadUnreadable && r.LastReadError != nil && r.LastReadAt != nil && r.LastCheckAt != nil
+				unread := r.ReadStatus == core.ReadUnknown && r.LastReadError == nil && r.LastReadAt == nil && r.LastCheckAt == nil
+				if closed := tc.want[r.Hash].Review != core.ReviewApproved; (closed && !unread) || (!closed && !read) {
+					t.Errorf("%s read = %s, %v, %v, %v", r.Hash, r.ReadStatus, r.LastReadError, r.LastReadAt, r.LastCheckAt)
+				}
+			}
+			for hash, want := range tc.want {
+				want.Hash = hash
+				if got := reviewOf(t, s, hash); !reflect.DeepEqual(got, want) {
+					gotJSON, _ := json.Marshal(got)
+					wantJSON, _ := json.Marshal(want)
+					t.Errorf("%s = %s, want %s", hash, gotJSON, wantJSON)
+				}
+			}
+		})
 	}
 }

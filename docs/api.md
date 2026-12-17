@@ -519,7 +519,7 @@ name, `user.deactivate`, `user.reactivate` and `user.signout` (with how many `se
 ### Export
 
 `GET /export` (or `GET /w/:slug/export`) answers the workspace's owners and admins with its board as a download
-(`Content-Disposition: attachment; filename="cardout-<slug>-<date>.json"`): the `cardout-board` version 3 file that
+(`Content-Disposition: attachment; filename="cardout-<slug>-<date>.json"`): the `cardout-board` version 4 file that
 `cardout export` writes, holding only this workspace's repositories, with their `workspace` slug (none for the default
 workspace), rules and cards with their activity. Like the CLI's file, it has no token, session, secret, member, grant
 or installation. A member, a viewer and an agent token answer `forbidden`; someone who is not in the workspace
@@ -552,8 +552,10 @@ only (`read_only`). A body over 50 MiB answers `413 too_large`: import a larger 
 answers `not_found`.
 
 The answer, the preview of a dry run and the result of an import, is
-`{dryRun, added, replaced, refused, repos, cards}`: `added` and `replaced` list `{hash, name, cards, currentCards}`
-(the file's cards, and those a replaced repository holds now), `refused` the reasons a dry run would be refused (empty
+`{dryRun, added, replaced, refused, repos, cards}`: `added` and `replaced` list
+`{hash, name, url, cards, currentCards, review}` (the file's cards, and those a replaced repository holds now; `url` is
+the file's, `null` without one, and `review` the state the repository has once imported: `pending`, `approved` or
+`rejected`, whatever `review` the file carries), `refused` the reasons a dry run would be refused (empty
 once imported), and `repos` and `cards` what the workspace holds after the import. Each import but a dry run, refused
 or not, writes a `workspace.import` row to the workspace's audit log.
 

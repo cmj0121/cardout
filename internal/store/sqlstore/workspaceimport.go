@@ -25,10 +25,11 @@ type importRefusal struct {
 // ImportWorkspace reads a board file from r and imports its repositories into workspace,
 // whatever workspace the file names: ImportBoard's checks, plus a repository whose hash another
 // workspace holds is always refused, one already in workspace is refused unless opt replaces it
-// with Confirm naming workspace's slug, and the result must stay within workspace's plan. Any
-// refusal refuses the whole file. A dry run answers the preview, refusals included, and writes
-// nothing; any other import, refused or not, is recorded in workspace's audit log as the actor
-// AuditAs put in ctx. NotFound when ctx is scoped to another workspace.
+// with Confirm naming workspace's slug, and the result must stay within workspace's plan. The
+// review states in the file are ignored (importReviews). Any refusal refuses the whole file. A
+// dry run answers the preview, refusals included, and writes nothing; any other import, refused
+// or not, is recorded in workspace's audit log as the actor AuditAs put in ctx. NotFound when
+// ctx is scoped to another workspace.
 func (s *SQL) ImportWorkspace(ctx context.Context, workspace int64, r io.Reader, opt core.WorkspaceImport) (core.ImportPreview, error) {
 	if scoped, ok := store.WorkspaceOf(ctx); ok && scoped != workspace {
 		return core.ImportPreview{}, core.Errorf(core.NotFound, "workspace not found")
@@ -101,8 +102,11 @@ func (s *SQL) importWorkspace(ctx context.Context, workspace int64, b core.Board
 	if opt.DryRun {
 		var p core.ImportPreview
 		err := s.read(ctx, func(q querier) error {
-			var err error
-			p, _, _, err = s.planImport(ctx, q, workspace, b, opt)
+			reviews, err := s.importReviews(ctx, q, workspace, b, opt.Pending)
+			if err != nil {
+				return err
+			}
+			p, _, _, err = s.planImport(ctx, q, workspace, b, opt, reviews)
 			return err
 		})
 		return p, err
@@ -121,8 +125,11 @@ func (s *SQL) importWorkspace(ctx context.Context, workspace int64, b core.Board
 		}
 		var refused importRefusal
 		var replace []string
-		var err error
-		p, replace, refused, err = s.planImport(ctx, tx, workspace, b, opt)
+		reviews, err := s.importReviews(ctx, tx, workspace, b, opt.Pending)
+		if err != nil {
+			return err
+		}
+		p, replace, refused, err = s.planImport(ctx, tx, workspace, b, opt, reviews)
 		if err != nil {
 			return err
 		}
@@ -133,7 +140,7 @@ func (s *SQL) importWorkspace(ctx context.Context, workspace int64, b core.Board
 			}
 			return core.Errorf(code, "import refused: %s", strings.Join(refused.reasons, "; "))
 		}
-		if err := s.writeImport(ctx, tx, workspace, b, replace); err != nil {
+		if err := s.writeImport(ctx, tx, workspace, b, replace, reviews); err != nil {
 			return err
 		}
 		if _, err := s.settle(ctx, tx, workspace); err != nil {
@@ -157,7 +164,7 @@ func importDetail(outcome string, b core.BoardFile, p core.ImportPreview, opt co
 
 // planImport answers what b would add to and replace in workspace, every reason it is refused,
 // and the hashes to delete before it is written.
-func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b core.BoardFile, opt core.WorkspaceImport) (core.ImportPreview, []string, importRefusal, error) {
+func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b core.BoardFile, opt core.WorkspaceImport, reviews map[string]importedReview) (core.ImportPreview, []string, importRefusal, error) {
 	p := core.ImportPreview{DryRun: opt.DryRun, Added: []core.ImportedRepo{}, Replaced: []core.ImportedRepo{}, Refused: []string{}}
 	var refused importRefusal
 	var replace []string
@@ -177,7 +184,8 @@ func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b core
 	exists := false
 	replaced := map[string]bool{}
 	for _, r := range b.Repositories {
-		in := core.ImportedRepo{Hash: r.Hash, Name: r.Name, Cards: len(r.Cards)}
+		in := core.ImportedRepo{Hash: r.Hash, Name: r.Name, URL: r.URL, Cards: len(r.Cards),
+			Review: reviews[r.Hash].state, ReviewRequested: reviews[r.Hash].requested}
 		var owner int64
 		err := q.QueryRowContext(ctx, s.q("SELECT workspace_id, (SELECT COUNT(*) FROM cards WHERE repo = repos.hash) FROM repos WHERE hash = ?"),
 			r.Hash).Scan(&owner, &in.CurrentCards)
@@ -267,8 +275,9 @@ func (s *SQL) planImport(ctx context.Context, q querier, workspace int64, b core
 // linked to workspace each repository it writes needs re-linking. Unlike the operator's import,
 // it drops what the file cannot vouch for: each card's pick, whose token it does not carry, and
 // each card's GitHub issue link, which the issue sync would comment on and close. Rules that make
-// a repository public are written with a repo.visibility row naming the importer.
-func (s *SQL) writeImport(ctx context.Context, tx *sql.Tx, workspace int64, b core.BoardFile, replace []string) error {
+// a repository public are written with a repo.visibility row naming the importer. A repository
+// that reviews leaves closed comes in unread, as this server has not read it.
+func (s *SQL) writeImport(ctx context.Context, tx *sql.Tx, workspace int64, b core.BoardFile, replace []string, reviews map[string]importedReview) error {
 	public := map[string]bool{}
 	for _, hash := range replace {
 		var rules sql.NullString
@@ -286,7 +295,15 @@ func (s *SQL) writeImport(ctx context.Context, tx *sql.Tx, workspace int64, b co
 		return err
 	}
 	for _, r := range b.Repositories {
+		review := reviews[r.Hash]
+		r.Review = review.state
+		if r.Review != core.ReviewApproved {
+			r.ReadStatus, r.LastReadError, r.LastReadAt, r.LastCheckAt = core.ReadUnknown, nil, nil, nil
+		}
 		if err := s.insertRepo(ctx, tx, workspace, r); err != nil {
+			return err
+		}
+		if err := s.writeReview(ctx, tx, r.Hash, review); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET "+clearPick+
@@ -315,4 +332,64 @@ func (s *SQL) writeImport(ctx context.Context, tx *sql.Tx, workspace int64, b co
 		}
 	}
 	return nil
+}
+
+// importedReview is the review a workspace import gives a repository: its state, with who asked
+// and who decided when it keeps the one it had, or requested when the import asks for it now.
+type importedReview struct {
+	state                                            string
+	requestedBy, requestedAt, reviewedBy, reviewedAt sql.NullString
+	requested                                        bool
+}
+
+// importReviews answers the review each repository of b gets in workspace, by hash, from the one
+// it replaces there. With the URL it had it keeps its review. With another URL it is pending when
+// the import asks for it, and also when it was not approved. Without a URL there is nothing to
+// judge, so it starts approved, and one that was not approved keeps its review; UpdateRepo asks
+// when it gets a URL. So an import never opens a repository that stays under its hash, and never
+// keeps an approval for another URL.
+func (s *SQL) importReviews(ctx context.Context, q querier, workspace int64, b core.BoardFile, pending bool) (map[string]importedReview, error) {
+	type repo struct {
+		url    sql.NullString
+		review importedReview
+	}
+	held := map[string]repo{}
+	for _, r := range b.Repositories {
+		var h repo
+		err := q.QueryRowContext(ctx, s.q("SELECT url, review, review_requested_by, review_requested_at, reviewed_by, reviewed_at FROM repos WHERE hash = ? AND workspace_id = ?"),
+			r.Hash, workspace).Scan(&h.url, &h.review.state, &h.review.requestedBy, &h.review.requestedAt, &h.review.reviewedBy, &h.review.reviewedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		held[r.Hash] = h
+	}
+	out := make(map[string]importedReview, len(b.Repositories))
+	for _, r := range b.Repositories {
+		h, replaced := held[r.Hash]
+		closed := replaced && h.review.state != core.ReviewApproved
+		sameURL := replaced && h.url.Valid == (r.URL != nil) && (r.URL == nil || h.url.String == *r.URL)
+		switch {
+		case sameURL, closed && r.URL == nil:
+			out[r.Hash] = h.review
+		case r.URL != nil && (pending || closed):
+			out[r.Hash] = importedReview{state: core.ReviewPending, requested: true}
+		default:
+			out[r.Hash] = importedReview{state: core.ReviewApproved}
+		}
+	}
+	return out, nil
+}
+
+// writeReview stores who asked for repo hash's review and who decided it, asking now for one the
+// import requests; insertRepo has stored its state.
+func (s *SQL) writeReview(ctx context.Context, tx *sql.Tx, hash string, r importedReview) error {
+	if r.requested {
+		return s.requestReview(ctx, tx, hash)
+	}
+	_, err := tx.ExecContext(ctx, s.q("UPDATE repos SET review_requested_by = ?, review_requested_at = ?, reviewed_by = ?, reviewed_at = ? WHERE hash = ?"),
+		r.requestedBy, r.requestedAt, r.reviewedBy, r.reviewedAt, hash)
+	return err
 }

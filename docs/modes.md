@@ -1371,7 +1371,7 @@ replace, and the message does not say that another workspace holds it, let alone
 - **API.** `GET /api/v1/export` and `POST /api/v1/import`, or `/api/v1/w/<slug>/export` and
   `/api/v1/w/<slug>/import` for a workspace other than `default` (see [Export](api.md#export) and
   [Import](api.md#import)).
-- **The file.** The `cardout-board` version 3 file that `cardout export` writes, holding only this workspace's
+- **The file.** The `cardout-board` version 4 file that `cardout export` writes, holding only this workspace's
   repositories, their rules and their cards with their activity. It has no tokens, sessions or other secrets, and no
   members, grants or installations. A read-only workspace is still exported, so it can move.
 - **Dropped.** An import does not carry a card's pick, as the file has no pick token to release it with, nor its
@@ -1659,7 +1659,7 @@ The colors run `serve --mode ${CARDOUT_MODE:-standalone} --listen 0.0.0.0:8080 -
 or from `.env` (`.env.example` lists them), so `make up` stays in public mode unless `CARDOUT_MODE` is set. Set
 `CARDOUT_DEMO=true` for the smoke test above.
 
-`make export FILE=board.json` writes one `cardout-board` version 3 JSON file from the running color. The file has
+`make export FILE=board.json` writes one `cardout-board` version 4 JSON file from the running color. The file has
 repositories, cards (activity, rank and stored status) and rules. Each repository outside the default workspace has a
 `workspace` field with its workspace's slug; one in the default workspace has none. It has no tokens, sessions or
 other secrets, and no members, grants or installations, and it is created mode `0600`. `make import FILE=board.json`
@@ -1668,9 +1668,10 @@ workspace its `workspace` names, or to the default one. Import never creates a w
 database does not have is refused with `unknown workspace <slug>; create it first`, and nothing is written. A version
 2 file, from before workspaces, still imports into the default workspace, and so does a version 1 file, from before
 goal verification: an epic or story whose cards had all ended with one merged comes in `merged`. Neither may carry
-`workspace`. The numeric rules in the file must keep the ranges `.cardout.yaml` allows (for example
-`handleTimeMinutes` from 5 to 1440), `defaultBranch` must be `[A-Za-z0-9._/-]`, a card's `branch` must be
-`[A-Za-z0-9._/-]` without a leading `-` or `..`, its `pr` an http(s) URL, and its `rank` within ±2^52. These are
+`workspace`. A version 3 file, from before each repository's `review` state, still imports with its repositories
+approved; only version 4 may carry `review`. The numeric rules in the file must keep the ranges `.cardout.yaml`
+allows (for example `handleTimeMinutes` from 5 to 1440), `defaultBranch` must be `[A-Za-z0-9._/-]`, a card's `branch`
+must be `[A-Za-z0-9._/-]` without a leading `-` or `..`, its `pr` an http(s) URL, and its `rank` within ±2^52. These are
 looser than today's branch check, so a default branch such as `x..y` or a card branch such as `feature.lock` stored
 by an earlier release still imports. Import refuses when a repository hash is already there, or a URL is owned by a
 different hash in the same workspace, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace`
