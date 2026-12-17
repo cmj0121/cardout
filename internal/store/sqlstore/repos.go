@@ -176,13 +176,32 @@ func (s *SQL) mustRepo(ctx context.Context, q querier, hash string) error {
 		return err
 	}
 	if !ok {
-		// a workspace other than the default, or a grantee, answers a repo it cannot see as
-		// missing, the same for one that does not exist, one of another workspace and one not granted
-		limited := len(store.Grantees(ctx)) > 0
-		if id, scoped := store.WorkspaceOf(ctx); limited || (scoped && id != core.DefaultWorkspace) {
-			return core.Errorf(core.NotFound, "repository %s not found", hash)
-		}
-		return core.Errorf(core.Invalid, "unknown repository %s", hash)
+		return missingRepo(ctx, hash)
 	}
 	return nil
+}
+
+// approved is mustRepo, in the same one query, that also answers NotApproved for a repository
+// whose review is pending or rejected: no card is filed, queued or picked there.
+func (s *SQL) approved(ctx context.Context, q querier, repo string) error {
+	var review string
+	err := q.QueryRowContext(ctx, s.q("SELECT review FROM repos WHERE hash = ?"+repoScope(ctx, "")), repo).Scan(&review)
+	if errors.Is(err, sql.ErrNoRows) {
+		return missingRepo(ctx, repo)
+	}
+	if err != nil {
+		return err
+	}
+	return core.CheckReview(repo, review)
+}
+
+// missingRepo is the answer for a repository ctx cannot see.
+func missingRepo(ctx context.Context, hash string) error {
+	// a workspace other than the default, or a grantee, answers a repo it cannot see as
+	// missing, the same for one that does not exist, one of another workspace and one not granted
+	limited := len(store.Grantees(ctx)) > 0
+	if id, scoped := store.WorkspaceOf(ctx); limited || (scoped && id != core.DefaultWorkspace) {
+		return core.Errorf(core.NotFound, "repository %s not found", hash)
+	}
+	return core.Errorf(core.Invalid, "unknown repository %s", hash)
 }

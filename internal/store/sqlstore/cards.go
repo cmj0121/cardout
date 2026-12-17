@@ -118,7 +118,11 @@ func checkFilter(f core.CardFilter) error {
 
 // checkRepoFilter checks f's repository and then its statuses and types.
 func (s *SQL) checkRepoFilter(ctx context.Context, q querier, f core.CardFilter) error {
-	if err := s.mustRepo(ctx, q, f.Repo); err != nil {
+	check := s.mustRepo
+	if f.Approved {
+		check = s.approved
+	}
+	if err := check(ctx, q, f.Repo); err != nil {
 		return err
 	}
 	for _, v := range f.Status {

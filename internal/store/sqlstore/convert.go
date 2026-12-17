@@ -119,6 +119,9 @@ func (s *SQL) applyConversion(ctx context.Context, tx *sql.Tx, v *core.Conversio
 	c := v.Root
 	created := ""
 	if v.Wrap != "" {
+		if err := s.approved(ctx, tx, c.Repo); err != nil {
+			return "", err
+		}
 		if err := s.cardQuota(ctx, tx, c.Repo, 1); err != nil {
 			return "", err
 		}

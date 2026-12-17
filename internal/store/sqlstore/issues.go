@@ -34,7 +34,7 @@ func (s *SQL) ImportIssues(ctx context.Context, repo string, issues []core.NewIs
 	}
 	err := s.write(ctx, repo, func(tx *sql.Tx) error {
 		out = core.IssueImport{Imported: []core.Card{}}
-		if err := s.mustRepo(ctx, tx, repo); err != nil {
+		if err := s.approved(ctx, tx, repo); err != nil {
 			return err
 		}
 		linked, err := s.linkedIssues(ctx, tx, repo)

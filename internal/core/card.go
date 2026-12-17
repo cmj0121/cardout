@@ -91,6 +91,9 @@ type CardFilter struct {
 	// values follow from them (see Touched); a key that names no card of the repo is ignored.
 	Touched []string
 	Parent  string // "" = no filter; else only the direct children of this card key
+	// Approved answers NotApproved instead of the cards of a repository whose review is pending or
+	// rejected, for a caller that offers them as work.
+	Approved bool
 }
 
 // CardPage is one page of a card list in rank order; Next continues it after the last card,

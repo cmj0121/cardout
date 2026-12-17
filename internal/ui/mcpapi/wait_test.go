@@ -428,6 +428,75 @@ func TestMCPCardWaitWokenByTheServer(t *testing.T) {
 	}
 }
 
+// TestMCPCardWaitClosedRepo: card_wait offers no card of a repository that waits for a review,
+// named or not, and a call already waiting on it answers once it is approved.
+func TestMCPCardWaitClosedRepo(t *testing.T) {
+	mcpapi.FastWait(t)
+	ctx := context.Background()
+	human := core.Actor{Kind: "human", Name: "local"}
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	st := apptest.OpenStoreAt(t, path)
+	apptest.ExecAt(t, path, "INSERT INTO repos (hash, name, next_id) VALUES (?, 'legacy', 1)", apptest.RepoA)
+	open, err := st.CreateRepo(ctx, core.NewRepo{URL: "https://example.invalid/t/open"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := func(repo, typ string, parent *string) string {
+		t.Helper()
+		c, err := st.CreateCard(ctx, core.NewCard{Repo: repo, Type: typ, Subject: typ, AC: []string{"ok"}, Parent: parent}, human)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Key
+	}
+	task, empty, story := file(apptest.RepoA, "task", nil), file(apptest.RepoA, "epic", nil), file(apptest.RepoA, "story", nil)
+	beneath, other := file(apptest.RepoA, "task", &story), file(open.Hash, "task", nil)
+	for _, key := range []string{task, empty, beneath, other} {
+		if _, err := st.QueueCard(ctx, key, "", human); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apptest.ExecAt(t, path, "UPDATE cards SET status = 'merged' WHERE key = ?", beneath) // its story waits for a goal verification
+	url := "https://example.invalid/t/a"
+	if r, err := st.UpdateRepo(ctx, apptest.RepoA, core.RepoPatch{SetURL: true, URL: url, Pending: true}); err != nil || r.Review != core.ReviewPending {
+		t.Fatalf("UpdateRepo = %+v, %v, want pending", r, err)
+	}
+
+	srv := uitest.MCPServerOn(t, st)
+	wait := func(sess *mcp.ClientSession, seconds int, repos ...string) []string {
+		keys := []string{}
+		args := map[string]any{"repos": repos, "timeout_seconds": seconds, "goals": true, "plan": true}
+		for _, c := range uitest.Call[mcpapi.CardListOut](t, sess, "card_wait", args).Cards {
+			keys = append(keys, c.Key)
+		}
+		slices.Sort(keys)
+		return keys
+	}
+	sess := uitest.MCPSession(t, srv.URL)
+	for _, repos := range [][]string{{apptest.RepoA, open.Hash}, {}} {
+		if got := wait(sess, 1, repos...); !slices.Equal(got, []string{other}) {
+			t.Errorf("card_wait on %v = %v, want only %s", repos, got, other)
+		}
+	}
+	if got := wait(sess, 1, apptest.RepoA); len(got) != 0 {
+		t.Errorf("card_wait on a closed repository = %v, want none", got)
+	}
+	uitest.CallFail(t, sess, "card_pick", map[string]any{"agent": "bot", "key": task}, "not_approved")
+
+	approved := make(chan struct{})
+	go func() {
+		defer close(approved)
+		time.Sleep(100 * time.Millisecond)
+		apptest.ExecAt(t, path, "UPDATE repos SET review = 'approved' WHERE hash = ?", apptest.RepoA)
+	}()
+	want := []string{task, empty, story}
+	slices.Sort(want)
+	if got := wait(sess, 10, apptest.RepoA); !slices.Equal(got, want) {
+		t.Errorf("card_wait once approved = %v, want %v", got, want)
+	}
+	<-approved
+}
+
 func TestMCPCardWaitStop(t *testing.T) {
 	mcpapi.FastWait(t)
 	stop, stopNow := context.WithCancel(context.Background())

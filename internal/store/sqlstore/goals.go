@@ -243,6 +243,11 @@ func (s *SQL) unblockGoal(ctx context.Context, tx *sql.Tx, c core.Card, to, text
 	if err != nil {
 		return err
 	}
+	if stored == "queued" {
+		if err := s.approved(ctx, tx, c.Repo); err != nil {
+			return err
+		}
+	}
 	at := s.stamp()
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = ?, updated_at = ?, "+clearCause+", "+clearPick+" WHERE key = ?"), stored, at, c.Key); err != nil {
 		return err

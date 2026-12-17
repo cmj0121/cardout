@@ -124,6 +124,9 @@ func (s *SQL) PickCard(ctx context.Context, key string, model *string, by core.A
 		if err != nil {
 			return err
 		}
+		if err := s.approved(ctx, tx, c.Repo); err != nil {
+			return err
+		}
 		empty, err := s.isEmptyGoal(ctx, tx, c)
 		if err != nil {
 			return err
