@@ -244,6 +244,8 @@ func TestAdminRepos(t *testing.T) {
 		{"no such workspace", core.AdminQuery{Workspace: "nowhere"}, []string{}, 0},
 		{"unreadable", core.AdminQuery{Status: core.ReadUnreadable}, []string{linked.Hash}, 1},
 		{"unread", core.AdminQuery{Status: core.ReadUnknown}, []string{other.Hash}, 1},
+		{"by hash", core.AdminQuery{Repo: linked.Hash}, []string{linked.Hash}, 1},
+		{"by hash, elsewhere", core.AdminQuery{Repo: linked.Hash, Workspace: "acme"}, []string{}, 0},
 		{"without a URL", core.AdminQuery{Status: core.ReadNoURL}, []string{repoA}, 1},
 	} {
 		repos, total, err := s.AdminRepos(store.InWorkspace(ctx, acme), tc.q)

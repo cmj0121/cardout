@@ -113,7 +113,9 @@ blocked tasks and bugs in rank order, each with `key`, `subject`, and the `reaso
 `blocked` (`""` and `null` when none is recorded); `[]` when none is blocked.
 `session` returns `{"authEnabled": true, "user": {"login", "name", "avatarUrl", "admin"}}`, `user` being `null` when
 nobody is signed in, and `admin` telling whether they are a [CardOut admin](#cardout-admins), always `false` outside
-service mode. `github/repos` returns `{repos, nextPage}`: each repository's `fullName`, `url`, `private`, `description`,
+service mode. It adds `"repoReview": true` when a repository this person adds on the board, or gives its first URL,
+will wait for a CardOut admin's approval, and leaves it out otherwise. `github/repos` returns `{repos, nextPage}`:
+each repository's `fullName`, `url`, `private`, `description`,
 `pushedAt` and `imported` (its hash when it is already on the board, else `null`), and `nextPage` `null` on the last
 page. `github/import` takes 1 to 50 distinct names and returns `{results}`, one per name with `fullName`, `status`
 (`created`, `linked`, `exists` or `error`), `repo` and `message` (why it failed, else `null`).
@@ -479,8 +481,8 @@ nobody knows answers `not_found`.
 A repository is `{hash, name, url, workspace, readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated,
 review, reviewRequestedBy, reviewRequestedAt, reviewedBy, reviewedAt}`, as in [Repositories](#repositories), with
 `workspace` `default` for that one; the last four name who asked for the review and who decided it, and when, and are
-null when that never happened. `?review=` keeps the `pending`, `approved` or `rejected` ones, and `GET /admin/overview`
-counts the pending ones as `pendingRepos`. A workspace is its `GET /plan` body with
+null when that never happened. `?repo=<hash>` keeps that one alone, `?review=` the `pending`, `approved` or `rejected`
+ones, and `GET /admin/overview` counts the pending ones as `pendingRepos`. A workspace is its `GET /plan` body with
 `name`, `createdAt` and `owners`, their logins. A plan is `{name, maxRepos, maxMembers, maxCards, builtin, workspaces}`;
 a `PUT` of a plan that leaves a limit out removes it, so send back the ones listed.
 

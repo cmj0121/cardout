@@ -109,6 +109,7 @@ epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 tas
 以及最後一次移到 `blocked` 的 `reason` 與 `at`（沒有紀錄時為 `""` 與 `null`）；沒有 blocked card 時為 `[]`。
 `session` 回傳 `{"authEnabled": true, "user": {"login", "name", "avatarUrl", "admin"}}`，沒有人登入時 `user` 為 `null`；
 `admin` 表示他是不是 [CardOut 管理員](#cardout-管理員)，service 模式以外一律為 `false`。
+這個人在看板上新增儲存庫或首次加入網址後，若需等待 CardOut 管理員核准，會多回傳 `"repoReview": true`，否則不含此欄位。
 `github/repos` 回傳 `{repos, nextPage}`：每個儲存庫的 `fullName`、`url`、`private`、`description`、`pushedAt` 與
 `imported`（已在看板上時為它的 hash，否則為 `null`），最後一頁的 `nextPage` 為 `null`。`github/import` 接受 1 到 50
 個不重複的名稱，回傳 `{results}`，每個名稱一筆，含 `fullName`、`status`（`created`、`linked`、`exists` 或 `error`）、
@@ -428,7 +429,7 @@ GitHub user id。版本 18 之前建立、之後未再登入的帳號 `userId` �
 儲存庫為 `{hash, name, url, workspace, readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated,
 review, reviewRequestedBy, reviewRequestedAt, reviewedBy, reviewedAt}`，意義與
 [儲存庫](#儲存庫)相同，預設 workspace 的 `workspace` 為 `default`；最後四個欄位是誰要求審核、誰做出決定，以及各自的時間，
-未發生時為 null。`?review=` 只留下 `pending`、`approved` 或 `rejected` 的儲存庫，`GET /admin/overview` 以
+未發生時為 null。`?repo=<hash>` 只留下那一個，`?review=` 只留下 `pending`、`approved` 或 `rejected` 的儲存庫，`GET /admin/overview` 以
 `pendingRepos` 計算等待審核的數量。workspace 為它的 `GET /plan` 內容，加上 `name`、
 `createdAt` 與 `owners`（login）。方案為 `{name, maxRepos, maxMembers, maxCards, builtin, workspaces}`；`PUT` 方案時省略的
 限制會被移除，所以請把列出的限制一併送回。

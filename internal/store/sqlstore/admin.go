@@ -190,6 +190,9 @@ func (s *SQL) AdminRepos(ctx context.Context, in core.AdminQuery) ([]core.AdminR
 	default:
 		f.add("r.url IS NOT NULL AND r.read_status = ?", in.Status)
 	}
+	if in.Repo != "" {
+		f.add("r.hash = ?", in.Repo)
+	}
 	if in.Review != "" {
 		f.add("r.review = ?", in.Review)
 	}

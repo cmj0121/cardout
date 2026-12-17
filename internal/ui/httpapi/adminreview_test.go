@@ -46,6 +46,14 @@ func TestReviewRepoAPI(t *testing.T) {
 	if n, list := pending(); n != 1 || len(list) != 1 || list[0].Hash != r.Hash || core.Deref(list[0].URL) != url || list[0].Workspace != "acme" {
 		t.Fatalf("pending = %d, %+v", n, list)
 	}
+	// one repository is read by its hash, whatever it is called now
+	for q, want := range map[string]int{"?repo=" + r.Hash: 1, "?repo=0000000A": 0} {
+		rec := e.Board(t, e.Owner, "GET", "/api/v1/admin/repos"+q, "")
+		if got := uitest.Decode[struct{ Total int }](t, rec, http.StatusOK).Total; got != want {
+			t.Errorf("%s: total = %d, want %d", q, got, want)
+		}
+	}
+	uitest.WantError(t, e.Board(t, e.Owner, "GET", "/api/v1/admin/repos?repo=acme/wait", ""), http.StatusBadRequest, "invalid")
 
 	srv := httptest.NewUnstartedServer(nil)
 	srv.Config.Handler = e.Wrapped(t, srv.Listener.Addr().String())

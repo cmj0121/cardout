@@ -19,14 +19,16 @@ func NewRepoReview(admins *Admins) *RepoReview { return &RepoReview{admins: admi
 // unless it comes from the board session of a CardOut admin or with the server's own bearer token.
 // Any agent token's does, an admin's included, as an agent acts without its person looking on.
 func (r *RepoReview) Needs(c *gin.Context) bool {
-	if r == nil {
+	who, _ := reqctx.CallerOf(c)
+	return r.needs(who, reqctx.Cred(c))
+}
+
+// needs is Needs for a request of who authenticated by cred.
+func (r *RepoReview) needs(who reqctx.Caller, cred string) bool {
+	switch {
+	case r == nil || cred == reqctx.CredBearer:
 		return false
-	}
-	switch reqctx.Cred(c) {
-	case reqctx.CredBearer:
-		return false
-	case reqctx.CredSession:
-		who, _ := reqctx.CallerOf(c)
+	case cred == reqctx.CredSession:
 		return !r.admins.Is(who)
 	}
 	return true

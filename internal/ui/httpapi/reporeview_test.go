@@ -318,3 +318,28 @@ func TestRepoReviewApproved(t *testing.T) {
 	uitest.Decode[core.AdminRepo](t, decide(t, e.Tok, e.Owner, r.Hash, "approve", newURL), http.StatusOK)
 	uitest.WaitUntil(t, "the first read", func() bool { return e.stored(t, newURL).ReadStatus == core.ReadOK })
 }
+
+// TestSessionRepoReview: the session read says a repository will wait only to a person on the board
+// whose own would, and names the field for nobody else.
+func TestSessionRepoReview(t *testing.T) {
+	on, off := newReviewEnv(t, true), newReviewEnv(t, false)
+	_, agent := on.Mint(t, on.Hubot, "/api/v1/w/acme/tokens", `{"name":"ci","access":"write","allRepos":true}`)
+	const path = "/api/v1/session"
+	for _, tc := range []struct {
+		name string
+		rec  *httptest.ResponseRecorder
+		want string // the raw field, "" when it is left out
+	}{
+		{"member", on.Board(t, on.Hubot, "GET", path, ""), "true"},
+		{"admin", on.Board(t, on.Owner, "GET", path, ""), ""},
+		{"signed out", on.Board(t, nil, "GET", path, ""), ""},
+		{"static bearer", on.Bearer(t, uitest.SvcToken, "GET", path, ""), ""},
+		{"member's agent", on.Bearer(t, agent, "GET", path, ""), ""},
+		{"member, review off", off.Board(t, off.Hubot, "GET", path, ""), ""},
+	} {
+		got := uitest.Decode[map[string]json.RawMessage](t, tc.rec, http.StatusOK)
+		if string(got["repoReview"]) != tc.want {
+			t.Errorf("%s: session = %s, want repoReview %q", tc.name, tc.rec.Body, tc.want)
+		}
+	}
+}

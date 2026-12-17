@@ -194,7 +194,7 @@ func (a *api) signOutUser(c *gin.Context) {
 }
 
 // adminRepos lists the repositories of every workspace, or of ?workspace=, with ?status= as their
-// read status and ?review= as their review state.
+// read status and ?review= as their review state, or the one whose hash is ?repo=.
 func (a *api) adminRepos(c *gin.Context) {
 	q, err := adminQuery(c)
 	if err == nil {
@@ -205,6 +205,9 @@ func (a *api) adminRepos(c *gin.Context) {
 	}
 	if q.Workspace = c.Query("workspace"); err == nil && q.Workspace != "" && !core.ValidSlug(q.Workspace) {
 		err = reqctx.Invalid("workspace must be a workspace's slug")
+	}
+	if q.Repo = c.Query("repo"); err == nil && q.Repo != "" && !core.ValidHash(q.Repo) {
+		err = reqctx.Invalid("repo must be a repository's hash")
 	}
 	if err != nil {
 		a.fail(c, err)

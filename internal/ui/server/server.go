@@ -74,6 +74,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 		au.SelfServe(o.workspaces > 0 && st.MultiWorkspace())
 		au.AdmitAdmins(o.admins)
 		au.Alert(o.alerts)
+		au.Review(review)
 		au.RequireSession(o.requireSession && o.service == nil)
 		accounts = repocreds.NewAccountTokens(st, au.Refresh, logger, reqctx.Log)
 	}

@@ -22,6 +22,7 @@ type AdminQuery struct {
 	State     string // users: UserActive | UserDeactivated
 	Workspace string // repositories: the slug of the workspace owning them
 	Status    string // repositories: a read status
+	Repo      string // repositories: the hash of the only one
 	Review    string // repositories: ReviewPending | ReviewApproved | ReviewRejected
 	Limit     int    // DefaultAdminPage when 0 or less, MaxAdminPage at most
 	Offset    int
