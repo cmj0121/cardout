@@ -189,6 +189,10 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p core.RepoPatch) (co
 		if err != nil {
 			return err
 		}
+		// an import that replaces the repo takes the lock on hash too, so the URL stays this one
+		if p.CheckedURL != nil && core.Deref(cur.URL) != *p.CheckedURL {
+			return core.Errorf(core.Conflict, "the URL of repository %s changed while the credential was checked; try again", hash)
+		}
 		before := cur
 		if p.SetURL {
 			u, err := core.ParseRepoURL(p.URL)

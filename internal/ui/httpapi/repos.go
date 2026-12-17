@@ -200,6 +200,9 @@ func (a *api) updateRepo(c *gin.Context) {
 		a.fail(c, err)
 		return
 	}
+	if p.SetToken && p.Token != nil {
+		p.CheckedURL = new(core.Deref(cur.URL))
+	}
 	repo, err := a.st.UpdateRepo(ctx, hash, p)
 	if err == nil && (p.SetURL || p.SetToken) {
 		repo, err = a.mc.ReadNow(ctx, repo)

@@ -260,7 +260,7 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 	if ok && e.Code == core.Conflict {
 		existing, found, lerr := repoByURL(ctx, p.st, u.Canonical)
 		if lerr == nil && found && existing.TokenSource == core.TokenNone {
-			existing, lerr = p.st.UpdateRepo(ctx, existing.Hash, core.RepoPatch{SetTokenLogin: true, TokenLogin: login})
+			existing, lerr = p.st.UpdateRepo(ctx, existing.Hash, core.RepoPatch{SetTokenLogin: true, TokenLogin: login, CheckedURL: &u.Canonical})
 			if lerr == nil {
 				res.Status, res.Repo = "linked", &existing
 				return res
@@ -315,7 +315,7 @@ func (p *picker) linkLogin(c *gin.Context) {
 	if !p.signInReads(ctx, c, login, token, hash, u.Owner+"/"+u.Name) {
 		return
 	}
-	repo, err = p.st.UpdateRepo(ctx, hash, core.RepoPatch{SetTokenLogin: true, TokenLogin: login})
+	repo, err = p.st.UpdateRepo(ctx, hash, core.RepoPatch{SetTokenLogin: true, TokenLogin: login, CheckedURL: repo.URL})
 	if err != nil {
 		p.fail(c, err)
 		return

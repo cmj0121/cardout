@@ -616,6 +616,32 @@ func TestUpdateRepoPending(t *testing.T) {
 	}
 }
 
+// TestUpdateRepoCheckedURL: a patch whose credential was checked against a URL is a conflict, and
+// changes nothing, on a repository with another; without one it is taken whatever the URL.
+func TestUpdateRepoCheckedURL(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	const noURL = "C0FFEE01"
+	legacyRepo(t, s, noURL)
+	for i, tc := range []struct {
+		hash    string
+		checked *string
+		code    core.Code
+	}{
+		{repoA, nil, ""}, {repoA, new(testURL(repoA)), ""}, {repoA, new(testURL(repoB)), core.Conflict}, {repoA, new(""), core.Conflict},
+		{noURL, nil, ""}, {noURL, new(""), ""}, {noURL, new(testURL(noURL)), core.Conflict},
+	} {
+		name := fmt.Sprintf("patch %d", i)
+		_, err := s.UpdateRepo(ctx, tc.hash, core.RepoPatch{SetName: true, Name: name, CheckedURL: tc.checked})
+		if core.CodeOf(err) != tc.code || (tc.code == "" && err != nil) {
+			t.Errorf("%s = %v, want %q", name, err, tc.code)
+		}
+		if r, err := s.getRepo(ctx, s.db, tc.hash); err != nil || (r.Name == name) != (tc.code == "") {
+			t.Errorf("%s left the name %q, %v", name, r.Name, err)
+		}
+	}
+}
+
 // TestMigrationRepoReview runs migration 41 up, down and up again: the repositories from before it
 // are approved and keep their cards, and a state it does not know is refused.
 func TestMigrationRepoReview(t *testing.T) {

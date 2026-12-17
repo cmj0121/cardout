@@ -119,4 +119,8 @@ type RepoPatch struct {
 	// gives it its first URL; any other patch ignores it and keeps the state. A repo that is not
 	// approved turns ReviewPending with its first URL whatever Pending says.
 	Pending bool
+	// CheckedURL is the URL the repo had, "" for none, when the patch's credential was checked
+	// against it: another URL by now -> Conflict, as an import may have replaced the repo. nil =
+	// whatever URL it has.
+	CheckedURL *string
 }
