@@ -2123,6 +2123,38 @@ test("a base_closed card of a repository that is not approved keeps its stack wh
   }
 });
 
+test("a reply keeps its form and text when the repository and the card cannot be read", async () => {
+  const { uninstall } = installDom();
+  try {
+    const { api, calls, open, row, type } = replyPage([stackCard(1)]);
+    api.listRepos = async () => {
+      throw new Error("the server is away");
+    };
+    api.getCard = async (key) => {
+      calls.push({ op: "get", key });
+      throw new Error("still away");
+    };
+    const form = open("CO-AB12CD34-1");
+    type(form, "a long answer");
+    form.querySelector(".reply-send").click();
+    await tick();
+    await tick();
+    assert.deepEqual(
+      calls.map((c) => c.op),
+      ["get"],
+    );
+    const again = row("CO-AB12CD34-1").querySelector(".reply-form");
+    assert.equal(again.querySelector(".reply-text").value, "a long answer");
+    assert.equal(
+      again.querySelector(".reply-error").textContent,
+      "the server is away",
+    );
+    assert.equal(again.querySelector(".reply-send").disabled, false);
+  } finally {
+    uninstall();
+  }
+});
+
 test("a failed clear shows why, reads the card again and does not unblock", async () => {
   const { uninstall } = installDom();
   try {

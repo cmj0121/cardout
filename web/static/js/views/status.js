@@ -701,9 +701,11 @@ function wireReplies(
   };
   const fail = async (group, row, card, err, kept) => {
     const why = err?.message || String(err);
-    const fresh = await api.getCard(card.key).catch(() => null);
-    if (fresh?.status === "blocked")
-      return redraw(group, row, fresh, { ...kept, error: why });
+    // undefined: the card could not be read either, so nothing says it moved: the form stays
+    // with what was typed.
+    const fresh = await api.getCard(card.key).catch(() => undefined);
+    if (fresh === undefined || fresh?.status === "blocked")
+      return redraw(group, row, fresh ?? card, { ...kept, error: why });
     shut();
     row.querySelector(".unblock-button").disabled = true;
     row.append(h("p", { class: "reply-error", role: "alert" }, why));
