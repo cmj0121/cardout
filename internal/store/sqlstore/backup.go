@@ -12,8 +12,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pressly/goose/v3"
@@ -142,13 +144,8 @@ func latestSQLiteSchema() (int64, error) {
 	return src[len(src)-1].Version, nil
 }
 
-// Restore replaces the SQLite database cfg names with the backup at src; the caller holds the
-// leader lock, so no server writes it meanwhile. src is read once, into a copy beside the
-// database: that copy, the one put in place, must pass CheckBackup and not be newer than this
-// binary; an older one is migrated by the next serve. The database it replaces
-// is first backed up to <db>.pre-restore-<time>, whose path Restore returns ("" when there was
-// no database).
-func Restore(ctx context.Context, cfg Config, src string, now time.Time) (previous string, err error) {
+// stageRestore copies the backup at src beside the database cfg names and checks the copy.
+func stageRestore(ctx context.Context, cfg Config, src string) (tmpPath string, err error) {
 	if cfg.Driver != "sqlite" && cfg.Driver != "" {
 		return "", requireSQLite(cfg)
 	}
@@ -156,10 +153,10 @@ func Restore(ctx context.Context, cfg Config, src string, now time.Time) (previo
 	if err != nil {
 		return "", err
 	}
-	tmpPath := tmp.Name()
+	tmpPath = tmp.Name()
 	defer func() {
 		if err != nil {
-			_ = os.Remove(tmpPath)
+			_ = os.Remove(tmp.Name()) // a failed return clears tmpPath
 		}
 	}()
 	if err := copyFrom(tmp, src); err != nil {
@@ -184,10 +181,29 @@ func Restore(ctx context.Context, cfg Config, src string, now time.Time) (previo
 	if have > want {
 		return "", core.Errorf(core.Invalid, "the backup's schema is at version %d, newer than this binary knows (%d); restore it with a binary that matches", have, want)
 	}
+	return tmpPath, nil
+}
+
+// Restore replaces the SQLite database cfg names with the backup at src; the caller holds the
+// leader lock, so no server writes it meanwhile. src is read once, into a copy beside the
+// database: that copy, the one put in place, must pass CheckBackup and not be newer than this
+// binary; an older one is migrated by the next serve. The database it replaces
+// is first backed up to <db>.pre-restore-<time>, whose path Restore returns ("" when there was
+// no database).
+func Restore(ctx context.Context, cfg Config, src string, now time.Time) (previous string, err error) {
+	tmpPath, err := stageRestore(ctx, cfg, src)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmpPath)
+		}
+	}()
 	if _, err := os.Stat(cfg.DSN); err == nil {
 		previous = cfg.DSN + ".pre-restore-" + now.UTC().Format(snapshotLayout)
 		if err := Backup(ctx, cfg, previous); err != nil {
-			return "", fmt.Errorf("keep the current database: %w", err)
+			return "", fmt.Errorf("keep the current database: %w; nothing was replaced. Only if that database is damaged, --replace-damaged moves its files aside unread and restores over it", err)
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
@@ -202,6 +218,95 @@ func Restore(ctx context.Context, cfg Config, src string, now time.Time) (previo
 		return previous, err
 	}
 	return previous, nil
+}
+
+// RestoreUnread is Restore for a database that cannot be read: it never opens the one it replaces,
+// but moves its files as they are to <db>.pre-restore-<time>.damaged, and their -wal, -shm and
+// -journal under the same name. It returns the paths they are at now.
+func RestoreUnread(ctx context.Context, cfg Config, src string, now time.Time) (moved []string, err error) {
+	tmpPath, err := stageRestore(ctx, cfg, src)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	aside := cfg.DSN + ".pre-restore-" + now.UTC().Format(snapshotLayout) + ".damaged"
+	var moves []move
+	// The database goes last, and a stale -wal at a new name would be replayed into it.
+	for _, suffix := range []string{"-wal", "-shm", "-journal", ""} {
+		if _, err := os.Lstat(aside + suffix); err == nil {
+			return nil, core.Errorf(core.Invalid, "%s already exists", aside+suffix)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if _, err := os.Lstat(cfg.DSN + suffix); err == nil {
+			moves = append(moves, move{cfg.DSN + suffix, aside + suffix})
+			moved = append(moved, aside+suffix)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	if err := swap(append(moves, move{tmpPath, cfg.DSN})); err != nil {
+		return nil, err
+	}
+	return moved, nil
+}
+
+type move struct{ from, to string }
+
+// swap makes the moves in order, within one directory: the old files aside, then the restored one
+// into place. When a step fails it undoes the steps before it, last first, and stops at one it
+// cannot undo: a -wal put back beside another database would be replayed into it.
+func swap(moves []move) (err error) {
+	dir := filepath.Dir(moves[0].from)
+	done := 0
+	for _, m := range moves {
+		if done == len(moves)-1 {
+			// The old -wal must be gone from the disk before the restored file can be there.
+			if err = syncDir(dir); err != nil {
+				break
+			}
+		}
+		if err = os.Rename(m.from, m.to); err != nil {
+			break
+		}
+		done++
+	}
+	if err == nil {
+		err = syncDir(dir)
+	}
+	if err == nil {
+		return nil
+	}
+	for i, m := range slices.Backward(moves[:done]) {
+		if undoErr := os.Rename(m.to, m.from); undoErr != nil {
+			var where []string
+			for _, left := range moves[:i+1] {
+				where = append(where, fmt.Sprintf("%s is now at %s", left.from, left.to))
+			}
+			return fmt.Errorf("%w; putting the files back failed too: %w; %s", err, undoErr, strings.Join(where, ", "))
+		}
+	}
+	return errors.Join(fmt.Errorf("%w; the old files are back in place", err), syncDir(dir))
+}
+
+// syncDir makes the names in dir durable, where the platform can sync a directory.
+func syncDir(dir string) (err error) {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer closeInto(&err, f)
+	if err := f.Sync(); err != nil && !errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, syscall.EINVAL) {
+		return err
+	}
+	return nil
 }
 
 func copyFrom(dst *os.File, src string) (err error) {

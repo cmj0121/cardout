@@ -13,7 +13,7 @@ cat >"$work/stub/docker" <<'EOF'
 #!/bin/bash
 # Fake docker. State lives in $FAKE: running/<svc>, exists/<svc>,
 # health-fail/<svc>, never-ready/<svc>, interrupt-ready/<svc>, interrupt-stop/<svc>, interrupt-run,
-# interrupt-export, start-fail, snapshot-fail; every call is appended to $FAKE/log.
+# interrupt-export, start-fail, stop-fail, snapshot-fail; every call is appended to $FAKE/log.
 # The schema: schema holds its version, migrates/<svc> the version <svc> migrates it to when it
 # starts, binary/<svc> the only version <svc> is ready on; version-fail and down-fail fail
 # migrate version and migrate down-to.
@@ -78,6 +78,7 @@ up)
 	done
 	;;
 stop)
+	[ -e "$FAKE/stop-fail" ] && exit 1
 	for a in "$@"; do
 		rm -f "$FAKE/running/$a"
 		if [ -e "$FAKE/interrupt-stop/$a" ]; then interrupt; fi
@@ -444,6 +445,45 @@ run_cmd restore "$board" || fail "exit $?: $(cat "$FAKE/out")"
 logged "run --rm --no-deps --pull never -T cardout-blue restore --file -" || fail "restore not run"
 before "stop -t 20 cardout-blue cardout-green" "cardout-blue restore --file -" || fail "restore ran with the server up"
 running cardout-blue || fail "cardout-blue was not started again"
+
+grep -q -- "--replace-damaged" "$FAKE/log" && fail "--replace-damaged passed unasked"
+grep -q "kept in the volume as cardout.db.pre-restore-<time>$" "$FAKE/out" || fail "kept copy not named: $(cat "$FAKE/out")"
+
+setup restore-damaged proxy cardout-blue
+run_cmd restore "$board" 1 || fail "exit $?: $(cat "$FAKE/out")"
+before "stop -t 20 cardout-blue cardout-green" "cardout-blue restore --file - --replace-damaged" || fail "restore ran with the server up"
+grep -q "cardout.db.pre-restore-<time>.damaged" "$FAKE/out" || fail "moved files not named: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue was not started again"
+
+grep -q "was not running" "$FAKE/out" && fail "a running CardOut called not running"
+
+setup restore-damaged-not-running proxy
+run_cmd restore "$board" 1 || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "^restored " "$FAKE/out" || fail "restored not printed: $(cat "$FAKE/out")"
+grep -q "CardOut was not running; run make up to start it" "$FAKE/out" || fail "no make up hint: $(cat "$FAKE/out")"
+
+setup restore-damaged-stop-fails proxy cardout-blue
+touch "$FAKE/stop-fail"
+run_cmd restore "$board" 1 && fail "restore succeeded with the server up"
+grep -q "could not stop CardOut" "$FAKE/out" || fail "failed stop not named: $(cat "$FAKE/out")"
+grep -q "stays stopped" "$FAKE/out" && fail "CardOut called stopped: $(cat "$FAKE/out")"
+logged "restore --file -" && fail "restore ran with the server up"
+
+setup restore-damaged-make proxy cardout-blue
+cp "$src/Makefile" "$repo/deploy/Makefile"
+env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" \
+	make -C "$repo/deploy" restore FILE="$board" REPLACE_DAMAGED=1 >"$FAKE/out" 2>&1 || fail "exit $?: $(cat "$FAKE/out")"
+logged "cardout-blue restore --file - --replace-damaged" || fail "REPLACE_DAMAGED=1 not passed on"
+
+setup restore-damaged-interrupted proxy cardout-blue
+touch "$FAKE/interrupt-run"
+run_cmd restore "$board" 1 && fail "restore succeeded"
+running cardout-blue && fail "cardout-blue was started, perhaps on no database"
+grep -q "run it again before make up" "$FAKE/out" || fail "no hint to run it again: $(cat "$FAKE/out")"
+
+setup restore-damaged-value proxy cardout-blue
+run_cmd restore "$board" yes && fail "REPLACE_DAMAGED=yes accepted"
+logged "stop" && fail "a wrong REPLACE_DAMAGED stopped the server"
 
 setup restore-interrupted proxy cardout-blue
 touch "$FAKE/interrupt-run"

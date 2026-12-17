@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/lexer"
+	"github.com/goccy/go-yaml/token"
 	"golang.org/x/text/language"
 )
 
@@ -37,6 +39,16 @@ type Rules struct {
 
 // MaxRulesText is the largest .cardout.yaml accepted, in bytes.
 const MaxRulesText = 64 << 10
+
+// Bounds on what .cardout.yaml may make the YAML library do. Its cost grows with the square of the
+// nesting depth, of a long key's children and of some runs of characters (see checkScan), and
+// doubles with each level of aliases. A file that sets every key stays far below them.
+const (
+	maxRulesTokens  = 500 // keys, values and punctuation; comments are free
+	maxRulesAliases = 10
+	maxRulesBlank   = 100      // blank lines in a row
+	maxRulesRescan  = 16 << 20 // bytes the lexer reads again; see checkScan
+)
 
 // Sources of a rules sync.
 const (
@@ -161,14 +173,111 @@ func ParseRules(text []byte) (yamlHash, name string, r Rules, err error) {
 	return f.apply()
 }
 
-// parseFile decodes rules text strictly and checks its size and version.
+// errBadYAML answers text the YAML library panics on; the panic itself is not the author's to read.
+var errBadYAML = Errorf(Invalid, "bad rules: the YAML cannot be read; look for a tag (!name), anchor (&name) or alias (*name) without a value")
+
+// callYAML runs call, which must only call the YAML library, and turns a panic in it into errBadYAML:
+// the library dereferences nil on some malformed text, such as a list that is only a tag.
+func callYAML(call func()) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = errBadYAML
+		}
+	}()
+	call()
+	return nil
+}
+
+// checkScan rejects text that is expensive for the lexer, which reads some text again and again:
+// the rest of the run at each <, the rest of the line at each tab in double quotes, and a block
+// scalar at each blank line that ends it. It counts them wherever they are, as only the lexer
+// knows the context; everything else the lexer reads once. Text that is not UTF-8 is refused too:
+// each bad byte grows to a three-byte replacement character whenever the lexer copies it.
+func checkScan(text []byte) error {
+	if !utf8.Valid(text) {
+		return Errorf(Invalid, "rules are not valid UTF-8 text; save the file as UTF-8")
+	}
+	blank, line, run, rescan := -1, 0, 0, 0 // the last line break ends no blank line
+	for i := len(text) - 1; i >= 0; i-- {
+		c := text[i]
+		if c == '\n' || c == '\r' {
+			line, run = 0, 0
+			if c == '\r' && i+1 < len(text) && text[i+1] == '\n' {
+				continue // one line break with the \n
+			}
+			if blank++; blank > maxRulesBlank {
+				return Errorf(Invalid, "rules have more than %d blank lines in a row; remove them", maxRulesBlank)
+			}
+			continue
+		}
+		line++
+		if c != ' ' && c != '\t' {
+			blank = -1
+		}
+		if c == '\t' {
+			rescan += line
+		}
+		if c != '<' {
+			run = 0
+			continue
+		}
+		run++
+		rescan += run
+	}
+	if rescan > maxRulesRescan {
+		return Errorf(Invalid, "rules have too many tabs or < characters on long lines; use shorter lines, or spaces for tabs")
+	}
+	return nil
+}
+
+// checkCost rejects text that is expensive to parse. It counts the library's own tokens, so brackets
+// inside strings, block scalars and comments do not matter.
+func checkCost(text []byte) error {
+	if err := checkScan(text); err != nil {
+		return err
+	}
+	var all token.Tokens
+	if err := callYAML(func() { all = lexer.Tokenize(string(text)) }); err != nil {
+		return err
+	}
+	tokens, aliases := 0, 0
+	for _, tk := range all {
+		switch tk.Type {
+		case token.CommentType:
+			continue
+		case token.AliasType:
+			aliases++
+		}
+		tokens++
+	}
+	if tokens > maxRulesTokens {
+		return Errorf(Invalid, "rules have %d YAML tokens (keys, values and punctuation), the limit is %d; remove nested or repeated data", tokens, maxRulesTokens)
+	}
+	if aliases > maxRulesAliases {
+		return Errorf(Invalid, "rules have %d YAML aliases (*name), the limit is %d; write the values out", aliases, maxRulesAliases)
+	}
+	return nil
+}
+
+// parseFile decodes rules text strictly and checks its size, cost and version.
 func parseFile(text []byte) (rulesFile, error) {
 	if len(text) > MaxRulesText {
 		return rulesFile{}, Errorf(Invalid, "rules are %d bytes, the limit is %d", len(text), MaxRulesText)
 	}
+	if err := checkCost(text); err != nil {
+		return rulesFile{}, err
+	}
 	var f rulesFile
-	if err := yaml.UnmarshalWithOptions(text, &f, yaml.Strict()); err != nil {
-		return rulesFile{}, Errorf(Invalid, "bad rules: %s", yaml.FormatError(err, false, false))
+	var bad string
+	if err := callYAML(func() {
+		if err := yaml.UnmarshalWithOptions(text, &f, yaml.Strict()); err != nil {
+			bad = yaml.FormatError(err, false, false)
+		}
+	}); err != nil {
+		return rulesFile{}, err
+	}
+	if bad != "" {
+		return rulesFile{}, Errorf(Invalid, "bad rules: %s", bad)
 	}
 	if f.Version == nil || *f.Version != 1 {
 		return rulesFile{}, Errorf(Invalid, "rules version must be 1")

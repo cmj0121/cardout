@@ -1004,6 +1004,17 @@ cardout snapshot --dir snapshots --keep 5    # timestamped backup, the newest 5 
   `<db>.pre-restore-<time>`, removes that database's `-wal` and `-shm` files, and moves the backup into place.
   `--file -` reads the backup from stdin. A backup at an older table version is upgraded by the next
   `cardout serve`. To undo a restore, restore the `.pre-restore-` file the same way.
+- `cardout restore --file <path> --replace-damaged` is for a damaged SQLite database, which plain `restore` cannot back
+  up and so refuses to replace. Restore a healthy database without it, which keeps a checked backup. The flag checks the
+  backup and takes the leader lock in the same way, but never opens the old database: it moves its files to
+  `<db>.pre-restore-<time>.damaged`, with any `-wal`, `-shm` and `-journal` under the same name, and logs the paths.
+  Keep them together; `sqlite3`'s `.recover` may still read rows from them. A step that fails is undone. If the command
+  is killed midway, the database may be missing, or in place without its `-wal`: run the same command again before you
+  start the server, as `cardout serve` would create an empty database or run on an incomplete one. The old files can then
+  have two different `.damaged` times. SQLite ignores a `-wal` whose name does not match, without an error, so before you
+  open the old database or run `.recover`, rename its `-wal`, `-shm` and `-journal` to the main file's name plus the
+  suffix. If `<db>` is a symlink, the link is moved and the files it points to stay where they are. PostgreSQL refuses
+  the flag as it refuses `restore`.
 - `cardout snapshot` writes `cardout-<UTC time>.db` into `--dir` (default `snapshots`, beside the database; created
   `0700`) and removes all but the newest `--keep` (default 5) there. Without a database yet it does nothing.
 
@@ -1022,6 +1033,11 @@ make restore FILE=cardout-backup.db    # stops the colors, restores, starts the 
 snapshot, copy it out of the volume first, for example
 `deploy/compose.sh dc run --rm --no-deps -T --entrypoint cat cardout-blue /data/snapshots/<name>.db > snapshot.db`, then
 `make restore FILE=snapshot.db`.
+
+When the database in the volume is damaged, `make restore FILE=cardout-backup.db REPLACE_DAMAGED=1` passes
+`--replace-damaged`, and the old files stay in the volume as `cardout.db.pre-restore-<time>.damaged`. If it fails or is
+interrupted, the colors stay stopped: run it again before `make up`. When no color was running, as when it kept
+restarting on the damaged database, none is started afterwards; the output says so, and `make up` starts it.
 
 **PostgreSQL.** Use PostgreSQL's own tools; `cardout backup`, `restore` and `snapshot` refuse a `postgres` driver.
 `pg_dump` takes a consistent copy while the server runs:

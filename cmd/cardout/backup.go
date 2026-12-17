@@ -57,6 +57,8 @@ func (c *BackupCmd) Run(logger zerolog.Logger) (err error) {
 // RestoreCmd replaces the SQLite database with a backup; serve must be stopped.
 type RestoreCmd struct {
 	File string `required:"" help:"Backup to restore, or - for stdin. It must pass PRAGMA integrity_check and hold a CardOut schema no newer than this binary; an older one is migrated when serve starts."`
+
+	ReplaceDamaged bool `help:"Only for a SQLite database that restore cannot back up because it is damaged: move its files unread to <db>.pre-restore-<time>.damaged, with any -wal, -shm and -journal beside it, and restore. If the command is killed midway, the database may be missing, or in place without its -wal: run the same command again before serve, which would create an empty one or run on an incomplete one."`
 }
 
 func (c *RestoreCmd) Run(logger zerolog.Logger) (err error) {
@@ -87,6 +89,14 @@ func (c *RestoreCmd) Run(logger zerolog.Logger) (err error) {
 		if err := writeFile(src, os.Stdin); err != nil {
 			return err
 		}
+	}
+	if c.ReplaceDamaged {
+		moved, err := sqlstore.RestoreUnread(ctx, cfg, src, time.Now())
+		if err != nil {
+			return err
+		}
+		logger.Warn().Str("file", c.File).Strs("moved", moved).Msg("database restored; the files it replaced, if any, were not read or checked, only moved to the paths in moved")
+		return nil
 	}
 	previous, err := sqlstore.Restore(ctx, cfg, src, time.Now())
 	if err != nil {

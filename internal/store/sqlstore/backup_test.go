@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -271,6 +272,159 @@ func TestRestoreWithoutADatabase(t *testing.T) {
 	if fi, err := os.Stat(cfg.DSN); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("restored mode = %v, %v", fi, err)
 	}
+	openConfig(t, cfg)
+}
+
+// oldFiles writes files, by suffix, as the database in a new directory, and returns it with a
+// good backup to restore over it.
+func oldFiles(t *testing.T, files map[string][]byte) (cfg Config, backup string) {
+	t.Helper()
+	b := newBackupBoard(t)
+	backup = filepath.Join(t.TempDir(), "backup.db")
+	if err := Backup(context.Background(), b.cfg, backup); err != nil {
+		t.Fatal(err)
+	}
+	cfg = Config{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "cardout.db")}
+	for suffix, data := range files {
+		if err := os.WriteFile(cfg.DSN+suffix, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return cfg, backup
+}
+
+// wantFiles checks the directory of path holds exactly files, by suffix of path.
+func wantFiles(t *testing.T, path string, files map[string][]byte) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(entries) != len(files) {
+		t.Errorf("files = %v, %v, want %d", entries, err, len(files))
+	}
+	for suffix, want := range files {
+		if got, err := os.ReadFile(path + suffix); err != nil || !bytes.Equal(got, want) {
+			t.Errorf("%s = %d bytes, %v, want the %d it had", path+suffix, len(got), err, len(want))
+		}
+	}
+}
+
+func TestRestoreUnreadMovesTheFilesAsTheyAre(t *testing.T) {
+	b := newBackupBoard(t)
+	live := func(suffix string) []byte {
+		data, err := os.ReadFile(b.cfg.DSN + suffix)
+		if err != nil || len(data) == 0 {
+			t.Fatalf("read %q: %d bytes, %v", suffix, len(data), err)
+		}
+		return data
+	}
+	wal, shm := live("-wal"), live("-shm")
+	if _, err := b.s.db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		t.Fatal(err)
+	}
+	pages := live("")
+	for i := 4096; i < len(pages); i++ {
+		pages[i] ^= 0x5a
+	}
+	junk := []byte(strings.Repeat("not a database ", 1000))
+	now := time.Date(2026, 12, 7, 1, 2, 3, 0, time.UTC)
+	const aside = ".pre-restore-20261207T010203.000Z.damaged"
+	for name, files := range map[string]map[string][]byte{
+		"not SQLite":          {"": junk},
+		"damaged pages":       {"": pages},
+		"with its -wal":       {"": pages, "-wal": wal, "-shm": shm},
+		"with a -journal":     {"": junk, "-journal": junk},
+		"stray -wal, no main": {"-wal": wal},
+		"no database":         {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, backup := oldFiles(t, files)
+			want := map[string][]byte{}
+			var err error
+			if want[""], err = os.ReadFile(backup); err != nil {
+				t.Fatal(err)
+			}
+			for suffix, data := range files {
+				want[aside+suffix] = data
+			}
+			moved, err := RestoreUnread(context.Background(), cfg, backup, now)
+			if err != nil || len(moved) != len(files) {
+				t.Fatalf("RestoreUnread = %v, %v", moved, err)
+			}
+			for _, path := range moved {
+				if _, ok := files[strings.TrimPrefix(path, cfg.DSN+aside)]; !ok {
+					t.Errorf("moved names %s", path)
+				}
+			}
+			wantFiles(t, cfg.DSN, want)
+			cards, err := openConfig(t, cfg).ListCards(context.Background(), core.CardFilter{Repo: repoA})
+			if err != nil || len(cards) != 1 {
+				t.Fatalf("cards = %+v, %v", cards, err)
+			}
+		})
+	}
+}
+
+func TestRestoreOverADamagedDatabaseNamesTheFlag(t *testing.T) {
+	files := map[string][]byte{"": []byte(strings.Repeat("not a database ", 1000))}
+	cfg, backup := oldFiles(t, files)
+	if _, err := Restore(context.Background(), cfg, backup, time.Now()); err == nil || !strings.Contains(err.Error(), "--replace-damaged") {
+		t.Fatalf("Restore = %v, want it to name --replace-damaged", err)
+	}
+	wantFiles(t, cfg.DSN, files)
+}
+
+func TestRestoreUnreadRefusals(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now()
+	junk := []byte("not a database")
+	// a -wal at the new name would join the database moved there, even when there is none to move
+	taken := ".pre-restore-" + now.UTC().Format(snapshotLayout) + ".damaged-wal"
+	files := map[string][]byte{"": junk, taken: []byte("keep")}
+	cfg, backup := oldFiles(t, files)
+	_, err := RestoreUnread(ctx, cfg, backup, now)
+	wantCode(t, err, core.Invalid)
+	wantFiles(t, cfg.DSN, files)
+
+	if _, err := RestoreUnread(ctx, cfg, cfg.DSN, now.Add(time.Second)); err == nil {
+		t.Error("restored a file that is not a database")
+	}
+	wantFiles(t, cfg.DSN, files)
+
+	_, err = RestoreUnread(ctx, Config{Driver: "postgres", DSN: "postgres://x"}, backup, now)
+	wantCode(t, err, core.Invalid)
+}
+
+func TestSwapUndoesAFailedMove(t *testing.T) {
+	old := map[string][]byte{"": []byte("main"), "-wal": []byte("wal")}
+	cfg, _ := oldFiles(t, old)
+	aside := []move{{cfg.DSN + "-wal", cfg.DSN + ".old-wal"}, {cfg.DSN, cfg.DSN + ".old"}}
+	if err := swap(append(aside, move{cfg.DSN + ".none", cfg.DSN})); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("swap = %v, want not-exist", err)
+	}
+	wantFiles(t, cfg.DSN, old)
+
+	// two moves to one name: once the second is undone, nothing is left there to undo the first
+	err := swap([]move{{cfg.DSN + "-wal", cfg.DSN + ".old"}, aside[1], {cfg.DSN + ".none", cfg.DSN}})
+	if err == nil || !strings.HasSuffix(err.Error(), "; "+cfg.DSN+"-wal is now at "+cfg.DSN+".old") {
+		t.Fatalf("swap that cannot be undone = %v, want it to say where the -wal is, and only that", err)
+	}
+}
+
+// A symlinked database is replaced as Restore does: the link goes, what it points to stays.
+func TestRestoreUnreadMovesALinkNotItsTarget(t *testing.T) {
+	old := map[string][]byte{"": []byte("main"), "-wal": []byte("wal")}
+	target, backup := oldFiles(t, old)
+	cfg := Config{Driver: "sqlite", DSN: filepath.Join(t.TempDir(), "link.db")}
+	if err := os.Symlink(target.DSN, cfg.DSN); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	moved, err := RestoreUnread(context.Background(), cfg, backup, time.Now())
+	if err != nil || len(moved) != 1 {
+		t.Fatalf("RestoreUnread = %v, %v", moved, err)
+	}
+	if to, err := os.Readlink(moved[0]); err != nil || to != target.DSN {
+		t.Errorf("moved link points to %q, %v", to, err)
+	}
+	wantFiles(t, target.DSN, old)
 	openConfig(t, cfg)
 }
 

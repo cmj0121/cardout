@@ -319,3 +319,23 @@ func TestMergeRulesMaxReviewRounds(t *testing.T) {
 		t.Fatalf("ParseDefaults = %v", err)
 	}
 }
+
+// The YAML library panics on these; every entry point must answer invalid without the panic's text.
+func TestParseRulesLibraryPanic(t *testing.T) {
+	for _, text := range []string{
+		"version: 1\nverify: !x\nhandle_time: 30m\n",
+		"version: 1\nverify: !!seq ",
+		"version: 1\nverify: !!str ---\n",
+	} {
+		_, _, _, rulesErr := ParseRules([]byte(text))
+		_, _, _, _, fileErr := MergeRules(nil, []byte(text))
+		_, _, _, _, homeErr := MergeRules([]byte(text), nil)
+		for entry, err := range map[string]error{
+			"ParseRules": rulesErr, "ParseDefaults": ParseDefaults([]byte(text)), "MergeRules file": fileErr, "MergeRules defaults": homeErr,
+		} {
+			if CodeOf(err) != Invalid || !strings.Contains(err.Error(), "tag (!name)") || strings.Contains(err.Error(), "nil pointer") {
+				t.Errorf("%s(%q) = %v, want invalid saying what to look for", entry, text, err)
+			}
+		}
+	}
+}

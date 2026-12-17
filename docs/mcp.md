@@ -185,9 +185,11 @@ when it turns public or private).
 `rules_yaml`) over each other key by key: maps merge, a list replaces the whole list, and a repository file with
 `inherit: false` takes no defaults. It keeps them for the repository's merge checks until the next `repo_sync`; a
 sync without `defaults_yaml` clears them, so an older skill gets exactly the answer it always did. An invalid file is
-refused with `invalid: defaults_yaml (...): <key> ...` and changes nothing. With `defaults_yaml` sent, the answer also
-carries `sources`: for each key such as `agents.parallel`, where its value comes from, `built-in`, `home` or `repo`.
-See [Home defaults](repo-rules.md#home-defaults).
+refused with `invalid: defaults_yaml (...): <key> ...` and changes nothing. Stored defaults that a newer server no
+longer accepts fail any other sync that would use them (one whose repository file does not set `inherit: false`) with
+`invalid`, until an owner's or admin's `repo_sync` replaces them, or clears them by sending none. With `defaults_yaml`
+sent, the answer also carries `sources`: for each key such as `agents.parallel`, where its value comes from, `built-in`,
+`home` or `repo`. See [Home defaults](repo-rules.md#home-defaults).
 
 `rules` carries every rule in force, `language` among them: the language tag agents write card text and comments
 in (`agents.language`, such as `zh-TW`), or `""` when the repository sets none. See

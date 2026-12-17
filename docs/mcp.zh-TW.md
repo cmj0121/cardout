@@ -166,7 +166,9 @@ agent 送來的規則（`rules_yaml` 或 `defaults_yaml`）不會讓儲存庫變
 內建預設、`defaults_yaml`、儲存庫的檔案（或 `rules_yaml`）逐 key 覆寫：map 逐層合併，清單整個取代；儲存庫檔案寫
 `inherit: false` 時不使用這些預設。伺服器會保存它們，供該儲存庫的 merge check 使用，直到下一次 `repo_sync`；沒帶
 `defaults_yaml` 的 sync 會清除它們，因此舊版 skill 得到的回應與以前完全相同。無效的檔案會以
-`invalid: defaults_yaml (...): <key> ...` 拒絕，且不改變任何東西。有送 `defaults_yaml` 時，回應另帶 `sources`：每個 key
+`invalid: defaults_yaml (...): <key> ...` 拒絕，且不改變任何東西。已存的預設若不再被新版伺服器接受，
+其他會用到它們的 sync（儲存庫檔案沒有寫 `inherit: false`）都會回 `invalid`，直到 owner 或 admin 的 `repo_sync`
+以新的內容取代，或不帶 `defaults_yaml` 將其清除。有送 `defaults_yaml` 時，回應另帶 `sources`：每個 key
 （例如 `agents.parallel`）的值來自 `built-in`、`home` 或 `repo`。請見[Home 全域預設](repo-rules.zh-TW.md#home-全域預設)。
 
 `rules` 帶有所有生效中的規則，其中包括 `language`：agent 撰寫 card 內容與留言所用的語言標籤（`agents.language`，

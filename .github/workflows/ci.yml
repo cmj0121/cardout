@@ -43,7 +43,7 @@ jobs:
     services:
       postgres:
         # Dependabot does not bump this; keep in sync with e2e below, stress.yml and deploy/compose.yaml.
-        image: postgres:19.0-alpine3.24@sha256:49d9f0e13889c07cc04f112a627f3a8804eaf61a01048f646de94e54eca54a04
+        image: postgres:19.0-alpine3.24@sha256:aa5f1dbf672ed8bedc75f350272ce9614808adb0891aeed17ddcc7178b210cb4
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: cardout_test
@@ -76,7 +76,7 @@ jobs:
       postgres:
         # An empty image skips the service on the sqlite run. Dependabot does not bump this;
         # keep in sync with test-pg above and deploy/compose.yaml.
-        image: ${{ matrix.db == 'postgres' && 'postgres:19.0-alpine3.24@sha256:49d9f0e13889c07cc04f112a627f3a8804eaf61a01048f646de94e54eca54a04' || '' }}
+        image: ${{ matrix.db == 'postgres' && 'postgres:19.0-alpine3.24@sha256:aa5f1dbf672ed8bedc75f350272ce9614808adb0891aeed17ddcc7178b210cb4' || '' }}
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
