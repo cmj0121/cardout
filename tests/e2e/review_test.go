@@ -158,6 +158,7 @@ func startReview(t *testing.T) *reviewBoard {
 	bearer := kit.RandomHex(32)
 	env := slices.Concat([]string{
 		"CARDOUT_REPO_REVIEW=1",
+		"CARDOUT_ADMINS=" + reviewAdmin,
 		"CARDOUT_GITHUB_URL=" + hubSrv.URL,
 		"CARDOUT_GITHUB_API_URL=" + hubSrv.URL,
 		"CARDOUT_GITHUB_CLIENT_ID=cardout-e2e",

@@ -120,10 +120,11 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		return errors.New("GitHub sign-in on an https:// --public-url needs --trusted-proxy (or " + trustedProxyEnv +
 			"): cardout serves no TLS, so the TLS proxy in front must be trusted for Secure cookies and the sign-in origin")
 	}
-	perUser, err := workspacesPerUser()
+	perUser, err := workspacesPerUser(service)
 	if err != nil {
 		return err
 	}
+	logRegistration(logger, perUser, review)
 	limits, err := rateLimits()
 	if err != nil {
 		return err
