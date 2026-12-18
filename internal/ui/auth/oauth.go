@@ -35,7 +35,9 @@ const (
 	oauthCodeTTL  = 5 * time.Minute
 	oauthTokenTTL = 30 * 24 * time.Hour
 	oauthCodeCap  = 256
-	oauthFormMax  = 16 << 10
+	// oauthCodesPerUser is how many unused codes one member holds at a time.
+	oauthCodesPerUser = 8
+	oauthFormMax      = 16 << 10
 )
 
 // oauthGrant is what an authorization code stands for until it is traded: the client, the member

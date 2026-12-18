@@ -120,13 +120,13 @@ func TestOAuthTokenName(t *testing.T) {
 	}
 }
 
-// TestOAuthCodeCap: the codes kept are capped, the oldest going first, and an expired one goes
-// when the next is added.
+// TestOAuthCodeCap: the codes kept are capped across members, and an expired one goes when the
+// next is added.
 func TestOAuthCodeCap(t *testing.T) {
 	o := &oauthServer{codes: map[string]oauthGrant{}}
 	base := time.Now()
 	for i := range oauthCodeCap + 5 {
-		o.addCode(fmt.Sprint(i), oauthGrant{at: base.Add(time.Duration(i) * time.Millisecond)})
+		o.addCode(fmt.Sprint(i), oauthGrant{user: int64(i + 1), at: base.Add(time.Duration(i) * time.Millisecond)})
 	}
 	if len(o.codes) != oauthCodeCap {
 		t.Fatalf("codes = %d, want %d", len(o.codes), oauthCodeCap)
@@ -137,9 +137,62 @@ func TestOAuthCodeCap(t *testing.T) {
 	if _, ok := o.codes[codeID(fmt.Sprint(oauthCodeCap+4))]; !ok {
 		t.Fatal("newest code dropped")
 	}
-	o.addCode("late", oauthGrant{at: base.Add(oauthCodeTTL + time.Hour)})
+	o.addCode("late", oauthGrant{user: 1, at: base.Add(oauthCodeTTL + time.Hour)})
 	if len(o.codes) != 1 {
 		t.Fatalf("expired codes kept: %d", len(o.codes))
+	}
+}
+
+// TestOAuthCodePerUser: a member holds at most oauthCodesPerUser codes; past it their own oldest
+// goes, and another member's code outlives 1000 of theirs.
+func TestOAuthCodePerUser(t *testing.T) {
+	o := &oauthServer{codes: map[string]oauthGrant{}}
+	base := time.Now()
+	SetNow(t, func() time.Time { return base.Add(time.Minute) })
+	o.addCode("victim", oauthGrant{user: 7, at: base})
+	for i := range 1000 {
+		o.addCode(fmt.Sprint(i), oauthGrant{user: 9, at: base.Add(time.Duration(i+1) * time.Millisecond)})
+	}
+	if len(o.codes) != oauthCodesPerUser+1 {
+		t.Fatalf("codes = %d, want %d", len(o.codes), oauthCodesPerUser+1)
+	}
+	for i := range 1000 {
+		if _, ok := o.codes[codeID(fmt.Sprint(i))]; ok != (i >= 1000-oauthCodesPerUser) {
+			t.Fatalf("the flooding member's code %d kept = %v", i, ok)
+		}
+	}
+	if g, ok := o.takeCode("victim"); !ok || g.user != 7 {
+		t.Fatal("another member's code was evicted")
+	}
+}
+
+// TestOAuthCodeCapDropsFromTheLargestHolder: at the cap, the member holding the most codes loses
+// their oldest, not a member holding one.
+func TestOAuthCodeCapDropsFromTheLargestHolder(t *testing.T) {
+	o := &oauthServer{codes: map[string]oauthGrant{}}
+	base := time.Now()
+	for i := range oauthCodeCap - oauthCodesPerUser {
+		o.addCode(fmt.Sprint("single", i), oauthGrant{user: int64(100 + i), at: base})
+	}
+	for i := range oauthCodesPerUser {
+		o.addCode(fmt.Sprint("many", i), oauthGrant{user: 9, at: base.Add(time.Duration(i+1) * time.Second)})
+	}
+	o.addCode("new", oauthGrant{user: 8, at: base.Add(time.Minute)})
+	if len(o.codes) != oauthCodeCap {
+		t.Fatalf("codes = %d, want %d", len(o.codes), oauthCodeCap)
+	}
+	if _, ok := o.codes[codeID("many0")]; ok {
+		t.Fatal("the largest holder's oldest code kept")
+	}
+	for i := range oauthCodeCap - oauthCodesPerUser {
+		if _, ok := o.codes[codeID(fmt.Sprint("single", i))]; !ok {
+			t.Fatalf("the only code of member %d dropped", 100+i)
+		}
+	}
+	for _, kept := range []string{"many1", "new"} {
+		if _, ok := o.codes[codeID(kept)]; !ok {
+			t.Fatalf("code %s dropped", kept)
+		}
 	}
 }
 

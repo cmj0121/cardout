@@ -24,13 +24,14 @@ import (
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 )
 
-// installNow is the clock of pending installs; a pending install lives installTTL and at most
-// installCap are kept, as for a pending sign-in.
+// installNow is the clock of pending installs; a pending install lives installTTL, at most
+// installCap are kept and at most installsPerUser of one person.
 var installNow = time.Now
 
 const (
-	installTTL = 10 * time.Minute
-	installCap = 256
+	installTTL      = 10 * time.Minute
+	installCap      = 256
+	installsPerUser = 8
 )
 
 // appSetupPath is the GitHub App's setup URL: GitHub sends the browser there after an install.
@@ -53,6 +54,7 @@ type installer struct {
 type pendingInstall struct {
 	state     string
 	session   string // hex SHA-256 of the session cookie
+	user      int64  // the GitHub user who started it
 	workspace int64
 	slug      string // the workspace's route slug: "" for the default one
 	at        int64  // Unix seconds, from installNow
@@ -161,7 +163,7 @@ func (in *installer) start(c *gin.Context) {
 	if !in.configured(c) {
 		return
 	}
-	_, cookie, ok := in.manager(c)
+	sess, cookie, ok := in.manager(c)
 	if !ok {
 		return
 	}
@@ -177,23 +179,40 @@ func (in *installer) start(c *gin.Context) {
 	_, _ = rand.Read(b) // crypto/rand.Read never returns an error
 	state := hex.EncodeToString(b)
 	ws, _ := store.WorkspaceOf(c.Request.Context())
-	in.addPending(pendingInstall{state: state, session: digest(cookie), workspace: ws, slug: routeSlug(c), at: installNow().Unix()})
+	in.addPending(pendingInstall{state: state, session: digest(cookie), user: sess.UserID, workspace: ws, slug: routeSlug(c), at: installNow().Unix()})
 	c.JSON(http.StatusOK, gin.H{"url": "https://github.com/apps/" + url.PathEscape(slug) + "/installations/new?state=" + state})
 }
 
+// addPending keeps p, after dropping the expired installs. A person holding installsPerUser
+// installs loses their own oldest; past installCap installs the person holding the most loses
+// their oldest, so nobody's flood drops the install of a person holding fewer.
 func (in *installer) addPending(p pendingInstall) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	var oldest string
+	held := map[int64]int{}
+	oldest := map[int64]string{} // user -> the key of their oldest install
 	for k, q := range in.pending {
 		if p.at-q.at >= int64(installTTL.Seconds()) {
 			delete(in.pending, k)
-		} else if oldest == "" || q.at < in.pending[oldest].at {
-			oldest = k
+			continue
+		}
+		held[q.user]++
+		if cur, ok := oldest[q.user]; !ok || q.at < in.pending[cur].at {
+			oldest[q.user] = k
 		}
 	}
-	if len(in.pending) >= installCap {
-		delete(in.pending, oldest)
+	switch {
+	case held[p.user] >= installsPerUser:
+		delete(in.pending, oldest[p.user])
+	case len(in.pending) >= installCap:
+		var most int64
+		found := false
+		for u, n := range held {
+			if !found || n > held[most] || n == held[most] && in.pending[oldest[u]].at < in.pending[oldest[most]].at {
+				most, found = u, true
+			}
+		}
+		delete(in.pending, oldest[most])
 	}
 	in.pending[digest(p.state)] = p
 }

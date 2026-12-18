@@ -360,3 +360,26 @@ func TestInstallationReportsClientID(t *testing.T) {
 		t.Fatalf("status = %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// TestInstallationStartPerPerson: a person who starts install after install, in any session,
+// keeps installsPerUser of them and no more.
+func TestInstallationStartPerPerson(t *testing.T) {
+	e := newInstallEnv(t)
+	states := []string{e.start(t, "/api/v1")}
+	for range httpapi.InstallsPerUser + 2 {
+		states = append(states, e.start(t, "/api/v1", e.SignIn(t)))
+	}
+	live := 0
+	for _, state := range states {
+		loc := e.Do(t, uitest.Req{Path: httpapi.AppSetupPath + "?installation_id=7&setup_action=install&state=" + state}).Header().Get("Location")
+		if strings.Contains(loc, "state="+state) {
+			live++
+		}
+	}
+	if live != httpapi.InstallsPerUser {
+		t.Fatalf("live installs of one person = %d, want %d", live, httpapi.InstallsPerUser)
+	}
+	if loc := e.Do(t, uitest.Req{Path: httpapi.AppSetupPath + "?installation_id=7&state=" + states[len(states)-1]}).Header().Get("Location"); strings.Contains(loc, "appError") {
+		t.Fatalf("setup of the newest install = %s", loc)
+	}
+}
