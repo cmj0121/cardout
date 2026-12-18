@@ -166,10 +166,14 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		ev.Int64("app_id", app.id).Bool("sign_in", authCfg != nil).
 			Msg("GitHub App enabled; workspaces link an installation from the board, which needs GitHub sign-in")
 	}
+	scope, err := githubScope()
+	if err != nil {
+		return err
+	}
 	if authCfg != nil {
-		authCfg.Endpoint = signIn
+		authCfg.Endpoint, authCfg.RepoScope = signIn, scope
 		opts = append(opts, server.WithAuth(*authCfg))
-		logger.Info().Str("callback", authCfg.CallbackURL).Bool("require_session", mustSession).Msg("GitHub sign-in enabled")
+		logger.Info().Str("callback", authCfg.CallbackURL).Str("scope", scope).Bool("require_session", mustSession).Msg("GitHub sign-in enabled")
 	}
 	if review {
 		opts = append(opts, server.WithRepoReview())

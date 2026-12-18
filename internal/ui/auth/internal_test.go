@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -207,6 +208,25 @@ func TestLogSafe(t *testing.T) {
 	} {
 		if got := logSafe(in); got != want {
 			t.Errorf("logSafe(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The authorize URL asks GitHub for the repository scope the configuration names, repo when it
+// names none, beside the two that read the profile.
+func TestAuthorizeScope(t *testing.T) {
+	for repoScope, want := range map[string]string{
+		"":            "repo read:user user:email",
+		"repo":        "repo read:user user:email",
+		"public_repo": "public_repo read:user user:email",
+	} {
+		au := NewSignIn(Config{CallbackURL: "http://127.0.0.1:8080/auth/github/callback", RepoScope: repoScope}, nil, nil, zerolog.Nop())
+		u, err := url.Parse(au.cfg.AuthCodeURL("state"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := u.Query().Get("scope"); got != want {
+			t.Errorf("RepoScope %q: authorize scope = %q, want %q", repoScope, got, want)
 		}
 	}
 }
