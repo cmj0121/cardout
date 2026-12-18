@@ -40,6 +40,9 @@ type Config struct {
 	CallbackURL string
 	// Endpoint is GitHub's OAuth endpoint; zero uses github.com.
 	Endpoint oauth2.Endpoint
+	// RepoScope is the repository scope sign-in asks GitHub for, repo or public_repo; empty is repo.
+	// With public_repo a sign-in token reaches no private repository.
+	RepoScope string
 }
 
 const (
@@ -107,13 +110,17 @@ func NewSignIn(cfg Config, api gitsrc.GitHubAPI, st store.Store, logger zerolog.
 	if ep.AuthURL == "" {
 		ep = github.Endpoint
 	}
+	repoScope := cfg.RepoScope
+	if repoScope == "" {
+		repoScope = "repo"
+	}
 	return &SignIn{
 		cfg: oauth2.Config{
 			ClientID:     cfg.ClientID,
 			ClientSecret: cfg.ClientSecret,
 			Endpoint:     ep,
 			RedirectURL:  cfg.CallbackURL,
-			Scopes:       []string{"repo", "read:user", "user:email"},
+			Scopes:       []string{repoScope, "read:user", "user:email"},
 		},
 		origin:  origin(u.Scheme, u.Host),
 		api:     api,
