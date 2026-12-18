@@ -150,9 +150,10 @@ func (s *SQL) AdminUser(ctx context.Context, user int64) (core.UserDetail, error
 		if out.User, err = s.user(ctx, q, user); err != nil {
 			return err
 		}
-		// another owner who is deactivated too looks after nothing, so they do not count
+		// another owner who is deactivated too looks after nothing, so they do not count, nor
+		// does an owner row without a user id, which nobody holds
 		err = eachRow(ctx, q, s.q("SELECT w.slug, w.name, m.role, m.role = 'owner' AND NOT EXISTS (SELECT 1 FROM members o "+
-			"WHERE o.workspace_id = m.workspace_id AND o.role = 'owner' AND (o.user_id IS NULL OR (o.user_id <> m.user_id AND NOT "+deactivated("o.user_id")+"))) "+
+			"WHERE o.workspace_id = m.workspace_id AND o.role = 'owner' AND o.user_id <> m.user_id AND NOT "+deactivated("o.user_id")+") "+
 			"FROM members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.slug"+s.d.collate()), func(scan func(...any) error) error {
 			var w core.UserWorkspace
 			err := scan(&w.Slug, &w.Name, &w.Role, &w.SoleOwner)

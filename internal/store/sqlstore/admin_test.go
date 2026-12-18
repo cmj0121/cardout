@@ -153,6 +153,10 @@ func TestAdminUser(t *testing.T) {
 		return u
 	}
 	borrowing := []core.BorrowingRepo{{Hash: inDefault.Hash, Name: inDefault.Name, Workspace: "default"}, {Hash: inAcme.Hash, Name: inAcme.Name, Workspace: "acme"}}
+	// an owner row without a user id is held by nobody: octo is still acme's sole owner
+	if _, err := s.db.Exec(s.q("INSERT INTO members (workspace_id, login, role) VALUES (?, 'ghost', 'owner')"), acme); err != nil {
+		t.Fatal(err)
+	}
 	u := read(octo)
 	if u.UserID != octo || u.Sessions != 1 || !slices.Equal(u.Borrowing, borrowing) {
 		t.Fatalf("octo = %+v", u)
@@ -165,6 +169,9 @@ func TestAdminUser(t *testing.T) {
 		return a.Slug == b.Slug && a.Role == b.Role && a.SoleOwner == b.SoleOwner && a.Name != ""
 	}) {
 		t.Fatalf("octo's workspaces = %+v, want %+v", u.Workspaces, want)
+	}
+	if _, err := s.db.Exec(s.q("DELETE FROM members WHERE workspace_id = ? AND user_id IS NULL"), acme); err != nil {
+		t.Fatal(err)
 	}
 
 	if _, err := s.DeactivateUser(ctx, octo); err != nil {

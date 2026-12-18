@@ -32,8 +32,8 @@ type Workspaces interface {
 
 // Members is who belongs to a workspace and in which role.
 type Members interface {
-	// MemberOf counts the workspaces user is a member of; a row kept from before user ids
-	// counts for login.
+	// MemberOf counts the workspaces user is a member of, by user id alone: a row without one
+	// counts for nobody, whatever login it shows.
 	MemberOf(ctx context.Context, user int64, login string) (int, error)
 	// ListMembers returns workspace's members, owners first, then by login.
 	ListMembers(ctx context.Context, workspace int64) ([]core.Member, error)
