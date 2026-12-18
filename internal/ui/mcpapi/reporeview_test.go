@@ -1,10 +1,13 @@
 package mcpapi_test
 
 import (
+	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
@@ -87,5 +90,24 @@ func TestRegisterReview(t *testing.T) {
 				t.Errorf("alerts = %q, want %q", got, tc.alert)
 			}
 		})
+	}
+}
+
+// TestRegisterDescribesPending: repo_register's description says its answer can be pending, so an
+// agent knows why nothing is read or queued yet.
+func TestRegisterDescribesPending(t *testing.T) {
+	sess := uitest.MCPSession(t, uitest.MCPServer(t).URL)
+	res, err := sess.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(res.Tools, func(tool *mcp.Tool) bool { return tool.Name == "repo_register" })
+	if i < 0 {
+		t.Fatal("no repo_register tool")
+	}
+	for _, want := range []string{`review "pending"`, "CardOut admin"} {
+		if !strings.Contains(res.Tools[i].Description, want) {
+			t.Errorf("repo_register description %q lacks %s", res.Tools[i].Description, want)
+		}
 	}
 }

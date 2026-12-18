@@ -83,7 +83,7 @@ type repoIn struct {
 func (m *mcpTools) repoTools(s *mcp.Server) {
 	st := m.st
 
-	addTool(s, m, "repo_register", "Register a repository on the board by its git URL; the server generates its hash and reads its rules.",
+	addTool(s, m, "repo_register", "Register a repository on the board by its git URL; the server generates its hash and reads its rules. An answer with review \"pending\" means the repository waits for a CardOut admin: nothing is read from it and no card is filed, queued or picked in it until it is approved.",
 		func(ctx context.Context, in repoRegisterIn) (core.Repo, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
