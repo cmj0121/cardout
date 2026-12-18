@@ -113,7 +113,8 @@ epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 tas
 `github/repos` 回傳 `{repos, nextPage}`：每個儲存庫的 `fullName`、`url`、`private`、`description`、`pushedAt` 與
 `imported`（已在看板上時為它的 hash，否則為 `null`），最後一頁的 `nextPage` 為 `null`。`github/import` 接受 1 到 50
 個不重複的名稱，回傳 `{results}`，每個名稱一筆，含 `fullName`、`status`（`created`、`linked`、`exists` 或 `error`）、
-`repo` 與 `message`（失敗原因，否則為 `null`）。
+`repo` 與 `message`（失敗原因，否則為 `null`）。伺服器[審核新的儲存庫](#儲存庫)時，`created` 的儲存庫會以 `review`
+為 `pending` 回傳，核准之前不會被讀取。
 
 ### 建立提議的 card
 
@@ -214,7 +215,7 @@ MCP client 無法匯入：沒有開啟 GitHub 登入時回傳 `not_found`，沒�
 它以儲存庫的 token 讀取，即儲存庫自己的 token，或從 GitHub 登入借用的 token；兩者都沒有時回傳 `conflict`，
 GitHub 拒絕或無法連線時回傳 `unavailable`（502），都附上白話的 `message`，且不建立任何 card。
 它回傳 `{"imported": [cards], "skipped": n}`，`skipped` 是該儲存庫已有 card 連結的 issue 數，
-所以再匯入一次只會建立新的 issue。
+所以再匯入一次只會建立新的 issue。尚未[核准](#儲存庫)的儲存庫會在詢問 GitHub 之前就回 `not_approved`。
 
 每張 card 都帶有 `issue`：從 issue 建立的 card 為 `{"number": 12, "url": "https://github.com/owner/repo/issues/12"}`，
 其他為 `null`。MCP 的 `card_get` 與 `card_wait` 回傳同一個欄位，實作該 card 的 agent 會在 commit 與 pull request
@@ -239,6 +240,8 @@ card 不會發出任何 GitHub 請求。
 權限。失敗（沒有 token、被拒絕、rate limit、GitHub 無法連線）不會讓 card 的寫入失敗：同步會在一分鐘後重試，
 每次等待加倍，最長一小時；在某次重試成功之前，card 的 `issue` 會帶有
 `"sync": {"error": "…", "attempts": n, "nextAt": "…"}`，同步正常時則沒有 `sync`。看板會在 **GitHub issue** 下顯示它。
+在尚未[核准](#儲存庫)的儲存庫中，同步則是等待：不送出任何東西、不記錄失敗，也沒有 `sync`；CardOut 管理員核准儲存庫後，
+等待中的內容才會送出。
 若伺服器在 GitHub 已接受寫入、但尚未記錄之前當掉，該筆事件可能會再寫一次。留言或關閉理由送出前，會在可能 mention 他人或連結 issue 的 `@`、`#` 與 `GH-`
 後插入 zero-width joiner，寫入者名稱也放在任何反引號都無法提早結束的 code span 中，所以 card 內容不會以 repo 的
 token 或 App 身分通知任何人。
@@ -263,9 +266,22 @@ merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規�
 為 `none`，儲存庫不帶 token 讀取，且這個連結可以被取代。`review` 表示 CardOut 管理員是否已核准這個儲存庫：`pending`、
 `approved` 或 `rejected`；從未審核過的儲存庫為 `approved`。
 
+在審核新儲存庫的伺服器上（`CARDOUT_REPO_REVIEW=1`，見[審核新的儲存庫](modes.zh-TW.md#審核新的儲存庫)），`POST /repos`
+回 `201`，`review` 為 `pending`、`readStatus` 為 `unknown`：儲存庫未經讀取就儲存，所以伺服器讀不到的 URL 要到核准之後
+才看得出來。帶 CardOut 管理員的看板 session 或伺服器自己的 bearer token 的 request 不必審核；帶 agent token 的一律要。
+為儲存庫加上第一個 `url` 的 `PATCH /repos/:hash` 也以同樣方式回傳 `pending`。`pending` 或 `rejected` 的儲存庫是關閉的：
+會讀取它的 remote，或會新增、排入佇列、認領它的 card 的每個路由都回 `not_approved`（423），也就是
+`POST /repos/:hash/refresh`、issue 匯入、`POST /repos/:hash/cards`、`POST /cards/:key/tree`、會建立 card 的
+`convert`（把 card 包進一張新 card 的轉換）、`queue`，以及到 `queued` 的 `unblock`。讀取儲存庫與它的 card、留言、
+關閉 card、不建立 card 的 `convert`、`unqueue`、改名與刪除仍然可用。CardOut 管理員以
+[管理員路由](#cardout-管理員)開放它。
+
 `link-login` 需要看板的 session（沒有時回 `401`，GitHub 登入未開啟時回 `404`），會把沒有 token 的 `github.com`
 儲存庫連結到登入的帳號，與匯入相同。它會先用該帳號的 token 讀一次儲存庫：讀不到時回 `invalid`，儲存庫已有自己的 token
-時回 `conflict`，那個 token 永遠不會被取代；已連結到另一個未停用的帳號時也回 `conflict`。之後重新讀取儲存庫並回傳它。匯入已在看板上、且沒有 token 的儲存庫時，
+時回 `conflict`，那個 token 永遠不會被取代；已連結到另一個未停用的帳號時也回 `conflict`。之後重新讀取儲存庫並回傳它。
+檢查憑證期間儲存庫的 URL 若有變動（例如同時有 workspace 匯入取代了它），它也回 `conflict`，設定 `token` 的
+`PATCH /repos/:hash` 亦同：不會儲存任何東西，請再試一次。對尚未核准的儲存庫，伺服器不檢查就儲存 `token`，`link-login`
+則仍會以成員自己的 GitHub 登入詢問 GitHub 該帳號是否看得到儲存庫；兩者都不會讀取儲存庫本身。匯入已在看板上、且沒有 token 的儲存庫時，
 也會以同樣方式連結，狀態為 `linked`。
 
 `PATCH /repos/:hash` 帶 `name` 只改儲存庫在看板上的名稱；hash 與 card key 不變。名稱會去掉前後空白，最多 200
@@ -434,8 +450,9 @@ review, reviewRequestedBy, reviewRequestedAt, reviewedBy, reviewedAt}`，意義�
 `createdAt` 與 `owners`（login）。方案為 `{name, maxRepos, maxMembers, maxCards, builtin, workspaces}`；`PUT` 方案時省略的
 限制會被移除，所以請把列出的限制一併送回。
 
-`approve` 與 `reject` 回傳該儲存庫。決定只針對管理員看到的 URL：沒有 `url` 時回 `invalid`，儲存庫現在的 URL 不同或
-沒有 URL 時回 `conflict`，不存在的儲存庫回 `not_found`。被拒絕的儲存庫之後仍可核准，但拒絕已核准的儲存庫回 `conflict`。
+`approve` 與 `reject` 回傳該儲存庫。決定只針對管理員看到的 URL，核准也只涵蓋那一個 URL：沒有 `url` 時回 `invalid`，
+儲存庫現在的 URL 不同或沒有 URL 時（例如被 workspace 匯入取代之後）回 `conflict`，不存在的儲存庫回 `not_found`。
+收到 `conflict` 後，請以 `GET /admin/repos?repo=<hash>` 重新讀取儲存庫，再依它現在的樣子決定。被拒絕的儲存庫之後仍可核准，但拒絕已核准的儲存庫回 `conflict`。
 已是該狀態時不做任何變更，也不會再寫入紀錄。核准後會在背景開始第一次讀取。唯讀的 workspace 也能審核。
 
 `GET /admin/alerts` 列出已開啟的[通知管道](modes.zh-TW.md#通知)，沒有開啟任何管道時為 `[]`，絕不含它們的設定值。
@@ -477,14 +494,16 @@ detail}], next}`，由新到舊，最多 `?limit=` 筆（1 到 200，預設 50�
 第 4 版檔案，只含這個 workspace 的 repo（帶 `workspace` slug，預設 workspace 不帶）、規則與 card 及其 activity。與 CLI
 的檔案一樣，不含任何 token、session、secret、member、grant 或 installation。member、viewer 與 agent token 回
 `forbidden`；不在該 workspace 的人回 `not_found`。唯讀的 workspace 仍可匯出。每次匯出都在 workspace 的稽核紀錄寫一筆
-`workspace.export`，記錄誰、何時，以及檔案含多少 repo 與 card。
+`workspace.export`，記錄誰、何時，以及檔案含多少 repo 與 card。`pending` 或 `rejected` 的 repo 會以 `review` 帶著這個
+狀態；已核准的沒有這個欄位。
 
 ### 匯入
 
 `POST /import`（或 `POST /w/:slug/import`）讓 workspace 的 owner 與 admin 把 `cardout-board` 檔案（例如另一台伺服器
 的匯出）匯入這個 workspace；request body 就是檔案本身，上限 50 MiB。不論檔案寫的 `workspace` 是什麼，每個 repo 都匯入
 這個 workspace，hash 與 card 保持不變。檔案不含 token，所以 workspace 沒有 GitHub App installation 時，匯入新增或取代的
-每個 repo 都帶 `needsRelink`，直到伺服器第一次讀取成功為止。query 參數：
+每個 repo 都帶 `needsRelink`，直到伺服器第一次讀取成功為止。檔案中的 `review` 會被忽略：每個 repo 的狀態由伺服器自己
+決定（見[審核新的儲存庫](modes.zh-TW.md#審核新的儲存庫)），並寫在下面的回應中。query 參數：
 
 - `dry_run=true`：只回傳下面的預覽，不寫入任何資料。
 - `on_conflict=refuse`（預設）或 `replace`：`replace` 會先刪除這個 workspace 中與檔案 hash 相同的 repo 及其 card，再匯入

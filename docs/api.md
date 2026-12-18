@@ -118,7 +118,8 @@ will wait for a CardOut admin's approval, and leaves it out otherwise. `github/r
 each repository's `fullName`, `url`, `private`, `description`,
 `pushedAt` and `imported` (its hash when it is already on the board, else `null`), and `nextPage` `null` on the last
 page. `github/import` takes 1 to 50 distinct names and returns `{results}`, one per name with `fullName`, `status`
-(`created`, `linked`, `exists` or `error`), `repo` and `message` (why it failed, else `null`).
+(`created`, `linked`, `exists` or `error`), `repo` and `message` (why it failed, else `null`). Where new repositories
+are [reviewed](#repositories), a `created` one comes back with `review` `pending` and is not read until its approval.
 
 ### Filing proposed cards
 
@@ -229,7 +230,8 @@ sign-in it answers `not_found`, without a session `unauthorized`, and for a repo
 answers `conflict`, and when GitHub refuses or cannot be reached `unavailable` (502), each with a plain-language
 `message` and no card filed. It returns
 `{"imported": [cards], "skipped": n}`, where `skipped` counts the issues a card of the repository already links to,
-so importing again files only the new ones.
+so importing again files only the new ones. A repository that is not [approved](#repositories) answers
+`not_approved` before GitHub is asked.
 
 Every card carries `issue`: `{"number": 12, "url": "https://github.com/owner/repo/issues/12"}` for a card filed from
 an issue, `null` otherwise. MCP's `card_get` and `card_wait` return the same field, and an agent working the card
@@ -254,6 +256,8 @@ The sync writes with the repository's token, its own or the one it borrows from 
 write access to issues. A failure (no token, refused, rate limit, GitHub down) never fails the card write: the sync
 tries again after a minute, doubling the wait up to an hour, and the card's `issue` carries
 `"sync": {"error": "…", "attempts": n, "nextAt": "…"}` until a try succeeds; `sync` is absent while it is healthy.
+In a repository that is not [approved](#repositories) the sync waits instead: nothing is sent, no failure is recorded
+and `sync` stays absent, and what waited goes out once a CardOut admin approves the repository.
 The board shows it under **GitHub issue**. A crash between GitHub taking a write and the server recording it can
 write that one event again. Before a comment or close reason goes out, a zero-width joiner goes after each `@`, `#`
 and `GH-` that would mention someone or link an issue, and the writer's name is a code span no backtick in it can
@@ -281,11 +285,28 @@ the repository is linked to the GitHub sign-in of a [deactivated user](modes.md#
 CardOut admin has approved the repository: `pending`, `approved` or `rejected`. One that was never reviewed is
 `approved`.
 
+On a server that reviews new repositories (`CARDOUT_REPO_REVIEW=1`, see
+[Reviewing new repositories](modes.md#reviewing-new-repositories)), `POST /repos` answers `201` with `review`
+`pending` and `readStatus` `unknown`: the repository is stored without being read, so a URL the server cannot read
+shows only after the approval. A request with a CardOut admin's board session or the server's own bearer token skips
+the review; one with an agent token never does. `PATCH /repos/:hash` that gives a repository its first `url` answers
+it `pending` the same way. A `pending` or `rejected` repository is closed: every route that would read its remote or
+add, queue or pick one of its cards answers `not_approved` (423), which is `POST /repos/:hash/refresh`, the issue
+import, `POST /repos/:hash/cards`, `POST /cards/:key/tree`, a `convert` that creates a card (one that wraps the card
+in a new one), `queue` and an `unblock` to `queued`. Reading it and its cards, comments, closing a card, a `convert`
+that creates no card, `unqueue`, renaming and deleting still work. A CardOut admin opens it with
+the [admin routes](#cardout-admins).
+
 `link-login` needs a board session (`401` without one, `404` while GitHub sign-in is off) and links a
 `github.com` repository that has no token to the signed-in account, as an import does. It first reads the
 repository with the account's token: `invalid` when that token cannot read it, `conflict` when the repository has a
 token of its own, which is never replaced, or is linked to another account that is not deactivated. It then reads
-the repository again and returns it. An import of a repository already on the board links it the same way when it has
+the repository again and returns it. It also answers `conflict`, as does a `PATCH /repos/:hash` that sets a `token`,
+when the repository's URL changed while the credential was checked against it (a workspace import replaced the
+repository meanwhile): nothing is stored, so try again. For a repository that is not approved the server
+stores a `token` unchecked, and `link-login` still asks GitHub, with the member's own sign-in, whether that account
+sees the repository; neither reads the repository itself. An import of a repository already on the board links it the
+same way when it has
 no token, with the status `linked`.
 
 `PATCH /repos/:hash` with `name` renames the repository on the board only; its hash and card keys stay. The name is
@@ -486,9 +507,11 @@ ones, and `GET /admin/overview` counts the pending ones as `pendingRepos`. A wor
 `name`, `createdAt` and `owners`, their logins. A plan is `{name, maxRepos, maxMembers, maxCards, builtin, workspaces}`;
 a `PUT` of a plan that leaves a limit out removes it, so send back the ones listed.
 
-`approve` and `reject` answer the repository. The decision is about the URL the admin was shown: without a `url` it
-answers `invalid`, and `conflict` when the repository now has another one or none; an unknown repository answers
-`not_found`. A rejected repository can be approved later, but rejecting an approved one answers `conflict`. Deciding
+`approve` and `reject` answer the repository. The decision is about the URL the admin was shown, and an approval
+covers that URL alone: without a `url` it answers `invalid`, and `conflict` when the repository now has another one
+or none, as after a workspace import that replaced it; an unknown repository answers `not_found`. After a `conflict`,
+read the repository again with `GET /admin/repos?repo=<hash>` and decide on what it is now. A rejected repository can
+be approved later, but rejecting an approved one answers `conflict`. Deciding
 what is already decided changes nothing and is not logged again. Approving starts the repository's first read in the
 background. Both work in a read-only workspace.
 
@@ -536,7 +559,8 @@ The server's own changes, at start or on schedule, have the actor `{kind: "syste
 workspace), rules and cards with their activity. Like the CLI's file, it has no token, session, secret, member, grant
 or installation. A member, a viewer and an agent token answer `forbidden`; someone who is not in the workspace
 answers `not_found`. A read-only workspace is still exported. Each export writes a `workspace.export` row to the
-workspace's audit log, with who, when and how many repositories and cards it held.
+workspace's audit log, with who, when and how many repositories and cards it held. A repository that is `pending` or
+`rejected` carries that as its `review`; an approved one has no such field.
 
 ### Import
 
@@ -544,7 +568,8 @@ workspace's audit log, with who, when and how many repositories and cards it hel
 as an export from another server, into this workspace; the body is the file itself, at most 50 MiB. Every repository
 goes to this workspace, whatever `workspace` the file names, and keeps its hash and cards. The file has no token, so
 while the workspace has no GitHub App installation each repository it adds or replaces carries `needsRelink` until
-the server first reads it. The query takes:
+the server first reads it. A `review` in the file is ignored: the server sets each repository's state itself (see
+[Reviewing new repositories](modes.md#reviewing-new-repositories)), and the answer below names it. The query takes:
 
 - `dry_run=true`: answer the preview below and write nothing.
 - `on_conflict=refuse` (the default) or `replace`: `replace` deletes each repository already in this workspace with a

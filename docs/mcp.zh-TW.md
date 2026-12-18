@@ -144,6 +144,15 @@ workspace 中、只對 token 與其成員都能存取的儲存庫作用；唯讀
 內比對；只有 owner 或 admin 對全部儲存庫有寫入權的 token 能註冊，其他 token 回 `forbidden`。
 在 service 模式下設定了通知管道時，註冊的儲存庫也算是伺服器會[通知](modes.zh-TW.md#通知) CardOut 管理員的新儲存庫。
 
+在[審核新儲存庫](modes.zh-TW.md#審核新的儲存庫)的伺服器上，`repo_register` 回傳的儲存庫可能帶 `review: "pending"`：
+它已儲存但尚未讀取（`readStatus` 為 `unknown`），正在等待 CardOut 管理員。所有 agent token 的註冊都要等待，即使是
+CardOut 管理員自己的 token；伺服器的 bearer token 則不必審核。請告訴使用者需要管理員核准，且不要重試：再註冊同一個
+URL 會回 `conflict`。在那之前，以及對 `rejected` 的儲存庫，`repo_sync`、`card_file`、`card_file_tree`、`card_queue`、
+會建立 card 的 `card_convert`（把 card 包進一張新 card 的轉換）與 `card_pick` 都回 `not_approved`，`card_wait` 則不會
+回傳它的 card（即使指名了它），所以協調者會閒置等待，而不是在等待與被拒絕的認領之間空轉。不建立 card 的 `card_convert`
+仍然可用。`repo_rules`、`card_list` 與 `card_get` 仍可讀取它；在儲存庫關閉之前就認領 card 的
+持有者仍可完成它。
+
 `repo_sync` 回傳 `{repo, rules, source, rulesFile}`，有送 `defaults_yaml` 時另帶 `sources`。儲存庫有 URL 且伺服器讀得到時，伺服器會自己從預設分支讀取
 `.cardout.yaml`。`rulesFile` 說明它讀到什麼：
 

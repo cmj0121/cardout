@@ -158,6 +158,16 @@ owner's or admin's token with write access to every repository may register one,
 In service mode a registered repository is one of the new repositories the server [alerts](modes.md#alerts) the
 CardOut admins of, when an alert channel is set.
 
+On a server that [reviews new repositories](modes.md#reviewing-new-repositories), `repo_register` can answer the
+repository with `review: "pending"`: it is stored but not read (`readStatus` `unknown`), and it waits for a CardOut
+admin. Every agent token's registration waits, a CardOut admin's own included; the server's bearer token skips the
+review. Tell the user that an admin has to approve it, and do not retry: registering the URL again answers
+`conflict`. Until then, and for a `rejected` repository, `repo_sync`, `card_file`, `card_file_tree`, `card_queue`,
+a `card_convert` that creates a card (one that wraps the card in a new one) and `card_pick` answer `not_approved`,
+and `card_wait` leaves its cards out, also when it is named, so a coordinator idles instead of looping between a wait
+and a refused pick. A `card_convert` that creates no card still works. `repo_rules`, `card_list` and `card_get` still
+read it, and the holder of a card picked before the repository closed can still finish it.
+
 `repo_sync` returns `{repo, rules, source, rulesFile}`, plus `sources` when it was sent `defaults_yaml`. When the
 repository has a URL and the server can read it, the
 server reads `.cardout.yaml` from the default branch itself. `rulesFile` says what it found:
