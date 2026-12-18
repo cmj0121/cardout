@@ -303,11 +303,14 @@ repository with the account's token: `invalid` when that token cannot read it, `
 token of its own, which is never replaced, or is linked to another account that is not deactivated. It then reads
 the repository again and returns it. It also answers `conflict`, as does a `PATCH /repos/:hash` that sets a `token`,
 when the repository's URL changed while the credential was checked against it (a workspace import replaced the
-repository meanwhile): nothing is stored, so try again. For a repository that is not approved the server
-stores a `token` unchecked, and `link-login` still asks GitHub, with the member's own sign-in, whether that account
-sees the repository; neither reads the repository itself. An import of a repository already on the board links it the
-same way when it has
-no token, with the status `linked`.
+repository meanwhile): nothing is stored, so try again. For a repository that is not approved these two
+routes ask GitHub nothing: the server stores a `token` or the `link-login` link unchecked, so `link-login` then
+answers no `invalid` for a sign-in that cannot read it. The first read after the approval tells: a credential GitHub refuses
+leaves the repository `unreadable`, with the reason in `lastReadError`. `POST /github/import` of a repository already
+on the
+board links it when it has no token, with the status `linked`. It asks GitHub for every name it is given first, once,
+with the member's own sign-in, so it still does for a URL that is on the board as a `pending` or `rejected`
+repository, and then stores the link.
 
 `PATCH /repos/:hash` with `name` renames the repository on the board only; its hash and card keys stay. The name is
 trimmed and at most 200 characters; an empty one goes back to `owner/repo` from the URL (`invalid` for an old repo

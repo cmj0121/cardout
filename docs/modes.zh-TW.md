@@ -1190,8 +1190,10 @@ workspace，那個 workspace 便暫時沒有可用的 owner；停用前，單一
 - **伺服器不從它的 remote 讀取任何東西。** 新增時會跳過原本先做的那次讀取，所以打錯的網址或伺服器讀不到的網址，要到核准
   之後才看得出來。merge check 與 webhook 會略過它，**Refresh rules**、issue 匯入與 `repo_sync` 回 `not_approved`，
   它的讀取狀態維持 `unknown`。它的 card 的 [issue 同步](api.zh-TW.md#同步到-issue)會等待，不算失敗，核准後才送出。
-  成員挑選要匯入或連結的儲存庫時，是以他自己的 GitHub 登入向 GitHub 詢問：那只讓他知道儲存庫存在，伺服器不會從中取得
-  任何東西。
+  把成員的 GitHub 登入連結到它時，只儲存連結，不會詢問 GitHub；核准後的第一次讀取才看得出那個登入是否讀得到儲存庫。
+  只有 **From GitHub** 的匯入（`POST /github/import`）仍會向 GitHub 詢問：對收到的每個名稱各問一次，用的是成員自己的
+  GitHub 登入，即使那個網址已經以 `pending` 或 `rejected` 的儲存庫存在於看板上也一樣，之後才儲存連結。那只讓成員知道
+  儲存庫存在，伺服器不會從中取得任何東西。
 - **不能新增、排入佇列或認領它的 card。** 建立 card（包括整棵樹、issue 匯入，以及會把 card 包進一張新 card
   的轉換）、排入佇列、unblock 到 `queued` 與認領都回 `not_approved`（HTTP `423`），`card_wait` 也不會回傳它的 card。
   不建立 card 的轉換仍然可用。

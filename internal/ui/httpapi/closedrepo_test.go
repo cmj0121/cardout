@@ -49,8 +49,8 @@ func (f *closedAPI) take() []string {
 }
 
 // TestClosedRepoRoutes: no route reaches the remote of a repository no admin approved. A refresh and
-// an issue import answer not_approved; a patch, a link of a sign-in that reaches it, an import and a
-// GitHub App link succeed and leave it unread.
+// an issue import answer not_approved; a patch, a link of a sign-in, an import and a GitHub App
+// link succeed and leave it unread.
 func TestClosedRepoRoutes(t *testing.T) {
 	for _, state := range []string{core.ReviewPending, core.ReviewRejected} {
 		t.Run(state, func(t *testing.T) {
@@ -89,13 +89,9 @@ func TestClosedRepoRoutes(t *testing.T) {
 			if got := api.take(); len(got) != 0 {
 				t.Errorf("GitHub calls of the patches = %q, want none", got)
 			}
-			api.refuse = true
-			wantInstallCode(t, e.post(t, path+"/link-login", ""), http.StatusBadRequest, "invalid")
-			api.refuse = false
 			ok("link the sign-in", e.post(t, path+"/link-login", ""))
-			// asked with the member's own sign-in, as the import picker does
-			if got := api.take(); len(got) != 2 || got[0] != "info octo/issues" || got[1] != got[0] {
-				t.Errorf("GitHub calls of the links = %q", got)
+			if got := api.take(); len(got) != 0 {
+				t.Errorf("GitHub calls of the link = %q, want none", got)
 			}
 			wantInstallCode(t, e.post(t, path+"/issues/import", ""), http.StatusLocked, "not_approved")
 			if got := api.take(); len(got) != 0 {
@@ -117,6 +113,71 @@ func TestClosedRepoRoutes(t *testing.T) {
 			}
 			if n := rd.Reads.Load(); n != 0 || app.Mints != 0 {
 				t.Errorf("remote reads = %d, installation tokens = %d, want none", n, app.Mints)
+			}
+		})
+	}
+}
+
+// TestLinkLoginReview: linking a sign-in to a repository no admin approved asks GitHub nothing and
+// stores the link, even one GitHub would refuse; once the repository is approved the server reads
+// it with that sign-in, and a link is checked against GitHub first, as it always was.
+func TestLinkLoginReview(t *testing.T) {
+	const url = "https://github.com/octo/issues"
+	for _, state := range []string{core.ReviewPending, core.ReviewRejected, core.ReviewApproved} {
+		t.Run(state, func(t *testing.T) {
+			ctx := context.Background()
+			api := &closedAPI{installAPI: installAPI{GitHub: uitest.GitHub{Account: uitest.Octocat}}, refuse: true}
+			inner := apptest.NewReader()
+			rd := &apptest.CountingReader{Reader: inner}
+			auth := uitest.NewAuth(t, api, server.WithReader(rd))
+			e := &installEnv{Auth: auth, api: &api.installAPI, cookie: auth.SignIn(t)}
+			repo, err := e.St.CreateRepo(ctx, core.NewRepo{URL: url})
+			if err != nil {
+				t.Fatal(err)
+			}
+			apptest.Review(t, e.DBPath, repo.Hash, state)
+			path := "/api/v1/repos/" + repo.Hash
+			source := func() string {
+				t.Helper()
+				r, err := store.FindRepo(ctx, e.St, repo.Hash)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return r.TokenSource
+			}
+
+			if state == core.ReviewApproved {
+				wantInstallCode(t, e.post(t, path+"/link-login", ""), http.StatusBadRequest, "invalid")
+				if got := api.take(); len(got) != 1 || got[0] != "info octo/issues" || source() != core.TokenNone {
+					t.Fatalf("a refused link: GitHub calls = %q, token source = %s, want one call and no link", got, source())
+				}
+				api.refuse = false
+				if rec := e.post(t, path+"/link-login", ""); rec.code != http.StatusOK {
+					t.Fatalf("link = %d %s", rec.code, rec.body)
+				}
+				if got := api.take(); len(got) != 1 || source() != core.TokenFromLogin {
+					t.Fatalf("a link: GitHub calls = %q, token source = %s, want one call and the link", got, source())
+				}
+				return
+			}
+
+			if rec := e.post(t, path+"/link-login", ""); rec.code != http.StatusOK {
+				t.Fatalf("link = %d %s", rec.code, rec.body)
+			}
+			if got := api.take(); len(got) != 0 || rd.Reads.Load() != 0 || source() != core.TokenFromLogin {
+				t.Fatalf("a link before the approval: GitHub calls = %q, remote reads = %d, token source = %s, want no call, no read and the link",
+					got, rd.Reads.Load(), source())
+			}
+
+			apptest.Review(t, e.DBPath, repo.Hash, core.ReviewApproved)
+			if rec := e.post(t, path+"/refresh", ""); rec.code != http.StatusOK {
+				t.Fatalf("refresh once approved = %d %s", rec.code, rec.body)
+			}
+			inner.Mu.Lock()
+			probes := inner.Probes
+			inner.Mu.Unlock()
+			if len(probes) == 0 || probes[len(probes)-1].Token != apptest.AccessToken {
+				t.Fatalf("reads once approved = %+v, want one with the linked sign-in's token", probes)
 			}
 		})
 	}

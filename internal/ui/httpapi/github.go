@@ -291,8 +291,10 @@ func (p *picker) importOne(parent context.Context, login, token, fullName string
 }
 
 // linkLogin links repository :hash, a github.com repo without a token of its own, to the
-// signed-in account once its token reads the repository, then reads it again at once unless no
-// CardOut admin approved it. Only a browser session reaches it; the token never leaves the server.
+// signed-in account once its token reads the repository, then reads it again at once. For a
+// repository no CardOut admin approved it asks GitHub nothing and reads nothing: the link is
+// stored unchecked, and the first read after the approval says whether the sign-in reaches it.
+// Only a browser session reaches it; the token never leaves the server.
 func (p *picker) linkLogin(c *gin.Context) {
 	login, token, ok := p.signedIn(c)
 	if !ok {
@@ -318,7 +320,7 @@ func (p *picker) linkLogin(c *gin.Context) {
 		p.fail(c, &core.Error{Code: core.Conflict, Message: "repository " + hash + " has its own token; remove it before using a GitHub sign-in"})
 		return
 	}
-	if !p.signInReads(ctx, c, login, token, hash, u.Owner+"/"+u.Name) {
+	if core.CheckReview(hash, repo.Review) == nil && !p.signInReads(ctx, c, login, token, hash, u.Owner+"/"+u.Name) {
 		return
 	}
 	repo, err = p.st.UpdateRepo(ctx, hash, core.RepoPatch{SetTokenLogin: true, TokenLogin: login, CheckedURL: repo.URL})

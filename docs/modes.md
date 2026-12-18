@@ -1332,9 +1332,12 @@ A pending or a rejected repository is closed:
 - **Nothing is read from its remote.** It is added without the read that otherwise comes first, so a mistyped URL or
   one the server cannot read shows only after the approval. The merge check and the webhooks leave it alone, **Refresh
   rules**, the issue import and `repo_sync` answer `not_approved`, and its read status stays `unknown`. Its cards'
-  [issue syncs](api.md#issue-sync) wait, with no failed attempt, and go out once it is approved. What a member's own
-  GitHub sign-in asks GitHub when they pick a repository to import or link is theirs: it tells them the repository
-  exists, and the server takes nothing from it.
+  [issue syncs](api.md#issue-sync) wait, with no failed attempt, and go out once it is approved. Linking a
+  member's GitHub sign-in to it stores the link without asking GitHub; the first read after the approval shows
+  whether that sign-in reaches the repository. Only the **From GitHub** import (`POST /github/import`)
+  still asks GitHub about it: once for every name it is given, with the member's own sign-in, also when that URL is
+  already on the board as a pending or rejected repository, and it then stores the link. That tells the member the
+  repository exists, and the server takes nothing from it.
 - **It takes no new, queued or picked card.** Creating a card (a tree, an issue import and a conversion that wraps
   the card in a new one too), queueing one, unblocking one to `queued` and picking one answer `not_approved` (HTTP
   `423`), and `card_wait` leaves its cards out. A conversion that creates no card still works.

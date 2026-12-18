@@ -280,9 +280,12 @@ merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規�
 儲存庫連結到登入的帳號，與匯入相同。它會先用該帳號的 token 讀一次儲存庫：讀不到時回 `invalid`，儲存庫已有自己的 token
 時回 `conflict`，那個 token 永遠不會被取代；已連結到另一個未停用的帳號時也回 `conflict`。之後重新讀取儲存庫並回傳它。
 檢查憑證期間儲存庫的 URL 若有變動（例如同時有 workspace 匯入取代了它），它也回 `conflict`，設定 `token` 的
-`PATCH /repos/:hash` 亦同：不會儲存任何東西，請再試一次。對尚未核准的儲存庫，伺服器不檢查就儲存 `token`，`link-login`
-則仍會以成員自己的 GitHub 登入詢問 GitHub 該帳號是否看得到儲存庫；兩者都不會讀取儲存庫本身。匯入已在看板上、且沒有 token 的儲存庫時，
-也會以同樣方式連結，狀態為 `linked`。
+`PATCH /repos/:hash` 亦同：不會儲存任何東西，請再試一次。對尚未核准的儲存庫，這兩個路由不會詢問 GitHub：
+`token` 與 `link-login` 的連結都不經檢查就儲存，所以登入讀不到儲存庫時，`link-login` 也不會回 `invalid`。核准後的第一次
+讀取才見分曉：GitHub 拒絕的憑證會讓儲存庫變成 `unreadable`，原因寫在 `lastReadError`。
+以 `POST /github/import` 匯入已在看板上、且沒有 token 的儲存庫時，會把它連結起來，狀態為 `linked`。它會先以成員自己的
+GitHub 登入，為收到的每個名稱向 GitHub 各詢問一次；所以網址已經以 `pending` 或 `rejected` 的儲存庫存在於看板上時，
+它仍會詢問，之後才儲存連結。
 
 `PATCH /repos/:hash` 帶 `name` 只改儲存庫在看板上的名稱；hash 與 card key 不變。名稱會去掉前後空白，最多 200
 個字元；留空則回到 URL 的 `owner/repo`（沒有 URL 的舊 repo 回 `invalid`）。與下方的 `DELETE` 相同，只有看板上的人
