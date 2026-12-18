@@ -36,9 +36,13 @@ var streamCaps = notify.DefaultCaps
 
 // New returns the gin handler serving the API and the embedded web assets.
 func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) http.Handler {
-	o := options{workspaces: DefaultWorkspacesPerUser, limits: ops.DefaultRateLimits}
+	o := options{limits: ops.DefaultRateLimits}
 	for _, opt := range opts {
 		opt(&o)
+	}
+	perUser := DefaultWorkspaces(o.service != nil)
+	if o.workspaces != nil {
+		perUser = *o.workspaces
 	}
 	trusted := trustedProxies(o)
 	if o.service == nil {
@@ -71,7 +75,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	var accounts *repocreds.AccountTokens // nil without GitHub sign-in
 	if o.auth != nil {
 		au = auth.NewSignIn(*o.auth, o.githubAPI, st, logger)
-		au.SelfServe(o.workspaces > 0 && st.MultiWorkspace())
+		au.SelfServe(perUser > 0 && st.MultiWorkspace())
 		au.AdmitAdmins(o.admins)
 		au.Alert(o.alerts)
 		au.Review(review)
@@ -125,7 +129,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	httpapi.Register(r, httpapi.Config{
 		Store: st, Checker: mc, Reader: rd, Creds: creds, Streams: sse.New(st, b, o.drain, logger), Logger: logger, Limits: lim,
-		SignIn: au, GitHub: o.githubAPI, PerUser: o.workspaces, Service: o.service != nil, Admins: o.admins, Alerts: o.alerts, Review: review,
+		SignIn: au, GitHub: o.githubAPI, PerUser: perUser, Service: o.service != nil, Admins: o.admins, Alerts: o.alerts, Review: review,
 		App: o.app, AppTokens: tokens, AppClientOK: o.appClientOK,
 	})
 	webhook.Register(r, st, mc, creds, tokens, o.app, o.webhookSecret, trusted, logger)

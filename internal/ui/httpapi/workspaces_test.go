@@ -61,7 +61,7 @@ func TestWorkspaceCreate(t *testing.T) {
 	uitest.WantError(t, neg.As(t, neg.Owner, "POST", "/api/v1/workspaces", `{"slug":"acme"}`), http.StatusConflict, "quota_exceeded")
 }
 
-// TestWorkspaceCreateClosed: a service-mode server that turns creating workspaces off lets nobody,
+// TestWorkspaceCreateClosed: a service-mode server lets nobody create a workspace unless told to,
 // but the logins CARDOUT_ADMINS lists: one of them, a member of nothing, gets past the quota (to
 // SQLite's own refusal), while a member, and the owner when not listed, do not; with no login
 // listed nobody does, the owner included.
@@ -72,7 +72,7 @@ func TestWorkspaceCreateClosed(t *testing.T) {
 	}
 	off := "creating workspaces is turned off on this server"
 
-	e := uitest.NewServiceAuth(t, memberAPI, server.WithWorkspaces(0), server.WithAdmins(uitest.Admins(t, memberAPI, "monalisa")))
+	e := uitest.NewServiceAuth(t, memberAPI, server.WithAdmins(uitest.Admins(t, memberAPI, "monalisa")))
 	uitest.AddWorkspace(t, e.DBPath, "team", map[string]string{"hubot": "owner"})
 	rec := create(e, "monalisa", "")
 	uitest.WantError(t, rec, http.StatusConflict, "conflict")
@@ -87,14 +87,14 @@ func TestWorkspaceCreateClosed(t *testing.T) {
 		}
 	}
 
-	none := uitest.NewServiceAuth(t, memberAPI, server.WithWorkspaces(0))
+	none := uitest.NewServiceAuth(t, memberAPI)
 	rec = create(none, "octocat", uitest.SvcOwner)
 	uitest.WantError(t, rec, http.StatusConflict, "quota_exceeded")
 	if !strings.Contains(rec.Body.String(), off) {
 		t.Errorf("the owner with no admin listed = %s, want %q", rec.Body, off)
 	}
 
-	// with a limit it follows the quota for an admin as for anyone: here SQLite's refusal, for both
+	// told to, it follows the quota for an admin as for anyone: here SQLite's refusal, for both
 	open := uitest.NewServiceAuth(t, memberAPI, server.WithWorkspaces(3), server.WithAdmins(uitest.Admins(t, memberAPI, "monalisa")))
 	uitest.AddWorkspace(t, open.DBPath, "team", map[string]string{"hubot": "owner"})
 	for _, login := range []string{"monalisa", "hubot"} {

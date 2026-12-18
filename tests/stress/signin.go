@@ -106,6 +106,8 @@ func serviceSetup(gh string) (env []string, bearer string) {
 		"CARDOUT_RATE_LIMIT_IP=0",
 		// sse_caps fills the server's event streams from one login's workspaces
 		"CARDOUT_WORKSPACES_PER_USER=" + strconv.Itoa(workspacesPerUser),
+		// and no scenario is about the review of new repositories, which would need a CardOut admin
+		"CARDOUT_REPO_REVIEW=0",
 	}, bearer
 }
 

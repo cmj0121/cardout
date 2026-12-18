@@ -19,8 +19,19 @@ import (
 	"github.com/cmj0121/cardout/internal/ui/surface"
 )
 
-// DefaultWorkspacesPerUser is how many workspaces one login may own when WithWorkspaces is not given.
+// DefaultWorkspacesPerUser is how many workspaces one login may own outside service mode when
+// WithWorkspaces is not given.
 const DefaultWorkspacesPerUser = 3
+
+// DefaultWorkspaces is how many workspaces one login may own when WithWorkspaces is not given:
+// none in service mode, where registration is closed until the operator opens it, else
+// DefaultWorkspacesPerUser.
+func DefaultWorkspaces(service bool) int {
+	if service {
+		return 0
+	}
+	return DefaultWorkspacesPerUser
+}
 
 // Option configures New.
 type Option func(*options)
@@ -34,7 +45,7 @@ type options struct {
 	githubAPI  gitsrc.GitHubAPI
 	drain      *reqctx.Drain
 	service    *auth.ServiceConfig
-	workspaces int          // how many workspaces one login may own
+	workspaces *int         // how many workspaces one login may own; nil = DefaultWorkspaces
 	admins     *auth.Admins // nil leaves it to the owner
 	alerts     *adminalert.Notifier
 	repoReview bool // a new repository waits for a CardOut admin
@@ -116,9 +127,10 @@ func WithService(cfg auth.ServiceConfig) Option {
 	return func(o *options) { o.service = &cfg }
 }
 
-// WithWorkspaces sets how many workspaces one login may own; 0 turns creating them off.
+// WithWorkspaces sets how many workspaces one login may own; 0 turns creating them off, but for
+// the CardOut admins WithAdmins lists.
 func WithWorkspaces(perUser int) Option {
-	return func(o *options) { o.workspaces = max(perUser, 0) }
+	return func(o *options) { n := max(perUser, 0); o.workspaces = &n }
 }
 
 // WithAdmins sets the CardOut admins, whom the caller has pinned: they alone define plans and put
