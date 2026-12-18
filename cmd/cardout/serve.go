@@ -217,6 +217,9 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		}
 		defer standby.shutdown()
 	}
+	if err := checkRLS(ctx, cfg, service, rlsProbe, logger); err != nil {
+		return err
+	}
 	var alerts *adminalert.Notifier
 	if alertCfg != nil {
 		// Drained last, once the store is closed and the leader lock released, so the next leader
