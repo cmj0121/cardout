@@ -194,7 +194,11 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
 		return err
 	}
-	opts = append(opts, server.WithReader(gitsrc.New(c.DataDir, nil, api, logger)))
+	private, err := gitPrivate()
+	if err != nil {
+		return err
+	}
+	opts = append(opts, server.WithReader(gitsrc.New(c.DataDir, nil, api, private, logger)))
 	ctx := lc.drain
 	cfg, err := dbConfig()
 	if err != nil {

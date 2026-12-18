@@ -80,7 +80,7 @@ func TestGitHubReader(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r := gitsrc.New(t.TempDir(), nil, g.URL, zerolog.Nop())
+	r := gitsrc.New(t.TempDir(), nil, g.URL, false, zerolog.Nop())
 	src := gitsrc.Source{URL: g.RepoURL(), GitHub: true}
 	if b, err := r.Probe(ctx, src); err != nil || b != "main" {
 		t.Fatalf("Probe = %q, %v", b, err)

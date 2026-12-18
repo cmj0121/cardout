@@ -70,7 +70,7 @@ func (r *testRepo) commit(at time.Time, msg string, files map[string]string) str
 }
 
 func testCLI(t *testing.T) *gitCLI {
-	g := newGitCLI(filepath.Join(t.TempDir(), "cache"), zerolog.Nop())
+	g := newGitCLI(filepath.Join(t.TempDir(), "cache"), false, zerolog.Nop())
 	g.protocols = []string{"https", "file"}
 	return g
 }
@@ -175,7 +175,7 @@ func TestGitCLICommitsEmptyWindow(t *testing.T) {
 func TestGitCLIRefusesNonHTTPS(t *testing.T) {
 	r := newTestRepo(t)
 	r.commit(day(1), "init", nil)
-	g := newGitCLI(t.TempDir(), zerolog.Nop())
+	g := newGitCLI(t.TempDir(), false, zerolog.Nop())
 	for _, u := range []string{r.url, "ssh://example.com/a/b", "git://example.com/a/b", "https://user:pw@example.com/a/b", "-uhttps://x/a/b", "/tmp/a/b"} {
 		_, err := g.Probe(context.Background(), Source{URL: u})
 		wantReason(t, err, ReasonUnsupported)
@@ -202,7 +202,8 @@ func stubResolve(asked *[]string, addrs ...string) func(context.Context, string)
 
 // TestGitCLIRefusesLocalAddresses: a host whose name resolves to this machine, a link-local or a
 // cloud metadata address (any one of its addresses) is refused as unsupported by every read
-// before git runs, and one that does not resolve as network; a private address is read.
+// before git runs, whether or not the reader allows private addresses, and one that does not
+// resolve as network.
 func TestGitCLIRefusesLocalAddresses(t *testing.T) {
 	const u = "https://127.0.0.1.nip.io/a/b"
 	ran := filepath.Join(t.TempDir(), "ran")
@@ -235,35 +236,167 @@ func TestGitCLIRefusesLocalAddresses(t *testing.T) {
 		"metadata":         {[]string{"169.254.169.254"}, ReasonUnsupported},
 		"metadata v6":      {[]string{"fd00:ec2::254"}, ReasonUnsupported},
 		"link-local v6":    {[]string{"fe80::1"}, ReasonUnsupported},
-		"one of several":   {[]string{"203.0.113.5", "127.0.0.1"}, ReasonUnsupported},
+		"one of several":   {[]string{"93.184.216.34", "127.0.0.1"}, ReasonUnsupported},
 		"does not resolve": {nil, ReasonNetwork},
 	} {
 		for read, fn := range reads {
-			var asked []string
-			g := testCLI(t)
-			g.bin = fakeGit(t, "touch "+ran+"; exit 1")
-			g.resolve = stubResolve(&asked, tc.addrs...)
-			err := fn(g)
-			if e, ok := errors.AsType[*ReadError](err); !ok || e.Reason != tc.reason {
-				t.Fatalf("%s %s: err = %v, want %s", name, read, err, tc.reason)
-			}
-			if !slices.Equal(asked, []string{"127.0.0.1.nip.io"}) {
-				t.Fatalf("%s %s: resolved %v", name, read, asked)
-			}
-			if _, err := os.Stat(ran); err == nil {
-				t.Fatalf("%s %s: git ran for a refused host", name, read)
+			for _, private := range []bool{false, true} {
+				var asked []string
+				g := testCLI(t)
+				g.private = private
+				g.bin = fakeGit(t, "touch "+ran+"; exit 1")
+				g.resolve = stubResolve(&asked, tc.addrs...)
+				err := fn(g)
+				if e, ok := errors.AsType[*ReadError](err); !ok || e.Reason != tc.reason || e.Detail != "" {
+					t.Fatalf("%s %s private=%v: err = %v, want %s", name, read, private, err, tc.reason)
+				}
+				if !slices.Equal(asked, []string{"127.0.0.1.nip.io"}) {
+					t.Fatalf("%s %s: resolved %v", name, read, asked)
+				}
+				if _, err := os.Stat(ran); err == nil {
+					t.Fatalf("%s %s: git ran for a refused host", name, read)
+				}
 			}
 		}
 	}
+}
 
-	// a private address is not this machine: git runs, pinned to it
-	var asked []string
-	wrapper, log := wrapGit(t, "exit 1")
-	g := testCLI(t)
-	g.bin, g.resolve = wrapper, stubResolve(&asked, "10.0.0.7")
-	_, _ = g.Probe(context.Background(), Source{URL: u})
-	if raw, _ := os.ReadFile(log); !strings.Contains(string(raw), "|http.curloptResolve=127.0.0.1.nip.io:443:10.0.0.7|") {
-		t.Fatalf("git calls = %s, want the host pinned to 10.0.0.7", raw)
+// TestGitCLIRefusesPrivateAddresses: a host with an address in 10/8, 172.16/12, 192.168/16,
+// 100.64/10, fc00::/7 or a special-purpose range that is not public (benchmarking, documentation,
+// reserved, Teredo), or an IPv6 address carrying such an IPv4, is refused as unsupported before
+// git runs, the error and a warn line naming CARDOUT_GIT_PRIVATE; a reader that allows private
+// addresses runs git pinned to it. The addresses next to each range are read either way.
+func TestGitCLIRefusesPrivateAddresses(t *testing.T) {
+	const u = "https://git.corp.example/a/b"
+	for _, addr := range []string{
+		"10.0.0.7", "10.255.255.255", "172.16.0.1", "172.31.255.254", "192.168.1.1", "100.64.0.1",
+		"100.127.255.254", "fc00::1", "fd12:3456::1", "::ffff:10.0.0.7", "fec0::1", "feff::1",
+		"64:ff9b::a00:1", "2002:a00:1::1", "::10.0.0.1", "64:ff9b::c0a8:101", "2002:6440:1::",
+		// special-purpose ranges that are not public
+		"198.18.0.1", "198.19.255.255", "192.0.0.1", "192.0.2.1", "198.51.100.7", "203.0.113.5",
+		"240.0.0.1", "255.255.255.255", "2001::1", "2001:0:ffff:ffff::1", "2001:db8::1", "2001:db8:ffff::1",
+		"::ffff:198.18.0.1", "64:ff9b::c612:1", "2002:cb00:7105::1", "::203.0.113.5",
+		// NAT64 local-use, IPv4-translated and ISATAP carrying a private IPv4
+		"64:ff9b:1::a00:1", "64:ff9b:1:ffff:ffff:ffff:c0a8:101", "::ffff:0:10.0.0.1", "::ffff:0:198.18.0.1",
+		"2606:2800:220:1:0:5efe:a00:1", "2606:2800:220:1:200:5efe:c0a8:101", "2606:2800:220:1:0:5efe:c000:201",
+	} {
+		ran := filepath.Join(t.TempDir(), "ran")
+		var asked []string
+		var logs bytes.Buffer
+		g := testCLI(t)
+		g.logger = zerolog.New(&logs)
+		g.bin, g.resolve = fakeGit(t, "touch "+ran+"; exit 1"), stubResolve(&asked, "93.184.216.34", addr)
+		_, err := g.Probe(context.Background(), Source{URL: u})
+		if e, ok := errors.AsType[*ReadError](err); !ok || e.Reason != ReasonUnsupported || !strings.Contains(err.Error(), PrivateRefused) {
+			t.Fatalf("%s: err = %v, want unsupported naming the env", addr, err)
+		}
+		if s := logs.String(); !strings.Contains(s, PrivateRefused) || !strings.Contains(s, `"level":"warn"`) {
+			t.Fatalf("%s: log = %s", addr, s)
+		}
+		if _, err := os.Stat(ran); err == nil {
+			t.Fatalf("%s: git ran for a refused host", addr)
+		}
+
+		wrapper, log := wrapGit(t, "exit 1")
+		logs.Reset()
+		g.private, g.bin = true, wrapper
+		_, _ = g.Probe(context.Background(), Source{URL: u})
+		if raw, _ := os.ReadFile(log); !strings.Contains(string(raw), "|http.curloptResolve=git.corp.example:443:93.184.216.34,") {
+			t.Fatalf("%s allowed: git calls = %s, want the host pinned", addr, raw)
+		}
+		if strings.Contains(logs.String(), PrivateRefused) {
+			t.Fatalf("%s allowed: log = %s", addr, logs.String())
+		}
+	}
+
+	// next to each range, and an IPv6 address carrying a public IPv4: read either way
+	for _, addr := range []string{
+		"9.255.255.255", "11.0.0.1", "172.15.255.255", "172.32.0.1", "192.169.0.1", "100.63.255.255",
+		"100.128.0.1", "fbff::1", "64:ff9b::5db8:d822", "2002:5db8:d822::1", "::93.184.216.34",
+		"198.17.255.255", "198.20.0.1", "192.0.1.1", "192.0.3.1", "198.51.99.1", "198.51.101.1", "203.0.112.1",
+		"203.0.114.1", "223.255.255.1", "2001:1::1", "2001:db7::1", "2001:db9::1", "2606:2800:220:1::1",
+		"64:ff9b:1::5db8:d822", "64:ff9b:2::a00:1", "::ffff:0:93.184.216.34", "::fffe:0:a00:1",
+		"2606:2800:220:1:0:5efe:5db8:d822", "2606:2800:220:1:200:5efe:5db8:d822", "2606:2800:220:1:100:5efe:a00:1",
+	} {
+		for _, private := range []bool{false, true} {
+			var asked []string
+			var logs bytes.Buffer
+			wrapper, log := wrapGit(t, "exit 1")
+			g := testCLI(t)
+			g.private, g.logger = private, zerolog.New(&logs)
+			g.bin, g.resolve = wrapper, stubResolve(&asked, addr)
+			_, err := g.Probe(context.Background(), Source{URL: u})
+			// git ran and failed by the wrapper's rule: not a refusal, which never starts git
+			if e, ok := errors.AsType[*ReadError](err); !ok || e.Detail != "" {
+				t.Fatalf("%s private=%v: err = %v, want git's own failure", addr, private, err)
+			}
+			if raw, _ := os.ReadFile(log); !strings.Contains(string(raw), "|http.curloptResolve=git.corp.example:443:") {
+				t.Fatalf("%s private=%v: git calls = %s, want git run for a public address", addr, private, raw)
+			}
+			if strings.Contains(logs.String(), PrivateRefused) || strings.Contains(logs.String(), "local address") {
+				t.Fatalf("%s private=%v: log = %s", addr, private, logs.String())
+			}
+		}
+	}
+}
+
+// TestGitCLIRefusesForbiddenWhenPrivateAllowed: with private addresses allowed, an answer that
+// mixes a private address with a forbidden one, or an IPv6 address carrying a forbidden IPv4
+// (NAT64 and its local-use prefix, 6to4, IPv4-compatible, IPv4-translated, ISATAP), is still refused as a local address, not as a private one.
+func TestGitCLIRefusesForbiddenWhenPrivateAllowed(t *testing.T) {
+	const u = "https://git.corp.example/a/b"
+	for name, addrs := range map[string][]string{
+		"private then loopback":  {"10.0.0.7", "127.0.0.1"},
+		"loopback then private":  {"127.0.0.1", "10.0.0.7"},
+		"private then metadata":  {"192.168.1.1", "169.254.169.254"},
+		"private then metadata6": {"fd12:3456::1", "fd00:ec2::254"},
+		"nat64 loopback":         {"64:ff9b::7f00:1"},
+		"nat64 metadata":         {"64:ff9b::a9fe:a9fe"},
+		"6to4 loopback":          {"2002:7f00:1::1"},
+		"6to4 metadata":          {"2002:a9fe:a9fe::1"},
+		"compatible loopback":    {"::127.0.0.1"},
+		"compatible metadata":    {"::169.254.169.254"},
+		"nat64 local loopback":   {"64:ff9b:1::7f00:1"},
+		"nat64 local metadata":   {"64:ff9b:1::a9fe:a9fe"},
+		"translated loopback":    {"::ffff:0:127.0.0.1"},
+		"translated link-local":  {"::ffff:0:169.254.10.1"},
+		"isatap loopback":        {"2606:2800:220:1:0:5efe:7f00:1"},
+		"isatap link-local":      {"2606:2800:220:1:200:5efe:a9fe:a01"},
+		"isatap in 6to4":         {"2002:5db8:d822:1:0:5efe:7f00:1"},
+		"special then loopback":  {"198.18.0.1", "127.0.0.1"},
+	} {
+		for _, private := range []bool{true, false} {
+			if !private && privateAddr(netip.MustParseAddr(addrs[0])) {
+				continue // refused as private first: the other test's case
+			}
+			ran := filepath.Join(t.TempDir(), "ran")
+			var asked []string
+			var logs bytes.Buffer
+			g := testCLI(t)
+			g.private, g.logger = private, zerolog.New(&logs)
+			g.bin, g.resolve = fakeGit(t, "touch "+ran+"; exit 1"), stubResolve(&asked, addrs...)
+			_, err := g.Probe(context.Background(), Source{URL: u})
+			if e, ok := errors.AsType[*ReadError](err); !ok || e.Reason != ReasonUnsupported || e.Detail != "" {
+				t.Fatalf("%s private=%v: err = %v, want unsupported without the private hint", name, private, err)
+			}
+			if s := logs.String(); !strings.Contains(s, "local address") || strings.Contains(s, PrivateRefused) {
+				t.Fatalf("%s private=%v: log = %s", name, private, s)
+			}
+			if _, err := os.Stat(ran); err == nil {
+				t.Fatalf("%s private=%v: git ran for a refused host", name, private)
+			}
+		}
+	}
+}
+
+// TestPrivateRefusedText pins the words operators and the docs rely on.
+func TestPrivateRefusedText(t *testing.T) {
+	const want = "private address; set CARDOUT_GIT_PRIVATE=1 to read repositories on a private network"
+	if PrivateRefused != want {
+		t.Fatalf("PrivateRefused = %q", PrivateRefused)
+	}
+	if got := (&ReadError{Reason: ReasonUnsupported, Detail: PrivateRefused}).Error(); got != "repository unreadable: unsupported: "+want {
+		t.Fatalf("Error() = %q", got)
 	}
 }
 
@@ -274,11 +407,11 @@ func TestGitCLIPinsCheckedAddresses(t *testing.T) {
 	var asked []string
 	wrapper, log := wrapGit(t, `case "$*" in *ls-remote*) exit 1;; esac`)
 	g := testCLI(t)
-	g.bin, g.resolve = wrapper, stubResolve(&asked, "203.0.113.5", "2001:db8::1")
+	g.bin, g.resolve = wrapper, stubResolve(&asked, "93.184.216.34", "2606:2800:220:1::1")
 	_, _ = g.Head(context.Background(), Source{URL: "https://git.example.com:8443/a/b"}, "main")
 	raw, _ := os.ReadFile(log)
 	calls := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	const pin = "|http.curloptResolve=git.example.com:8443:203.0.113.5,[2001:db8::1]|"
+	const pin = "|http.curloptResolve=git.example.com:8443:93.184.216.34,[2606:2800:220:1::1]|"
 	n := 0
 	for _, call := range calls {
 		if strings.HasPrefix(call, "env:") {
@@ -295,8 +428,8 @@ func TestGitCLIPinsCheckedAddresses(t *testing.T) {
 
 	wrapper, log = wrapGit(t, "exit 1")
 	g = testCLI(t)
-	g.bin, g.resolve = wrapper, stubResolve(&asked, "203.0.113.5")
-	_, _ = g.Probe(context.Background(), Source{URL: "https://203.0.113.5/a/b"})
+	g.bin, g.resolve = wrapper, stubResolve(&asked, "93.184.216.34")
+	_, _ = g.Probe(context.Background(), Source{URL: "https://93.184.216.34/a/b"})
 	if raw, _ := os.ReadFile(log); !strings.Contains(string(raw), "ls-remote") || strings.Contains(string(raw), "curloptResolve") {
 		t.Fatalf("git calls for a literal address = %s", raw)
 	}
@@ -619,7 +752,7 @@ func TestGitCLIIgnoresEnclosingCheckout(t *testing.T) {
 		"around the cache":  filepath.Join(outer, "cache"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			g := newGitCLI(dir, zerolog.Nop())
+			g := newGitCLI(dir, false, zerolog.Nop())
 			g.protocols = []string{"https", "file"}
 			if b, err := g.Probe(context.Background(), Source{URL: r.url}); err != nil || b != "trunk" {
 				t.Fatalf("Probe = %q, %v", b, err)
@@ -637,7 +770,7 @@ func TestGitCLIRelativeCacheDir(t *testing.T) {
 	r := newTestRepo(t)
 	c1 := r.commit(day(1), "init", nil)
 	t.Chdir(t.TempDir())
-	g := newGitCLI("cache", zerolog.Nop())
+	g := newGitCLI("cache", false, zerolog.Nop())
 	g.protocols = []string{"https", "file"}
 	for range 2 {
 		if sha, err := g.Head(context.Background(), Source{URL: r.url}, "trunk"); err != nil || sha != c1 {
