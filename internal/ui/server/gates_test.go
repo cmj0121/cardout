@@ -152,7 +152,7 @@ func TestGuardPublicURL(t *testing.T) {
 func TestRemoteGate(t *testing.T) {
 	board := publicBoard(t)
 	var buf bytes.Buffer
-	h, err := server.RemoteGate(board, "https://cards.example.com", false, zerolog.New(&buf))
+	h, err := server.RemoteGate(board, "https://cards.example.com", false, true, zerolog.New(&buf))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +265,7 @@ func TestRemoteGateForwarded(t *testing.T) {
 	}
 	seo := []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt", "/w/default/r/" + apptest.RepoB}
 	for _, publicURL := range []string{"https://cards.example.com", ""} {
-		h, err := server.RemoteGate(board, publicURL, false, zerolog.Nop())
+		h, err := server.RemoteGate(board, publicURL, false, true, zerolog.Nop())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -285,8 +285,8 @@ func TestRemoteGateForwarded(t *testing.T) {
 		}
 		for _, header := range headers {
 			for _, b := range blocked {
-				if rec := do(b.method, b.path, header); gated(rec) != (publicURL != "") {
-					t.Errorf("public %q %s %s with %s = %d %q, gated want %v", publicURL, b.method, b.path, header, rec.Code, rec.Body.String(), publicURL != "")
+				if rec := do(b.method, b.path, header); !gated(rec) {
+					t.Errorf("public %q %s %s with %s = %d %q, want gate 404", publicURL, b.method, b.path, header, rec.Code, rec.Body.String())
 				}
 			}
 			for _, path := range seo {
@@ -311,7 +311,7 @@ func TestRemoteGateWriteDeadline(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)
 		io.WriteString(w, "late")
 	})
-	h, err := server.RemoteGate(slow, "https://cards.example.com", false, zerolog.Nop())
+	h, err := server.RemoteGate(slow, "https://cards.example.com", false, true, zerolog.Nop())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +437,7 @@ func TestWebhookThroughTheGates(t *testing.T) {
 		if app {
 			opts = append(opts, server.WithGitHubApp(&apptest.App{}, hookSecret))
 		}
-		h, err := server.RemoteGate(uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t), opts...), public, app, zerolog.Nop())
+		h, err := server.RemoteGate(uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t), opts...), public, app, true, zerolog.Nop())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -445,5 +445,63 @@ func TestWebhookThroughTheGates(t *testing.T) {
 		if app && !signatureRefused(rec) || !app && rec.Code != http.StatusNotFound {
 			t.Fatalf("public mode, app %v = %d %s", app, rec.Code, rec.Body)
 		}
+	}
+}
+
+// TestRemoteGateLocalOwner: with the loopback owner off, a loopback request a same-host proxy
+// sent with a rewritten Host and no forwarding header gets the gate's plain 404 on the board, the
+// API, MCP and metrics, and still reads the SEO surface; with it on, it stays the owner.
+func TestRemoteGateLocalOwner(t *testing.T) {
+	board := publicBoard(t)
+	owner := []struct{ method, path string }{
+		{http.MethodGet, "/"}, {http.MethodGet, "/api/v1/repos"}, {http.MethodPost, "/mcp"}, {http.MethodGet, "/metrics"},
+	}
+	for _, tc := range []struct {
+		publicURL string
+		trust     bool
+	}{
+		{"https://cards.example.com", false},
+		{"https://cards.example.com", true},
+		{"http://localhost:8080", false},
+		{"", false},
+		{"", true},
+	} {
+		h, err := server.Handler(board, "127.0.0.1:8080", zerolog.Nop(), server.WithPublicURL(tc.publicURL), server.WithLocalOwner(tc.trust))
+		if err != nil {
+			t.Fatal(err)
+		}
+		do := func(method, path string) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(method, path, nil)
+			req.Host = "127.0.0.1:8080"
+			req.RemoteAddr = "127.0.0.1:5555"
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			return rec
+		}
+		for _, o := range owner {
+			rec := do(o.method, o.path)
+			if gated := rec.Code == http.StatusNotFound && rec.Body.String() == "not found\n"; gated == tc.trust {
+				t.Errorf("public %q trust %v: %s %s = %d %q, gated want %v", tc.publicURL, tc.trust, o.method, o.path, rec.Code, rec.Body.String(), !tc.trust)
+			}
+		}
+		if rec := do(http.MethodGet, "/robots.txt"); rec.Code != http.StatusOK {
+			t.Errorf("public %q trust %v: GET /robots.txt = %d, want 200", tc.publicURL, tc.trust, rec.Code)
+		}
+	}
+}
+
+// TestLocalOwnerDefault: without WithLocalOwner a loopback request is the owner, as before.
+func TestLocalOwnerDefault(t *testing.T) {
+	h, err := server.Handler(publicBoard(t), "127.0.0.1:8080", zerolog.Nop(), server.WithPublicURL("https://cards.example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/repos", nil)
+	req.Host = "127.0.0.1:8080"
+	req.RemoteAddr = "127.0.0.1:5555"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("GET /api/v1/repos = %d %q, want 200", rec.Code, rec.Body.String())
 	}
 }

@@ -129,6 +129,7 @@ type Limiter struct {
 	login                *Keyed                   // the sign-ins one address starts; nil when the IP limit is off
 	trusted              func(*http.Request) bool // reports a trusted proxy; nil outside service mode
 	public               map[string]bool          // the public URL's hosts, as the remote gate has them
+	noLocal              bool                     // a loopback peer is limited by address like any peer
 }
 
 // NewLimiter holds the limits l. trusted, nil outside service mode, reports whether a request's
@@ -137,6 +138,10 @@ func NewLimiter(l RateLimits, trusted func(*http.Request) bool, public map[strin
 	return &Limiter{token: NewKeyed(l.Token), workspace: NewKeyed(l.Workspace), ip: NewKeyed(l.IP), login: NewKeyed(min(l.IP, loginPerMinute)),
 		trusted: trusted, public: public}
 }
+
+// NoLocalOwner limits a loopback peer by its address like any peer, as the remote gate treats it
+// when a loopback request is not the owner.
+func (l *Limiter) NoLocalOwner() { l.noLocal = true }
 
 // TooMany answers 429 with Retry-After, in whole seconds rounded up.
 func TooMany(c *gin.Context, wait time.Duration, what string) {
@@ -159,7 +164,7 @@ func (l *Limiter) Middleware(c *gin.Context) {
 		}
 		return
 	}
-	if !ipLimited(c.Request.URL.Path) || l.trusted == nil && surface.LocalRequest(c.Request, l.public) {
+	if !ipLimited(c.Request.URL.Path) || l.trusted == nil && surface.LocalRequest(c.Request, l.public, !l.noLocal) {
 		return
 	}
 	if l.ByAddress(c) && c.Request.URL.Path == loginPath {

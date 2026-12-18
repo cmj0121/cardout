@@ -101,6 +101,9 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	}
 	public, _ := surface.PublicHostSet(o.publicURL)
 	lim := ops.NewLimiter(o.limits, trusted, public)
+	if o.noLocalOwner {
+		lim.NoLocalOwner()
+	}
 	if svc != nil {
 		svc.LimitBy(lim)
 	}

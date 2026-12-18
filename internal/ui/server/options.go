@@ -41,6 +41,8 @@ type options struct {
 	limits     ops.RateLimits
 	// requireSession makes the API need a session outside service mode
 	requireSession bool
+	// noLocalOwner stops a loopback request being the owner outside service mode
+	noLocalOwner bool
 
 	app           repocreds.GitHubApp // nil without a GitHub App
 	webhookSecret string
@@ -135,6 +137,13 @@ func WithAlerts(n *adminalert.Notifier) Option {
 // from the board and the static bearer token's; service mode only, like the admin panel.
 func WithRepoReview() Option {
 	return func(o *options) { o.repoReview = true }
+}
+
+// WithLocalOwner sets whether, outside service mode, a loopback request that is not for the public
+// host and carries no forwarding header is the owner without signing in; true when not given.
+// False leaves such a request what any remote peer gets, and limited by its address.
+func WithLocalOwner(trust bool) Option {
+	return func(o *options) { o.noLocalOwner = !trust }
 }
 
 // WithRateLimits sets the request rate limits.

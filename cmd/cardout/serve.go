@@ -107,6 +107,11 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
+	local, err := localOwner(logger, service, publicURL)
+	if err != nil {
+		return err
+	}
+	opts = append(opts, server.WithLocalOwner(local))
 	mustSession, err := requireSession(service, authCfg != nil)
 	if err != nil {
 		return err
