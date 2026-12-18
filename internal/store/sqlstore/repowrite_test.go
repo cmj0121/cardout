@@ -2,17 +2,21 @@ package sqlstore
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 func TestCreateRepo(t *testing.T) {
@@ -275,6 +279,12 @@ func TestSetRepoReadAndListReadable(t *testing.T) {
 	if err != nil || len(readable) != 1 || readable[0].Hash != repoA {
 		t.Fatalf("ListReadable = %+v, %v", readable, err)
 	}
+	for _, state := range []string{core.ReviewPending, core.ReviewRejected} {
+		setReview(t, s, repoA, state)
+		if readable, err := s.ListReadable(ctx); err != nil || len(readable) != 0 {
+			t.Fatalf("ListReadable of a %s repository = %+v, %v", state, readable, err)
+		}
+	}
 	all, _ := s.ListRepos(ctx)
 	if len(all) != 2 || all[0].Hash != repoA || all[1].ReadStatus != core.ReadNoURL {
 		t.Fatalf("ListRepos = %+v", all)
@@ -470,4 +480,239 @@ func TestDeleteRepoRejects(t *testing.T) {
 		t.Fatal("MergeDue of a deleted repo succeeded")
 	}
 	wantCode(t, s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK}), core.NotFound)
+}
+
+// reviewOf is the review of repo hash as the admin list reads it.
+func reviewOf(t *testing.T, s *SQL, hash string) core.AdminRepo {
+	t.Helper()
+	repos, _, err := s.AdminRepos(context.Background(), core.AdminQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range repos {
+		if r.Hash == hash {
+			return core.AdminRepo{Hash: hash, Review: r.Review, ReviewRequestedBy: r.ReviewRequestedBy,
+				ReviewRequestedAt: r.ReviewRequestedAt, ReviewedBy: r.ReviewedBy, ReviewedAt: r.ReviewedAt}
+		}
+	}
+	t.Fatalf("repository %s is not listed", hash)
+	return core.AdminRepo{}
+}
+
+// setReview stores state as boss's decision on repo hash.
+func setReview(t *testing.T, s *SQL, hash, state string) {
+	t.Helper()
+	if _, err := s.db.Exec(s.q("UPDATE repos SET review = ?, reviewed_by = 'boss', reviewed_at = 'then' WHERE hash = ?"), state, hash); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCreateRepoPending: a repository starts approved and never reviewed, or pending with who asked,
+// an agent token's member and not the agent's own name, and the time; every read answers the state.
+func TestCreateRepoPending(t *testing.T) {
+	now := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
+	s := openFixed(t, &now)
+	at := now.Format(core.TimeLayout)
+	ctx := store.AuditAs(context.Background(), core.Actor{Kind: "human", Name: "alice"})
+	agent := store.ByTokenOf(store.AuditAs(context.Background(), core.Actor{Kind: "agent", Name: "claude"}), "bob")
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		in   core.NewRepo
+		want core.AdminRepo
+	}{
+		{"approved", ctx, core.NewRepo{URL: "https://h/o/open"}, core.AdminRepo{Review: core.ReviewApproved}},
+		{"pending", ctx, core.NewRepo{URL: "https://h/o/wait", Pending: true},
+			core.AdminRepo{Review: core.ReviewPending, ReviewRequestedBy: new("alice"), ReviewRequestedAt: &at}},
+		{"pending by an agent", agent, core.NewRepo{URL: "https://h/o/agent", Pending: true},
+			core.AdminRepo{Review: core.ReviewPending, ReviewRequestedBy: new("bob"), ReviewRequestedAt: &at}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := s.CreateRepo(tc.ctx, tc.in)
+			if err != nil || r.Review != tc.want.Review {
+				t.Fatalf("CreateRepo = %+v, %v, want %s", r, err, tc.want.Review)
+			}
+			tc.want.Hash = r.Hash
+			if got := reviewOf(t, s, r.Hash); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("review = %+v, want %+v", got, tc.want)
+			}
+			if by := tc.want.ReviewRequestedBy; by != nil {
+				page, err := s.ListAudit(context.Background(), core.DefaultWorkspace, 0, 1)
+				if err != nil || len(page.Entries) != 1 || cmp.Or(page.Entries[0].Actor.Member, page.Entries[0].Actor.Name) != *by {
+					t.Errorf("audit row = %+v, %v, want actor %s", page.Entries, err, *by)
+				}
+			}
+			repos, err := s.ListRepos(context.Background())
+			i := slices.IndexFunc(repos, func(l core.Repo) bool { return l.Hash == r.Hash })
+			if err != nil || i < 0 || repos[i].Review != tc.want.Review {
+				t.Errorf("ListRepos = %+v, %v, want %s as %s", repos, err, r.Hash, tc.want.Review)
+			}
+		})
+	}
+}
+
+// TestUpdateRepoPending: only the patch that gives a repository its first URL can make it pending;
+// any other patch keeps the state and who decided it.
+func TestUpdateRepoPending(t *testing.T) {
+	now := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
+	s := openFixed(t, &now)
+	at := now.Format(core.TimeLayout)
+	ctx := store.AuditAs(context.Background(), core.Actor{Kind: "human", Name: "alice"})
+	const url = "https://h/o/first"
+	never := core.AdminRepo{Hash: repoA, Review: core.ReviewApproved}
+	legacyRepo(t, s, repoA)
+
+	patch := func(p core.RepoPatch, want core.AdminRepo) {
+		t.Helper()
+		r, err := s.UpdateRepo(ctx, repoA, p)
+		if err != nil || r.Review != want.Review {
+			t.Fatalf("UpdateRepo %+v = %+v, %v, want %s", p, r, err, want.Review)
+		}
+		if got := reviewOf(t, s, repoA); !reflect.DeepEqual(got, want) {
+			t.Fatalf("review after %+v = %+v, want %+v", p, got, want)
+		}
+	}
+	patch(core.RepoPatch{SetName: true, Name: "x", Pending: true}, never)
+	// a patch that fails after its URL was set changes nothing
+	if _, err := s.UpdateRepo(ctx, repoA, core.RepoPatch{SetURL: true, URL: url, SetToken: true, Token: new("tok"), Pending: true}); core.CodeOf(err) != core.Invalid {
+		t.Fatalf("a token for another host = %v, want invalid", err)
+	}
+	if got := reviewOf(t, s, repoA); !reflect.DeepEqual(got, never) {
+		t.Fatalf("review after a failed patch = %+v", got)
+	}
+	patch(core.RepoPatch{SetURL: true, URL: url, Pending: true},
+		core.AdminRepo{Hash: repoA, Review: core.ReviewPending, ReviewRequestedBy: new("alice"), ReviewRequestedAt: &at})
+
+	for _, state := range []string{core.ReviewPending, core.ReviewApproved, core.ReviewRejected} {
+		if _, err := s.db.Exec(s.q("UPDATE repos SET review = ?, reviewed_by = 'boss', reviewed_at = 'then' WHERE hash = ?"), state, repoA); err != nil {
+			t.Fatal(err)
+		}
+		want := core.AdminRepo{Hash: repoA, Review: state, ReviewRequestedBy: new("alice"), ReviewRequestedAt: &at, ReviewedBy: new("boss"), ReviewedAt: new("then")}
+		for _, pending := range []bool{true, false} {
+			patch(core.RepoPatch{SetURL: true, URL: url, Pending: pending}, want)
+			patch(core.RepoPatch{SetName: true, Name: "y", Pending: pending}, want)
+			patch(core.RepoPatch{SetToken: true, Pending: pending}, want)
+		}
+	}
+
+	legacyRepo(t, s, repoB)
+	if r, err := s.UpdateRepo(ctx, repoB, core.RepoPatch{SetURL: true, URL: "https://h/o/second"}); err != nil || r.Review != core.ReviewApproved {
+		t.Fatalf("a first URL without Pending = %+v, %v, want approved", r, err)
+	}
+	if got := reviewOf(t, s, repoB); got.ReviewRequestedBy != nil || got.ReviewRequestedAt != nil {
+		t.Fatalf("a first URL without Pending asked for a review: %+v", got)
+	}
+
+	// a closed repository that lost its URL waits for a review of the one it gets
+	for hash, state := range map[string]string{"C0FFEE01": core.ReviewPending, "C0FFEE02": core.ReviewRejected} {
+		legacyRepo(t, s, hash)
+		setReview(t, s, hash, state)
+		r, err := s.UpdateRepo(ctx, hash, core.RepoPatch{SetURL: true, URL: "https://h/o/" + hash})
+		if err != nil || r.Review != core.ReviewPending {
+			t.Fatalf("a first URL on a %s repository = %+v, %v, want pending", state, r, err)
+		}
+		if got, want := reviewOf(t, s, hash), (core.AdminRepo{Hash: hash, Review: core.ReviewPending, ReviewRequestedBy: new("alice"), ReviewRequestedAt: &at}); !reflect.DeepEqual(got, want) {
+			t.Fatalf("review = %+v, want %+v", got, want)
+		}
+	}
+}
+
+// TestUpdateRepoCheckedURL: a patch whose credential was checked against a URL is a conflict, and
+// changes nothing, on a repository with another; without one it is taken whatever the URL.
+func TestUpdateRepoCheckedURL(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	const noURL = "C0FFEE01"
+	legacyRepo(t, s, noURL)
+	for i, tc := range []struct {
+		hash    string
+		checked *string
+		code    core.Code
+	}{
+		{repoA, nil, ""}, {repoA, new(testURL(repoA)), ""}, {repoA, new(testURL(repoB)), core.Conflict}, {repoA, new(""), core.Conflict},
+		{noURL, nil, ""}, {noURL, new(""), ""}, {noURL, new(testURL(noURL)), core.Conflict},
+	} {
+		name := fmt.Sprintf("patch %d", i)
+		_, err := s.UpdateRepo(ctx, tc.hash, core.RepoPatch{SetName: true, Name: name, CheckedURL: tc.checked})
+		if core.CodeOf(err) != tc.code || (tc.code == "" && err != nil) {
+			t.Errorf("%s = %v, want %q", name, err, tc.code)
+		}
+		if r, err := s.getRepo(ctx, s.db, tc.hash); err != nil || (r.Name == name) != (tc.code == "") {
+			t.Errorf("%s left the name %q, %v", name, r.Name, err)
+		}
+	}
+}
+
+// TestMigrationRepoReview runs migration 41 up, down and up again: the repositories from before it
+// are approved and keep their cards, and a state it does not know is refused.
+func TestMigrationRepoReview(t *testing.T) {
+	ctx := context.Background()
+	db, p := migrationProvider(t, goalsMigration(postgresDialect{}))
+	if _, err := p.UpTo(ctx, 40); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		"INSERT INTO repos (hash, name, next_id, url) VALUES ('" + repoA + "', 'a', 2, 'https://h/o/a'), ('" + repoB + "', 'legacy', 1, NULL)",
+		"INSERT INTO cards (key, repo, id, type, status, subject, rank, created_at, updated_at) VALUES ('" + ka(1) + "', '" + repoA + "', 1, 'task', 'queued', 'x', 0, 'a', 'b')",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	const data = "SELECT r.hash, r.workspace_id, r.name, r.next_id, r.url, c.key FROM repos r LEFT JOIN cards c ON c.repo = r.hash ORDER BY r.hash"
+	before := dumpRows(t, db, data)
+	for range 2 {
+		if _, err := p.UpTo(ctx, 41); err != nil {
+			t.Fatalf("up: %v", err)
+		}
+		got := dumpRows(t, db, "SELECT review, review_requested_by, review_requested_at, reviewed_by, reviewed_at FROM repos")
+		if want := "[approved <nil> <nil> <nil> <nil>]"; !slices.Equal(got, []string{want, want}) {
+			t.Fatalf("reviews = %q, want each %q", got, want)
+		}
+		if _, err := db.Exec("UPDATE repos SET review = 'bogus'"); err == nil {
+			t.Fatal("an unknown state was stored")
+		}
+		// the state is lost on the way down, so the next way up approves this one
+		if _, err := db.Exec("UPDATE repos SET review = 'rejected', reviewed_by = 'boss' WHERE hash = '" + repoA + "'"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.DownTo(ctx, 40); err != nil {
+			t.Fatalf("down: %v", err)
+		}
+		for _, col := range []string{"review", "review_requested_by", "review_requested_at", "reviewed_by", "reviewed_at"} {
+			if _, err := db.Exec("SELECT " + col + " FROM repos"); err == nil {
+				t.Fatalf("%s survived the down migration", col)
+			}
+		}
+		if got := dumpRows(t, db, data); !slices.Equal(got, before) {
+			t.Fatalf("rows = %q, want %q", got, before)
+		}
+	}
+}
+
+// TestReviewRequested: the write that makes a repository pending says so, and no other write or read
+// of it does.
+func TestReviewRequested(t *testing.T) {
+	ctx := context.Background()
+	s := fixture(t)
+	for _, pending := range []bool{true, false} {
+		url := "https://github.com/o/new-" + strconv.FormatBool(pending)
+		r, err := s.CreateRepo(ctx, core.NewRepo{URL: url, Pending: pending})
+		if err != nil || r.ReviewRequested != pending {
+			t.Errorf("created pending=%v: %+v, %v", pending, r, err)
+		}
+		if r, err = s.UpdateRepo(ctx, r.Hash, core.RepoPatch{SetURL: true, URL: url, Pending: true}); err != nil || r.ReviewRequested {
+			t.Errorf("the URL it has, pending=%v: %+v, %v", pending, r, err)
+		}
+		for i, want := range []bool{pending, false} { // its first URL, then the same again
+			if i == 0 {
+				if _, err := s.db.Exec(s.q("UPDATE repos SET url = NULL, review = 'approved' WHERE hash = ?"), r.Hash); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r, err = s.UpdateRepo(ctx, r.Hash, core.RepoPatch{SetURL: true, URL: url, Pending: pending}); err != nil || r.ReviewRequested != want {
+				t.Errorf("first URL %d, pending=%v: %+v, %v", i, pending, r, err)
+			}
+		}
+	}
 }

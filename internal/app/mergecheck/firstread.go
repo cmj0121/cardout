@@ -5,15 +5,27 @@ package mergecheck
 import (
 	"context"
 
+	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/safego"
 )
 
 // MaxBackgroundReads bounds the background first reads in flight.
 const MaxBackgroundReads = 4
 
+// ReadNow reads repo, just created or changed, and returns it as stored afterwards; a repository no
+// CardOut admin approved is returned as it is, unread.
+func (m *Checker) ReadNow(ctx context.Context, repo core.Repo) (core.Repo, error) {
+	if core.CheckReview(repo.Hash, repo.Review) != nil {
+		return repo, nil
+	}
+	repo, _, err := m.Refresh(ctx, repo.Hash)
+	return repo, err
+}
+
 // ReadLater runs the first read of repository hash in the background on the merge loop's
 // context, at most MaxBackgroundReads at a time; Drain waits for it.
-// While a read of hash waits for a slot, asking again queues nothing more.
+// While a read of hash waits for a slot, asking again queues nothing more. A repository no CardOut
+// admin approved is left unread.
 func (m *Checker) ReadLater(hash string) {
 	m.bgMu.Lock()
 	defer m.bgMu.Unlock()
@@ -32,7 +44,7 @@ func (m *Checker) ReadLater(hash string) {
 		defer func() { <-m.reads }()
 		ctx, cancel := context.WithTimeout(m.loop, Timeout)
 		defer cancel()
-		if _, _, err := m.Refresh(ctx, hash); err != nil && !m.deleted(ctx, hash) {
+		if _, _, err := m.Refresh(ctx, hash); err != nil && !moot(err) && !m.deleted(ctx, hash) {
 			m.logger.Error().Err(err).Str("repo", hash).Msg("first read failed")
 		}
 	}

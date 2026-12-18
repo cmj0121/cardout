@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -60,7 +61,7 @@ func (a *api) importWorkspace(c *gin.Context) {
 	if !ok {
 		return
 	}
-	opt := core.WorkspaceImport{OnConflict: c.Query("on_conflict"), Confirm: c.Query("confirm")}
+	opt := core.WorkspaceImport{OnConflict: c.Query("on_conflict"), Confirm: c.Query("confirm"), Pending: a.review.Needs(c)}
 	if v := c.Query("dry_run"); v != "" {
 		dry, err := strconv.ParseBool(v)
 		if err != nil {
@@ -79,11 +80,24 @@ func (a *api) importWorkspace(c *gin.Context) {
 		return
 	}
 	if err == nil && !p.DryRun {
-		names := make([]string, len(p.Added))
-		for i, r := range p.Added {
-			names[i] = cmp.Or(r.Name, r.Hash)
-		}
-		a.newRepos(c, routeSlug(c), names...)
+		a.alertImport(c, p)
 	}
 	respond(a, c, http.StatusOK, p, err)
+}
+
+// alertImport tells the CardOut admins of the repositories import p made wait for review, the
+// replaced ones included, and of the others it added.
+func (a *api) alertImport(c *gin.Context, p core.ImportPreview) {
+	var names, urls []string
+	for _, r := range p.Added {
+		if !r.ReviewRequested {
+			names = append(names, cmp.Or(r.Name, r.Hash))
+		}
+	}
+	for _, r := range slices.Concat(p.Added, p.Replaced) {
+		if r.ReviewRequested {
+			urls = append(urls, core.Deref(r.URL))
+		}
+	}
+	a.alertRepos(c, names, urls)
 }

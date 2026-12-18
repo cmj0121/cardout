@@ -21,7 +21,8 @@ export function firstTab(github, wanted) {
 
 // Builds the tabbed view. onCreated(repo) runs after a manual register;
 // onImported(results) after a GitHub import; onClose closes the dialog.
-// The picker loads only when its tab is first shown.
+// The picker loads only when its tab is first shown. review: what is added
+// will wait for a CardOut admin's approval, which each tab says first.
 export function addRepoView({
   api,
   toast,
@@ -30,6 +31,7 @@ export function addRepoView({
   onImported,
   onClose,
   tab,
+  review = false,
 }) {
   let picker = null;
   const ui = tabbed({
@@ -46,7 +48,14 @@ export function addRepoView({
     }),
     onSelect: (name) => {
       if (name === "github" && !picker) {
-        picker = repoPicker({ api, toast, onImported, onClose, titled: false });
+        picker = repoPicker({
+          api,
+          toast,
+          onImported,
+          onClose,
+          titled: false,
+          review,
+        });
         panels.github.append(picker.form);
       }
     },
@@ -54,7 +63,9 @@ export function addRepoView({
   const tabs = Object.fromEntries(TABS.map((n, i) => [n, ui.buttons[i]]));
   const panels = Object.fromEntries(TABS.map((n, i) => [n, ui.panels[i]]));
 
-  panels.manual.append(repoForm({ api, toast, onCreated, onCancel: onClose }));
+  panels.manual.append(
+    repoForm({ api, toast, onCreated, onCancel: onClose, review }),
+  );
 
   // → the panel's first focusable control, for the caller to focus; null
   // for a tab that cannot be used.

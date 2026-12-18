@@ -582,7 +582,7 @@ if docker compose version >/dev/null 2>&1; then
 		CARDOUT_RATE_LIMIT_IP=0 CARDOUT_WORKSPACES_PER_USER=5 CARDOUT_GIT_HOSTS=github.com,git.example.com
 		CARDOUT_GRACE_DAYS=7 CARDOUT_LOG_FORMAT=json CARDOUT_GITHUB_URL=https://ghe.example.com
 		CARDOUT_GITHUB_API_URL=https://ghe.example.com/api/v3 CARDOUT_ALERT_SLACK_WEBHOOK=https://hooks.slack.example/services/T0/B0/x
-		CARDOUT_ALERT_TELEGRAM_TOKEN=123456:abc CARDOUT_ALERT_TELEGRAM_CHAT=@ops"
+		CARDOUT_ALERT_TELEGRAM_TOKEN=123456:abc CARDOUT_ALERT_TELEGRAM_CHAT=@ops CARDOUT_REPO_REVIEW=1"
 	color_env() {
 		python3 -c '
 import json, sys

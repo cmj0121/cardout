@@ -121,8 +121,8 @@ test("picking a file previews what it adds and replaces, and writes nothing", as
   );
   const preview = q(".ws-import-preview");
   assert.deepEqual(items(preview), [
-    "me/new (NEW000CC): 3 cards",
-    "me/here (HERE00AA): 1 card from the file, in place of the 2 cards here",
+    "me/new (NEW000CC): 3 cards https://github.com/me/new ",
+    "me/here (HERE00AA): 1 card from the file, in place of the 2 cards here https://github.com/me/here ",
   ]);
   assert.equal(
     preview.querySelector(".setup-hint").textContent,

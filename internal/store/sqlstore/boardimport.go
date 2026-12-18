@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,6 +31,9 @@ func (s *SQL) ImportBoard(ctx context.Context, b core.BoardFile, onConflict stri
 	}
 	var res ImportResult
 	err := s.write(ctx, reposLock, func(tx *sql.Tx) error {
+		if err := s.lockReplaced(ctx, tx, b, 0); err != nil {
+			return err
+		}
 		if s.d.name() == "sqlite" {
 			if _, err := tx.ExecContext(ctx, "PRAGMA defer_foreign_keys = ON"); err != nil {
 				return err
@@ -40,6 +44,47 @@ func (s *SQL) ImportBoard(ctx context.Context, b core.BoardFile, onConflict stri
 		return err
 	})
 	return res, err
+}
+
+// lockReplaced takes, in order, the lock of each repository of b that exists in workspace, or in any
+// when that is 0: an import replaces none while a write to it, such as the result of a remote read,
+// is under way. A hash that is new, or another workspace's, takes none: each lock holds a slot of a
+// table the whole database server shares, so a file may not decide how many are taken. The caller
+// holds reposLock, so no other repository of b appears before it commits.
+func (s *SQL) lockReplaced(ctx context.Context, tx *sql.Tx, b core.BoardFile, workspace int64) error {
+	named := make(map[string]bool, len(b.Repositories))
+	for _, r := range b.Repositories {
+		named[r.Hash] = true
+	}
+	query, args := "SELECT hash FROM repos", []any{}
+	if workspace != 0 {
+		query, args = query+" WHERE workspace_id = ?", []any{workspace}
+	}
+	rows, err := tx.QueryContext(ctx, s.q(query), args...)
+	if err != nil {
+		return err
+	}
+	defer closeQuietly(rows)
+	var hashes []string
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return err
+		}
+		if named[hash] {
+			hashes = append(hashes, hash)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	slices.Sort(hashes)
+	for _, hash := range hashes {
+		if err := s.d.lock(ctx, tx, hash); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *SQL) importTx(ctx context.Context, tx *sql.Tx, b core.BoardFile, onConflict string) (ImportResult, error) {
@@ -196,10 +241,10 @@ func (s *SQL) insertRepo(ctx context.Context, tx *sql.Tx, workspace int64, r cor
 	}
 	if _, err := tx.ExecContext(ctx, s.q(`
 		INSERT INTO repos (hash, workspace_id, name, next_id, url, default_branch, read_status, last_read_error, last_read_at,
-			rules_hash, cursor_sha, cursor_at, last_check_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			rules_hash, cursor_sha, cursor_at, last_check_at, review)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		r.Hash, workspace, r.Name, r.NextID, r.URL, r.DefaultBranch, status, r.LastReadError, r.LastReadAt,
-		r.RulesHash, core.NonEmpty(r.CursorSHA), r.CursorAt, r.LastCheckAt); err != nil {
+		r.RulesHash, core.NonEmpty(r.CursorSHA), r.CursorAt, r.LastCheckAt, cmp.Or(r.Review, core.ReviewApproved)); err != nil {
 		return err
 	}
 	if r.Rules != nil {

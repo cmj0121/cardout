@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 type querier interface {
@@ -29,7 +30,8 @@ func (s *SQL) q(query string) string { return s.d.rebind(query) }
 // reposLock for repo-wide changes, or sessionsLock for accounts and sessions. Locks
 // taken inside fn follow the order workspacesLock, tokensLock, reposLock, sessionsLock, repo hash.
 // A write in a workspace ctx is scoped to fails with ReadOnly while that workspace is read
-// only, unless ctx carries AllowReadOnly; writeAlways is the exceptions' entry point.
+// only, unless ctx carries AllowReadOnly; writeAlways is the exceptions' entry point. A write under
+// store.ReadOf of the repository key also fails once that was replaced or closed (see stillRead).
 func (s *SQL) write(ctx context.Context, key string, fn func(tx *sql.Tx) error) error {
 	return s.writeTx(ctx, key, true, 0, fn)
 }
@@ -42,7 +44,7 @@ func (s *SQL) writeIn(ctx context.Context, workspace int64, key string, fn func(
 
 // writeAlways is write without the read-only check, for the changes a read-only workspace
 // still takes: removing repositories, members and agent tokens, deleting the workspace,
-// changing plans and noting a token's use. Each caller is listed in readonly.go.
+// changing plans, reviewing repositories and noting a token's use. Each caller is listed in readonly.go.
 func (s *SQL) writeAlways(ctx context.Context, key string, fn func(tx *sql.Tx) error) error {
 	return s.writeTx(ctx, key, false, 0, fn)
 }
@@ -74,6 +76,10 @@ func (s *SQL) writeTx(ctx context.Context, key string, gate bool, workspace int6
 			return err
 		}
 	}
+	if err := s.stillRead(ctx, tx, key); err != nil {
+		rollback(tx)
+		return err
+	}
 	if err := fn(tx); err != nil {
 		rollback(tx)
 		return pgCode(err)
@@ -85,6 +91,33 @@ func (s *SQL) writeTx(ctx context.Context, key string, gate bool, workspace int6
 		for _, slug := range s.takeMoves(tx) {
 			s.readOnlyHook(slug)
 		}
+	}
+	return nil
+}
+
+// stillRead fails, when ctx carries store.ReadOf of repository key, unless that is still approved and
+// has the URL that was read. The caller holds key's lock, which replacing or deleting it takes too.
+func (s *SQL) stillRead(ctx context.Context, tx *sql.Tx, key string) error {
+	read, ok := store.ReadURL(ctx, key)
+	if !ok {
+		return nil
+	}
+	var url *string
+	var review string
+	err := tx.QueryRowContext(ctx, s.q("SELECT url, review FROM repos WHERE hash = ?"), key).Scan(&url, &review)
+	if errors.Is(err, sql.ErrNoRows) {
+		// not left to the write's own lookup: an import that brings the hash back takes no lock of it,
+		// so the write could find the new repository
+		return core.Errorf(core.NotFound, "repository %s not found", key)
+	}
+	if err != nil {
+		return err
+	}
+	if err := core.CheckReview(key, review); err != nil {
+		return err
+	}
+	if !core.EqualPtr(url, read) {
+		return store.ErrReplaced
 	}
 	return nil
 }

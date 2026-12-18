@@ -50,6 +50,20 @@ func (n *notifying) DeleteRepo(ctx context.Context, hash string, by core.Actor) 
 	return err
 }
 
+// DecideRepo publishes the repo's change to its own workspace, whatever ctx is scoped to, unless
+// the repo already had that state. An approval also publishes a resync: the cards it opens are
+// ready for agents waiting on one.
+func (n *notifying) DecideRepo(ctx context.Context, hash, url string, approve bool, by core.Actor) (core.AdminRepo, bool, error) {
+	r, changed, err := n.st.DecideRepo(ctx, hash, url, approve, by)
+	if err == nil && changed {
+		n.repos(ctx, hash)
+		if approve {
+			n.inRepo(ctx, Change{Repo: hash, Kind: "resync"})
+		}
+	}
+	return r, changed, err
+}
+
 func (n *notifying) RepoToken(ctx context.Context, hash string) (string, error) {
 	return n.st.RepoToken(ctx, hash)
 }

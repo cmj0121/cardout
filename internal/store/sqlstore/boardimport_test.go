@@ -3,6 +3,7 @@ package sqlstore
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -497,6 +498,78 @@ func TestBoardVersions(t *testing.T) {
 		wantCode(t, err, core.Invalid)
 		if !strings.Contains(err.Error(), "names a workspace") {
 			t.Fatalf("version %d with a workspace: %v", version, err)
+		}
+	}
+}
+
+// TestBoardVersion3: a version 3 file naming a workspace still imports into it, approved, and may
+// not carry a review state.
+func TestBoardVersion3(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	acme := addWorkspace(t, s, "acme")
+	b := core.BoardFile{Format: core.BoardFormat, Version: 3, ExportedAt: "2026-06-01T00:00:00.000Z",
+		Repositories: []core.BoardRepo{{Hash: "00ABCDEF", Workspace: "acme", Name: "old", NextID: 1, URL: new("https://h/o/old")}}}
+	if _, err := s.ImportBoard(ctx, b, core.OnConflictRefuse); err != nil {
+		t.Fatal(err)
+	}
+	if ws, r := repoWorkspace(t, s, "00ABCDEF"), reviewOf(t, s, "00ABCDEF"); ws != acme || r.Review != core.ReviewApproved {
+		t.Fatalf("imported into %d as %s, want %d approved", ws, r.Review, acme)
+	}
+	b.Repositories[0].Review = core.ReviewApproved
+	_, err := s.ImportBoard(ctx, b, core.OnConflictReplace)
+	wantCode(t, err, core.Invalid)
+}
+
+// TestBoardReviewRoundTrip: an operator's export and import keeps each repository's state, in an
+// empty database and when it replaces repositories in another state.
+func TestBoardReviewRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	src := open(t)
+	src.rand = hashRand("00000001", "00000002", "00000003")
+	want := map[string]string{"00000001": core.ReviewPending, "00000002": core.ReviewApproved, "00000003": core.ReviewRejected}
+	for range want {
+		r, err := src.CreateRepo(ctx, core.NewRepo{URL: "https://h/o/" + rand.Text(), Pending: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		setReview(t, src, r.Hash, want[r.Hash])
+		if err := src.SetRepoRead(ctx, r.Hash, core.RepoRead{Status: core.ReadUnreadable, Error: "gone"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exported, err := src.ExportBoard(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := core.WriteBoard(&buf, exported); err != nil {
+		t.Fatal(err)
+	}
+	file, err := core.ReadBoard(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := openConfig(t, testDB(t))
+	for _, mode := range []string{core.OnConflictRefuse, core.OnConflictReplace} {
+		if _, err := dst.ImportBoard(ctx, file, mode); err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		again, err := dst.ExportBoard(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again.ExportedAt = exported.ExportedAt
+		if got, want := boardJSON(t, again), boardJSON(t, exported); got != want {
+			t.Errorf("%s: round trip\n got %s\nwant %s", mode, got, want)
+		}
+		for hash, state := range want {
+			if got := reviewOf(t, dst, hash).Review; got != state {
+				t.Errorf("%s: %s is %s, want %s", mode, hash, got, state)
+			}
+			// the replace that follows finds every repository in another state
+			setReview(t, dst, hash, map[string]string{core.ReviewPending: core.ReviewApproved,
+				core.ReviewApproved: core.ReviewRejected, core.ReviewRejected: core.ReviewApproved}[state])
 		}
 	}
 }

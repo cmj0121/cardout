@@ -36,6 +36,7 @@ import {
   isSample,
   needsAttention,
   readBadge,
+  reviewNotice,
   sourceForm,
   tokenForm,
 } from "./repo-form.js";
@@ -51,6 +52,7 @@ import { landing } from "./overview.js";
 import { parseRepoURL } from "../lib/repourl.js";
 import { trackDirty } from "./create.js";
 import { t, tn, withName } from "../lib/i18n.js";
+import { closedLabel, isClosed } from "../lib/review.js";
 
 export const SETUP_STATUSES = [...BOARD_STATUSES, ...SIDE_STATUSES];
 
@@ -358,6 +360,7 @@ export function ruleOrigin(from) {
 // repo and onRefresh are given for a repo the server can read itself (it has a URL).
 export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
   const remote = Boolean(repo?.url);
+  const closed = isClosed(repo);
   return section(
     "setup-rules",
     t("rules.title"),
@@ -375,11 +378,16 @@ export function rulesSection(rules, hash, { repo, onRefresh } = {}) {
         { class: "setup-actions rules-refresh" },
         iconAction("button", {
           name: "retry",
-          label: t("rules.refresh"),
+          label: closed ? closedLabel(t("rules.refresh")) : t("rules.refresh"),
           className: "icon-button-primary",
+          disabled: closed,
           onClick: (e) => onRefresh(e.currentTarget),
         }),
-        h("span", { class: "setup-hint" }, lastRead(repo)),
+        h(
+          "span",
+          { class: "setup-hint" },
+          closed ? t("review.noRead") : lastRead(repo),
+        ),
       ),
     rules?.defaultsBy &&
       h(
@@ -433,6 +441,7 @@ export function registerSection({ api, toast, go, session }) {
         toast,
         onCreated: (repo) => go(settingsHash(repo.hash, null, api.workspace())),
         github: session?.authEnabled === true,
+        review: session?.repoReview === true,
       },
       { primary: false },
     ),
@@ -457,6 +466,7 @@ export function sourceSection(
         YAML(),
         t("setup.source.noUrl.after"),
       ),
+      reviewNotice(repo),
       forms.source,
     );
   const href = safeHref(repo.url);
@@ -469,7 +479,7 @@ export function sourceSection(
       { class: "fields setup-fields" },
       field(
         t("setup.source.url"),
-        href
+        href && !isClosed(repo)
           ? h("a", { href, target: "_blank", rel: "noopener" }, repo.url)
           : h("code", {}, repo.url),
       ),
@@ -495,6 +505,7 @@ export function sourceSection(
         ),
     ),
     repo.readStatus === "unreadable" &&
+      !isClosed(repo) &&
       h(
         "p",
         { class: "read-error", role: "status" },
@@ -535,12 +546,18 @@ export function issuesSection(
   const href = safeHref(repo.url);
   if (!session?.authEnabled || !href || new URL(href).hostname !== "github.com")
     return null;
-  const status = h("p", { class: "setup-hint", role: "status" }, note);
+  const closed = isClosed(repo);
+  const status = h(
+    "p",
+    { class: "setup-hint", role: "status" },
+    closed ? t("review.noIssues") : note,
+  );
   const action = session.user
     ? iconAction("button", {
         name: "tray",
-        label: t("issues.import"),
+        label: closed ? closedLabel(t("issues.import")) : t("issues.import"),
         className: "icon-button-primary",
+        disabled: closed,
         onClick: async () => {
           setBusy(action, true);
           try {
@@ -1061,7 +1078,12 @@ export function render(
     const made = {
       url: repo.url,
       hasToken: repo.hasToken,
-      source: sourceForm({ api, toast, repo }),
+      source: sourceForm({
+        api,
+        toast,
+        repo,
+        review: session?.repoReview === true,
+      }),
       token: tokenForm({ api, toast, repo }),
     };
     forms.set(repo.hash, made);

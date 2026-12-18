@@ -57,7 +57,9 @@ import {
   trackDirty,
 } from "./create.js";
 import { formatDate, getLocale, t, tn } from "../lib/i18n.js";
+import { closedLabel, isClosed } from "../lib/review.js";
 import { openConvert } from "./convert.js";
+import { reviewNotice } from "./repo-form.js";
 import { proposalOf } from "../lib/proposal.js";
 import {
   PROPOSAL_ICON,
@@ -725,9 +727,9 @@ export const NEXT_STEPS = ["propose", "unblock", "queue"];
 // Marks the next step of `list` primary and moves it to the end of the row,
 // where the eye lands last; the rest keep their order.
 export function withNextStep(list) {
-  const step = NEXT_STEPS.map((n) => list.find((a) => a.name === n)).find(
-    Boolean,
-  );
+  const step = NEXT_STEPS.map((n) =>
+    list.find((a) => a.name === n && !a.disabled),
+  ).find(Boolean);
   if (!step) return list;
   return [...list.filter((a) => a !== step), { ...step, primary: true }];
 }
@@ -735,9 +737,19 @@ export function withNextStep(list) {
 // The foot's icon actions after Comment, in order; only those that apply,
 // the next step (withNextStep) last.
 // `below` is every card nested under it (an epic or story queues those);
-// `column` is its board column's keys (columnKeys), which adds Up and Down.
-export function cardActions(card, below = [], column = null) {
+// `column` is its board column's keys (columnKeys), which adds Up and Down;
+// `closed`, a repository that is not approved, turns off what files or queues cards.
+export function cardActions(card, below = [], column = null, closed = false) {
   const at = column?.indexOf(card.key) ?? -1;
+  const off = (a) =>
+    closed
+      ? {
+          ...a,
+          label: closedLabel(a.label),
+          tip: closedLabel(a.label),
+          disabled: true,
+        }
+      : a;
   return withNextStep(
     [
       canEdit(card) && { name: "edit", icon: "edit", label: t("card.edit") },
@@ -746,11 +758,12 @@ export function cardActions(card, below = [], column = null) {
         icon: "convert",
         label: t("card.convert"),
       },
-      card.status !== "closed" && {
-        name: "child",
-        icon: "add",
-        label: t("card.addChild"),
-      },
+      card.status !== "closed" &&
+        off({
+          name: "child",
+          icon: "add",
+          label: t("card.addChild"),
+        }),
       at !== -1 && {
         name: "up",
         icon: "up",
@@ -763,21 +776,25 @@ export function cardActions(card, below = [], column = null) {
         label: t("menu.down"),
         disabled: at === column.length - 1,
       },
-      ...queueActions(card, below).map(({ name, count }) => ({
-        name,
-        icon: name,
-        label: queueLabel(name, card, count),
-        tip: t("card.queueTip", {
+      ...queueActions(card, below).map(({ name, count }) => {
+        const action = {
+          name,
+          icon: name,
           label: queueLabel(name, card, count),
-          note: queueNote(name, card, count),
+          tip: t("card.queueTip", {
+            label: queueLabel(name, card, count),
+            note: queueNote(name, card, count),
+          }),
+        };
+        return name === "queue" ? off(action) : action;
+      }),
+      proposalOf(card) &&
+        off({
+          name: "propose",
+          icon: PROPOSAL_ICON,
+          label: proposalLabel(),
+          tip: proposalTip(),
         }),
-      })),
-      proposalOf(card) && {
-        name: "propose",
-        icon: PROPOSAL_ICON,
-        label: proposalLabel(),
-        tip: proposalTip(),
-      },
       statusTargets(card).length > 0 && {
         name: "unblock",
         icon: "unblock",
@@ -1145,9 +1162,10 @@ function stopEditing(m, want) {
   draw(m);
 }
 
-function content(card, ancestors, tree, base, deps, column, m) {
+function content(card, ancestors, tree, base, deps, column, repo, m) {
   const below = descendants(tree);
   const body = [
+    !m.edit && reviewNotice(repo),
     m.edit ??
       detail(card, ancestors.at(-1) ?? null, base, deps, (key, code) =>
         copyKey(key, code, m.ctx.toast),
@@ -1159,9 +1177,10 @@ function content(card, ancestors, tree, base, deps, column, m) {
         : h("p", { class: "empty" }, t("card.noNested")),
     ),
     section(t("card.activity"), activity(card)),
-  ];
-  const bar = actionBar(cardActions(card, below, column), (name) =>
-    act(m, name),
+  ].filter(Boolean);
+  const bar = actionBar(
+    cardActions(card, below, column, isClosed(repo)),
+    (name) => act(m, name),
   );
   return { crumbs: breadcrumb(card, ancestors, m.base), body, bar };
 }
@@ -1240,7 +1259,10 @@ function act(m, name) {
       },
     });
   if (name === "unblock") {
-    const targets = statusTargets(card);
+    // A closed repository queues no card, so it is not offered.
+    const targets = statusTargets(card).filter(
+      (s) => !(m.shown.closed && s === "queued"),
+    );
     const choice = unblockChoice(targets, m.to);
     const select = h(
       "select",
@@ -1435,12 +1457,12 @@ async function draw(m) {
   m.expiry.stop();
   const { api } = m.ctx;
   const key = m.key;
-  let card, ancestors, tree, base, deps, all;
+  let card, ancestors, tree, base, deps, all, repos;
   // An empty body (the modal just opened) shows the loader while it waits.
   const stop = loadingIn(m.body, t("card.loading"));
   try {
     card = await api.getCard(key);
-    [ancestors, tree, base, deps, all] = card
+    [ancestors, tree, base, deps, all, repos] = card
       ? await Promise.all([
           api.getAncestors(key),
           api.getTree(key),
@@ -1449,8 +1471,10 @@ async function draw(m) {
           BOARD_STATUSES.includes(card.status)
             ? api.listCards({ repo: card.repo })
             : [],
+          // Only for its review state: without it the server still refuses.
+          api.listRepos().catch(() => []),
         ])
-      : [[], null, null, {}, []];
+      : [[], null, null, {}, [], []];
   } catch (err) {
     stop();
     if (mine !== m.turn) return;
@@ -1472,8 +1496,14 @@ async function draw(m) {
   m.dialog.className = `card-modal status-${card?.status ?? "missing"}${m.edit ? " editing" : ""}`;
   if (card) {
     const column = columnKeys(card, all);
-    const parts = content(card, ancestors, tree, base, deps, column, m);
-    m.shown = { card, below: descendants(tree), column };
+    const repo = repos.find((r) => r.hash === card.repo);
+    const parts = content(card, ancestors, tree, base, deps, column, repo, m);
+    m.shown = {
+      card,
+      below: descendants(tree),
+      column,
+      closed: isClosed(repo),
+    };
     m.crumbs.replaceChildren(parts.crumbs);
     if (m.edit && m.body.firstChild === m.edit) {
       // Keep the open edit form (and its focus); refresh what follows it.

@@ -15,6 +15,27 @@ export default {
   "markdown.todo": "not done",
   "api.network": "cannot reach the CardOut server",
   "api.http": "request failed with HTTP {status}",
+  "api.notApproved":
+    "a CardOut admin has not approved this repository: until then its cards cannot be added, queued or picked, and the server does not read it. A card an agent already holds can still be finished.",
+
+  // The review of new repositories
+  "review.pending": "Waiting for approval",
+  "review.approved": "Approved",
+  "review.rejected": "Rejected",
+  "review.option": "{name} ({state})",
+  "review.off": "{label}: a CardOut admin has not approved this repository",
+  "review.before":
+    "A CardOut admin approves each new repository. Until then the server does not read it, and its cards cannot be added, queued or picked.",
+  "review.notice.pending":
+    "This repository waits for a CardOut admin's approval.",
+  "review.notice.rejected": "A CardOut admin rejected this repository.",
+  "review.notice.text":
+    "The server does not read it, and its cards cannot be added, queued or picked. A card an agent already holds can still be finished.",
+  "review.notice.later": "An admin can still approve it later.",
+  "review.notice.noUrl": "An admin can approve it only once it has a URL.",
+  "review.noRead": "Not read until a CardOut admin approves this repository",
+  "review.noIssues":
+    "Issues can be imported once a CardOut admin approves this repository.",
 
   // Language
   "lang.label": "Language",
@@ -42,6 +63,10 @@ export default {
   "wsImport.repo": "{name} ({hash}): {cards}",
   "wsImport.replaceRepo":
     "{name} ({hash}): {cards} from the file, in place of the {current} here",
+  "wsImport.review.pending": "Will wait for a CardOut admin's approval",
+  "wsImport.review.rejected": "Stays rejected by a CardOut admin",
+  "wsImport.waiting":
+    "These repositories wait for a CardOut admin's approval. Until then the server does not read them, and their cards cannot be queued or picked.",
   "wsImport.after": "Afterwards this workspace holds {repos} and {cards}.",
   "wsImport.repos.one": "{n} repository",
   "wsImport.repos.other": "{n} repositories",
@@ -236,6 +261,8 @@ export default {
   // Board
   "board.loading": "Loading the board…",
   "board.empty.board": "No cards yet: start with a new one",
+  "board.empty.closed":
+    "Cards can be added once a CardOut admin approves this repository",
   "board.empty.filtered": "No cards match this filter",
   "board.empty.initial": "Queue a card to hand it to agents",
   "board.empty.queued": "Agents take the top card",
@@ -569,6 +596,8 @@ export default {
   "check.unreadable":
     "The server cannot read this repository, so merge checks wait",
   "check.noUrl": "No merge checks: the repository has no URL",
+  "check.notApproved":
+    "No merge checks: a CardOut admin has not approved this repository",
   "check.never": "The server has not checked this repository yet",
   "check.last": "Last scan {at} ({ago})",
   "check.due": "The next check is due now",
@@ -614,8 +643,12 @@ export default {
   "repo.tokenRequired": "enter the token to save",
   "repo.register": "Register repository",
   "repo.registered": "Registered {name}",
+  "repo.registeredWaits":
+    "Registered {name}; it waits for a CardOut admin's approval",
   "repo.addUrl": "Add URL",
   "repo.urlAdded": "Added the URL to {name}",
+  "repo.urlAddedWaits":
+    "Added the URL to {name}; it waits for a CardOut admin's approval",
   "repo.saveToken": "Save token",
   "repo.tokenSaved": "Saved the access token",
   "repo.read.ok": "Read",
@@ -674,12 +707,15 @@ export default {
   "picker.noMatch": "No repository matches “{query}”.",
   "picker.tooMany": "Pick at most {max} at a time; {n} are picked.",
   "picker.note.created": "Imported",
+  "picker.note.waits": "Imported, waits for approval",
   "picker.note.linked": "Now reads with your sign-in",
   "picker.note.exists": "Already on the board",
   "picker.note.onBoard": "On the board",
   "picker.note.failed": "import failed",
   "picker.sum.created.one": "Imported {n} repository",
   "picker.sum.created.other": "Imported {n} repositories",
+  "picker.sum.waits.one": "{n} waits for a CardOut admin's approval",
+  "picker.sum.waits.other": "{n} wait for a CardOut admin's approval",
   "picker.sum.linked.one": "{n} now read with your GitHub sign-in",
   "picker.sum.linked.other": "{n} now read with your GitHub sign-in",
   "picker.sum.exists.one": "{n} already on the board",
@@ -791,6 +827,8 @@ export default {
   "audit.action.repo.create": "Repository added",
   "audit.action.repo.update": "Repository settings changed",
   "audit.action.repo.delete": "Repository deleted",
+  "audit.action.repo.approve": "Repository approved",
+  "audit.action.repo.reject": "Repository rejected",
   "audit.action.user.deactivate": "User deactivated",
   "audit.action.user.reactivate": "User reactivated",
   "audit.action.user.signout": "User signed out everywhere",
@@ -1070,18 +1108,20 @@ export default {
     "Ends {login}'s {n} session on every device. Their agent tokens keep working, and they can sign in again.",
   "admin.users.signoutText.other":
     "Ends {login}'s {n} sessions on every device. Their agent tokens keep working, and they can sign in again.",
+  "admin.confirm.wait": "The action is ready in a moment.",
+  "admin.confirm.ready": "The action is ready.",
   "admin.users.signoutSelf": "That is you: this browser is signed out too.",
   "admin.users.signedOut.one": "Signed {login} out: {n} session ended",
   "admin.users.signedOut.other": "Signed {login} out: {n} sessions ended",
   "admin.tab.repos": "Repositories",
   "admin.tab.repos.text":
-    "Every workspace's repositories and how the server last read them. Their cards, tokens and rules stay with their workspace.",
+    "Every workspace's repositories, how the server last read them, and the new ones that wait for approval. Their cards, tokens and rules stay with their workspace.",
   "admin.tab.workspaces": "Workspaces",
   "admin.tab.workspaces.text":
     "Each workspace's plan, how much of it is used, its state and its owners. A workspace put on a smaller plan than it fills gets a grace period, then turns read only.",
   "admin.tab.audit": "Audit log",
   "admin.tab.audit.text":
-    "Changes that outlive a workspace: plans defined and assigned, workspaces deleted, users deactivated, reactivated or signed out, and test alerts sent.",
+    "Changes that outlive a workspace: plans defined and assigned, workspaces deleted, repositories approved and rejected, users deactivated, reactivated or signed out, and test alerts sent.",
   "admin.tab.alerts": "Alerts",
   "admin.tab.alerts.text":
     "Where the server tells its admins of admin sign-ins, new users and repositories, deactivations and workspaces turning read only.",
@@ -1098,10 +1138,46 @@ export default {
   "admin.count.grace": "{n} over their plan, in grace",
   "admin.count.readOnly": "{n} read only",
   "admin.count.unreadable": "{n} unreadable",
+  "admin.count.waiting": "{n} waiting for approval",
   "admin.repos.title": "Repositories",
   "admin.repos.filters": "Filter repositories",
   "admin.repos.workspace": "Workspace",
   "admin.repos.status": "Read status",
+  "admin.repos.review": "Approval",
+  "admin.repos.anyReview": "Any approval",
+  "admin.repos.waiting.one": "{n} repository waits for approval.",
+  "admin.repos.waiting.other": "{n} repositories wait for approval.",
+  "admin.repos.waitingNone": "No repository waits for approval.",
+  "admin.repos.moreFailed":
+    "the list changed too much to go on from here. Change a filter or search again to read it from the start",
+  "admin.repos.askedBy": "Asked by",
+  "admin.repos.askedAt": "Asked on",
+  "admin.repos.approvedBy": "Approved by",
+  "admin.repos.rejectedBy": "Rejected by",
+  "admin.repos.decidedAt": "Decided on",
+  "admin.repos.unknown": "Unknown",
+  "admin.repos.needsUrl":
+    "It has no URL, so there is nothing to approve yet. A manager of its workspace adds one in Repo setup.",
+  "admin.repos.approveOne": "Approve {name}",
+  "admin.repos.approved": "Approved {name}",
+  "admin.repos.rejectOne": "Reject {name}",
+  "admin.repos.rejected": "Rejected {name}",
+  "admin.repos.approve.title": "Approve {name}?",
+  "admin.repos.approve.text":
+    "The server starts to read this URL at once, and its cards can be added, queued and picked. An approved repository cannot be rejected later.",
+  "admin.repos.reject.title": "Reject {name}?",
+  "admin.repos.reject.text":
+    "The server will not read it, and its cards cannot be added, queued or picked. Its workspace sees that it was rejected. You can still approve it later.",
+  "admin.repos.changed.url":
+    "Nothing was decided: its URL changed after it was shown. Check the new one first.",
+  "admin.repos.changed.noUrl":
+    "Nothing was decided: it no longer has the URL that was shown.",
+  "admin.repos.changed.gone":
+    "Nothing was decided: {name} is no longer on this server.",
+  "admin.repos.changed.unclear":
+    "Nothing was decided: it changed after it was shown. Check it again.",
+  "admin.repos.changed.approved":
+    "It was approved meanwhile, and an approved repository cannot be rejected.",
   "admin.repos.anyWorkspace": "Every workspace",
   "admin.repos.anyStatus": "Any read status",
   "admin.repos.token": "Reads with",

@@ -18,20 +18,25 @@ const headTimeout = 10 * time.Second
 // to verifying: the remote head, else the repo's scan cursor, else none. A card that already has
 // a verify base keeps it, so a trailer that landed after its first move to verifying still counts
 // once it comes back to verifying (a routine round clears it). It returns the card as stored
-// afterwards; a failure is logged and card returned unchanged.
+// afterwards; a failure is logged and card returned unchanged, unlogged when its repository is closed or
+// was replaced meanwhile.
 func (m *Checker) RecordBase(ctx context.Context, card core.Card) core.Card {
 	if card.Status != "verifying" || card.VerifyBase != nil {
 		return card
 	}
 	ctx = store.AllowReadOnly(ctx)
-	base, err := m.head(ctx, card.Repo)
+	repo, err := store.FindRepo(ctx, m.st, card.Repo)
 	if err == nil {
-		err = m.st.SetVerifyBase(ctx, card.Key, base)
+		ctx = store.ReadOf(ctx, repo)
+		var base *string
+		if base, err = m.head(ctx, repo); err == nil {
+			err = m.st.SetVerifyBase(ctx, card.Key, base)
+		}
 	}
 	if err == nil {
 		card, err = m.st.GetCard(ctx, card.Key)
 	}
-	if err != nil {
+	if err != nil && !moot(err) {
 		m.log.Of(ctx, &m.logger).Error().Err(err).Str("card", card.Key).Msg("verify base not recorded")
 	}
 	return card
@@ -41,40 +46,54 @@ func (m *Checker) RecordBase(ctx context.Context, card core.Card) core.Card {
 // closes through CloseLanded when its trailer is on the default branch, so they go on; otherwise,
 // or when the branch cannot be read, through CloseCard, which blocks them.
 func (m *Checker) CloseCard(ctx context.Context, key, text string, by core.Actor) (core.Closed, error) {
-	if m.BaseLanded(ctx, key) {
-		return m.st.CloseLanded(ctx, key, text, by)
+	if closed, ok, err := m.CloseLanded(ctx, key, text, by); ok {
+		return closed, err
 	}
 	return m.st.CloseCard(ctx, key, text, by)
 }
 
-// BaseLanded reports whether key is a task or bug, neither merged nor closed, that has open cards
+// CloseLanded closes key for by through the store's CloseLanded when baseLanded finds it landed; ok is
+// false, with nothing written, when it does not or its repository was replaced since.
+func (m *Checker) CloseLanded(ctx context.Context, key, text string, by core.Actor) (closed core.Closed, ok bool, err error) {
+	ctx, landed := m.baseLanded(ctx, key)
+	if !landed {
+		return core.Closed{}, false, nil
+	}
+	closed, err = m.st.CloseLanded(ctx, key, text, by)
+	return closed, !moot(err), err
+}
+
+// baseLanded reports whether key is a task or bug, neither merged nor closed, that has open cards
 // stacked on it and whose trailer the default branch carries, scanning the window from its
-// creation whatever its verify base. A failed read reports false.
-func (m *Checker) BaseLanded(ctx context.Context, key string) bool {
+// creation whatever its verify base. A failed read reports false. The context it returns is ctx bound
+// to the repository read, for the write that relies on the answer.
+func (m *Checker) baseLanded(parent context.Context, key string) (context.Context, bool) {
+	ctx := parent
 	c, err := m.st.GetCard(ctx, key)
 	if err != nil || (c.Type != "task" && c.Type != "bug") || (!slices.Contains(core.OpenStatuses, c.Status) && c.Status != "blocked") {
-		return false
+		return parent, false
 	}
 	cards, err := m.st.ListCards(ctx, core.CardFilter{Repo: c.Repo, Status: core.OpenStatuses})
 	if err != nil || !slices.ContainsFunc(cards, func(d core.Card) bool { return d.StackedOn != nil && *d.StackedOn == key }) {
-		return false
+		return parent, false
 	}
 	ctx = store.AllowReadOnly(ctx)
 	repo, err := store.FindRepo(ctx, m.st, c.Repo)
+	parent = store.ReadOf(parent, repo)
 	if err != nil || repo.URL == nil {
-		return false
+		return parent, false
 	}
 	u, err := core.ParseRepoURL(*repo.URL)
 	if err != nil {
-		return false
+		return parent, false
 	}
 	src, inst, err := m.source(ctx, c.Repo, u)
 	if err != nil {
-		return false
+		return parent, false
 	}
 	rules, err := m.st.GetRules(ctx, c.Repo)
 	if err != nil {
-		return false
+		return parent, false
 	}
 	rctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
@@ -83,17 +102,13 @@ func (m *Checker) BaseLanded(ctx context.Context, key string) bool {
 	m.creds.RateLimited(inst, err)
 	if err != nil {
 		m.log.Of(ctx, &m.logger).Warn().Err(err).Str("card", key).Msg("closed base's landing unreadable; blocking the cards stacked on it")
-		return false
+		return parent, false
 	}
-	return len(sc.Landed) > 0
+	return parent, len(sc.Landed) > 0
 }
 
 // head returns the default-branch head of repo for a verify base; nil when unknown.
-func (m *Checker) head(ctx context.Context, hash string) (*string, error) {
-	repo, err := store.FindRepo(ctx, m.st, hash)
-	if err != nil {
-		return nil, err
-	}
+func (m *Checker) head(ctx context.Context, repo core.Repo) (*string, error) {
 	fallback := func() (*string, error) {
 		if repo.CursorSHA == "" {
 			return nil, nil
@@ -107,11 +122,11 @@ func (m *Checker) head(ctx context.Context, hash string) (*string, error) {
 	if err != nil {
 		return nil, err
 	}
-	src, inst, err := m.source(ctx, hash, u)
+	src, inst, err := m.source(ctx, repo.Hash, u)
 	if err != nil {
 		return fallback()
 	}
-	rules, err := m.st.GetRules(ctx, hash)
+	rules, err := m.st.GetRules(ctx, repo.Hash)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +135,7 @@ func (m *Checker) head(ctx context.Context, hash string) (*string, error) {
 	sha, err := m.rd.Head(hctx, src, ScanBranch(rules, discovered(repo)))
 	m.creds.RateLimited(inst, err)
 	if err != nil {
-		m.log.Of(ctx, &m.logger).Warn().Err(err).Str("repo", hash).Msg("default-branch head unreadable; using the scan cursor")
+		m.log.Of(ctx, &m.logger).Warn().Err(err).Str("repo", repo.Hash).Msg("default-branch head unreadable; using the scan cursor")
 		return fallback()
 	}
 	return &sha, nil

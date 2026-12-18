@@ -283,10 +283,12 @@ func (a *api) unblock(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	if in.To == "closed" && a.blockedLanded(ctx, c.Param("key")) {
-		closed, err := a.st.CloseLanded(ctx, c.Param("key"), in.Text, reqctx.Actor(c))
-		respond(a, c, http.StatusOK, closed.Card, err)
-		return
+	if in.To == "closed" && a.blocked(ctx, c.Param("key")) {
+		// a base whose trailer has landed closes without blocking the cards stacked on it
+		if closed, ok, err := a.mc.CloseLanded(ctx, c.Param("key"), in.Text, reqctx.Actor(c)); ok {
+			respond(a, c, http.StatusOK, closed.Card, err)
+			return
+		}
 	}
 	card, err := a.st.Unblock(ctx, c.Param("key"), in.To, in.Text, reqctx.Actor(c))
 	if err == nil {
@@ -295,11 +297,10 @@ func (a *api) unblock(c *gin.Context) {
 	respond(a, c, http.StatusOK, card, err)
 }
 
-// blockedLanded reports whether key is blocked and, as mergecheck.Checker.BaseLanded says, a base whose
-// trailer has landed: unblocking it to closed then keeps the cards stacked on it.
-func (a *api) blockedLanded(ctx context.Context, key string) bool {
+// blocked reports whether key is a blocked card.
+func (a *api) blocked(ctx context.Context, key string) bool {
 	card, err := a.st.GetCard(ctx, key)
-	return err == nil && card.Status == "blocked" && a.mc.BaseLanded(ctx, key)
+	return err == nil && card.Status == "blocked"
 }
 
 func (a *api) queue(c *gin.Context) {

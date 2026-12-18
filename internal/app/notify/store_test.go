@@ -288,3 +288,50 @@ func TestNotifyingWorkspaceChanges(t *testing.T) {
 
 // local is the person the mutations are made as.
 var local = core.Actor{Kind: "human", Name: "local"}
+
+// decidedStore holds a repository that already has the state a decision gives it.
+type decidedStore struct{ moveStore }
+
+func (decidedStore) DecideRepo(context.Context, string, string, bool, core.Actor) (core.AdminRepo, bool, error) {
+	return core.AdminRepo{Hash: apptest.RepoA}, false, nil
+}
+
+// TestNotifyingDecideRepo: a decision on a repository reaches its own workspace's streams, whatever
+// workspace ctx is scoped to; an approval also wakes the agents waiting there for cards, and one
+// that changes nothing publishes nothing.
+func TestNotifyingDecideRepo(t *testing.T) {
+	for _, approve := range []bool{false, true} {
+		b := NewBroker(zerolog.Nop(), DefaultCaps)
+		own, cancelOwn := subscribe(t, b, apptest.RepoA)
+		defer cancelOwn()
+		other, cancelOther, _ := b.Subscribe(Subscriber{Workspace: 2, Repo: AllRepos})
+		defer cancelOther()
+		waiting, cancelWait := b.Wake(core.DefaultWorkspace)
+		defer cancelWait()
+		st := Wrap(moveStore{}, b, nil)
+		if _, _, err := st.DecideRepo(store.InWorkspace(t.Context(), 2), apptest.RepoA, "https://h/o/a", approve, local); err != nil {
+			t.Fatal(err)
+		}
+		if c := apptest.Recv(t, own); c.Kind != "repos" || c.About != apptest.RepoA {
+			t.Errorf("approve %v: change = %+v, want repos about %s", approve, c, apptest.RepoA)
+		}
+		if approve {
+			if c := apptest.Recv(t, own); c.Kind != "resync" || c.Repo != apptest.RepoA {
+				t.Errorf("change = %+v, want a resync of %s", c, apptest.RepoA)
+			}
+		}
+		apptest.AssertEmpty(t, own)
+		apptest.AssertEmpty(t, other)
+		if woke(waiting) != approve {
+			t.Errorf("approve %v: waiting agents woken = %v", approve, !approve)
+		}
+
+		if _, _, err := Wrap(decidedStore{}, b, nil).DecideRepo(t.Context(), apptest.RepoA, "https://h/o/a", approve, local); err != nil {
+			t.Fatal(err)
+		}
+		apptest.AssertEmpty(t, own)
+		if woke(waiting) {
+			t.Errorf("approve %v again woke the waiting agents", approve)
+		}
+	}
+}

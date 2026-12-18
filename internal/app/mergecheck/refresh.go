@@ -24,7 +24,8 @@ func (m *Checker) CheckRepo(ctx context.Context, hash string) error {
 
 // Refresh does CheckRepo and returns the repo as stored afterwards and whether the read succeeded.
 // It runs while the repository's workspace is read only too, whatever starts it: its schedule, a
-// webhook or a person's refresh.
+// webhook or a person's refresh. A repository no CardOut admin approved answers not_approved: it
+// is not read, and nothing is recorded; nor is anything once it is closed or replaced meanwhile.
 func (m *Checker) Refresh(ctx context.Context, hash string) (_ core.Repo, readOK bool, err error) {
 	defer func() { m.counted(readOK, err) }()
 	ctx = store.AllowReadOnly(ctx)
@@ -32,6 +33,10 @@ func (m *Checker) Refresh(ctx context.Context, hash string) (_ core.Repo, readOK
 	if err != nil {
 		return core.Repo{}, false, err
 	}
+	if err := core.CheckReview(hash, repo.Review); err != nil {
+		return core.Repo{}, false, err
+	}
+	ctx = store.ReadOf(ctx, repo)
 	if repo.URL == nil {
 		return core.Repo{}, false, &core.Error{Code: core.Invalid, Message: "repository " + hash + " has no URL"}
 	}
@@ -50,6 +55,9 @@ func (m *Checker) Refresh(ctx context.Context, hash string) (_ core.Repo, readOK
 		read = core.RepoRead{Status: core.ReadUnreadable, Error: cause.Error()}
 	} else {
 		src, inst, read, cause = m.read(ctx, hash, u)
+		if moot(cause) {
+			return core.Repo{}, false, cause
+		}
 	}
 	var scanErr error
 	if read.Status == core.ReadOK {
@@ -97,12 +105,16 @@ func (m *Checker) logRead(hash, prev string, read core.RepoRead, cause error) {
 }
 
 // source returns the gitsrc source of the repository at u with the token it reads with, and the
-// GitHub App installation that token is from (0 for none).
+// GitHub App installation that token is from (0 for none); a repository no CardOut admin approved
+// answers not_approved.
 func (m *Checker) source(ctx context.Context, hash string, u core.RepoURL) (gitsrc.Source, int64, error) {
 	token, inst, err := m.creds.TokenOf(ctx, hash, u)
 	if e, ok := errors.AsType[*gitsrc.ReadError](err); ok {
 		m.log.Of(ctx, &m.logger).Warn().Str("repo", hash).Str("reason", e.Reason).Msg("repository token unavailable")
 		return gitsrc.Source{}, inst, err
+	}
+	if core.CodeOf(err) == core.NotApproved {
+		return gitsrc.Source{}, 0, err
 	}
 	if err != nil {
 		m.log.Of(ctx, &m.logger).Warn().Err(err).Str("repo", hash).Msg("repository token unreadable")
@@ -156,9 +168,15 @@ const (
 	ResultError      = "error"
 )
 
-// counted reports a Refresh outcome to the counter, if there is one.
+// moot reports whether err says the repository is closed, or was replaced while it was read: the read
+// then ends with nothing to record and no failure to log.
+func moot(err error) bool {
+	return core.CodeOf(err) == core.NotApproved || errors.Is(err, store.ErrReplaced)
+}
+
+// counted reports a Refresh outcome to the counter, if there is one; a moot read does not count.
 func (m *Checker) counted(read bool, err error) {
-	if m.count == nil {
+	if m.count == nil || moot(err) {
 		return
 	}
 	switch {

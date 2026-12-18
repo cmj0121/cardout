@@ -83,23 +83,25 @@ type repoIn struct {
 func (m *mcpTools) repoTools(s *mcp.Server) {
 	st := m.st
 
-	addTool(s, m, "repo_register", "Register a repository on the board by its git URL; the server generates its hash and reads its rules.",
+	addTool(s, m, "repo_register", "Register a repository on the board by its git URL; the server generates its hash and reads its rules. An answer with review \"pending\" means the repository waits for a CardOut admin: nothing is read from it and no card is filed, queued or picked in it until it is approved.",
 		func(ctx context.Context, in repoRegisterIn) (core.Repo, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
 				return core.Repo{}, err
 			}
+			by.Member = store.TokenMember(ctx)
+			login, pending := m.reviewed(ctx)
+			if pending { // a request for review names a person, a session's too, never the agent
+				by.Member = cmp.Or(by.Member, login, "unknown")
+			}
 			ctx, cancel := context.WithTimeout(store.AuditAs(ctx, by), mergecheck.Timeout)
 			defer cancel()
-			repo, err := st.CreateRepo(ctx, core.NewRepo{URL: in.URL, Name: in.Name})
+			repo, err := st.CreateRepo(ctx, core.NewRepo{URL: in.URL, Name: in.Name, Pending: pending})
 			if err != nil {
 				return core.Repo{}, err
 			}
-			who := by
-			who.Member = cmp.Or(by.Member, store.TokenMember(ctx)) // as the store's audit row names it
-			m.alerts.Send(adminalert.Event{Kind: adminalert.RepoNew, Actor: adminalert.Actor(who), Where: core.SlugOrDefault(repo.Workspace), Items: []string{repo.Name}})
-			repo, _, err = m.mc.Refresh(ctx, repo.Hash)
-			return repo, err
+			m.alerts.Send(adminalert.RepoAdded(by, repo))
+			return m.mc.ReadNow(ctx, repo)
 		})
 	addTool(s, m, "repo_sync", "Refresh the board's rules for a repository: the server re-reads .cardout.yaml, or uses rules_yaml when it cannot read the repository or the default branch has no .cardout.yaml, and lays it over the home defaults sent as defaults_yaml; do this before working.",
 		func(ctx context.Context, in repoSyncIn) (repoSyncOut, error) {
@@ -111,6 +113,13 @@ func (m *mcpTools) repoTools(s *mcp.Server) {
 			if !manager && (in.RulesYAML != "" || in.DefaultsYAML != "") {
 				return repoSyncOut{}, errRulesByManager
 			}
+			repo, err := store.FindRepo(ctx, st, in.Repo)
+			if err != nil {
+				return repoSyncOut{}, err
+			}
+			if err := core.CheckReview(in.Repo, repo.Review); err != nil {
+				return repoSyncOut{}, err
+			}
 			var defaults []byte
 			if in.DefaultsYAML != "" {
 				defaults = []byte(in.DefaultsYAML)
@@ -120,7 +129,7 @@ func (m *mcpTools) repoTools(s *mcp.Server) {
 			}
 			ctx, cancel := context.WithTimeout(ctx, mergecheck.Timeout)
 			defer cancel()
-			out, err := m.syncRules(ctx, in, manager, defaults, by)
+			out, err := m.syncRules(ctx, in, repo, manager, defaults, by)
 			if err != nil {
 				return repoSyncOut{}, err
 			}
@@ -180,16 +189,12 @@ func (m *mcpTools) mergeStubs(s *mcp.Server) {
 
 var errMergeMoved = reqctx.Invalid("the merge check now runs on the server; add this repository's URL on the board (Repo setup)")
 
-// syncRules is repo_sync before the home defaults: the server re-reads .cardout.yaml, or takes
+// syncRules is repo_sync of repo before the home defaults: the server re-reads .cardout.yaml, or takes
 // rules_yaml when it cannot read the repository or the default branch has none. No rules can be
 // built over stored home defaults that no longer parse, so a manager's defaults (nil = none) replace
 // those first.
-func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, manager bool, defaults []byte, by core.Actor) (repoSyncOut, error) {
+func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, repo core.Repo, manager bool, defaults []byte, by core.Actor) (repoSyncOut, error) {
 	st := m.st
-	repo, err := store.FindRepo(ctx, st, in.Repo)
-	if err != nil {
-		return repoSyncOut{}, err
-	}
 	if manager && core.CodeOf(st.CheckDefaults(ctx, in.Repo)) == core.Invalid {
 		if _, _, err := st.SyncDefaults(ctx, in.Repo, defaults, by); err != nil {
 			return repoSyncOut{}, err
@@ -197,6 +202,7 @@ func (m *mcpTools) syncRules(ctx context.Context, in repoSyncIn, manager bool, d
 	}
 	if repo.URL != nil {
 		var read bool
+		var err error
 		if repo, read, err = m.mc.Refresh(ctx, in.Repo); err != nil {
 			return repoSyncOut{}, err
 		}

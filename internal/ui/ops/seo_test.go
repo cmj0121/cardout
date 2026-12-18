@@ -141,6 +141,32 @@ func TestSEOPublicRepos(t *testing.T) {
 	}
 }
 
+// TestSEOClosedRepo: a public repository that is not approved is in no listing and has no page.
+func TestSEOClosedRepo(t *testing.T) {
+	e := newSEO(t)
+	e.visibility(t, apptest.RepoB, "public")
+	db, err := sql.Open("sqlite", e.path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, state := range []string{core.ReviewPending, core.ReviewRejected} {
+		if _, err := db.Exec("UPDATE repos SET review = ? WHERE hash = ?", state, apptest.RepoB); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/robots.txt", "/sitemap.xml", "/sitemap.txt"} {
+			if rec := e.get(t, path); rec.Code != 200 || strings.Contains(rec.Body.String(), apptest.RepoB) {
+				t.Errorf("%s: GET %s = %d:\n%s", state, path, rec.Code, rec.Body.String())
+			}
+		}
+		for _, path := range []string{"/r/" + apptest.RepoB, "/w/default/r/" + apptest.RepoB} {
+			if rec := e.get(t, path); rec.Code != 404 {
+				t.Errorf("%s: GET %s = %d, want 404", state, path, rec.Code)
+			}
+		}
+	}
+}
+
 func TestSEOEntryPage(t *testing.T) {
 	e := newSEO(t)
 	e.visibility(t, apptest.RepoB, "public")

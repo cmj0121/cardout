@@ -34,8 +34,14 @@ func ValidateBoard(b BoardFile) error {
 			return Errorf(Invalid, "repository %s is listed twice", r.Hash)
 		}
 		seenHash[r.Hash] = true
-		if r.Workspace != "" && b.Version < BoardVersion {
+		if r.Workspace != "" && b.Version < workspaceBoardVersion {
 			return Errorf(Invalid, "repository %s names a workspace, which a version %d board file cannot", r.Hash, b.Version)
+		}
+		if r.Review != "" && b.Version < reviewBoardVersion {
+			return Errorf(Invalid, "repository %s has a review state, which a version %d board file cannot", r.Hash, b.Version)
+		}
+		if r.Review != "" && r.Review != ReviewPending && r.Review != ReviewApproved && r.Review != ReviewRejected {
+			return Errorf(Invalid, "repository %s has review state %q", r.Hash, r.Review)
 		}
 		if _, err := RequireText(r.Name, "name", MaxRepoName); err != nil {
 			return err

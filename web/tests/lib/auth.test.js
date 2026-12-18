@@ -59,6 +59,15 @@ test("fetchSession passes on whether the user is a CardOut admin, and only a tru
   assert.equal(await read(undefined), false);
 });
 
+test("fetchSession passes on repoReview only when the server says true", async () => {
+  const user = { login: "o" };
+  const read = (repoReview) =>
+    fetchSession(apiWith({ authEnabled: true, user, repoReview }));
+  assert.equal((await read(true)).repoReview, true);
+  for (const other of [undefined, false, "true", 1])
+    assert.equal("repoReview" in (await read(other)), false, String(other));
+});
+
 test("fetchSession treats a malformed answer as signed out with auth off", async () => {
   for (const bad of [null, {}, { authEnabled: "yes" }]) {
     assert.deepEqual(await fetchSession(apiWith(bad)), {

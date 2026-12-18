@@ -59,6 +59,7 @@ func (p *issueImporter) importIssues(c *gin.Context) {
 		reqctx.ErrorJSON(c, http.StatusBadRequest, string(core.Invalid), "only a repository on github.com has GitHub issues to import")
 		return
 	}
+	ctx = store.ReadOf(ctx, repo) // its issues are filed only while it is the repository read
 	token, inst, err := p.creds.TokenOf(ctx, hash, u)
 	if _, ok := errors.AsType[*gitsrc.ReadError](err); ok {
 		reqctx.ErrorJSON(c, http.StatusBadGateway, "unavailable", issuesMessage(ctx, err))

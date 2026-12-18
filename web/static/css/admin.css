@@ -260,12 +260,43 @@
   box-shadow: var(--tile-shadow);
 }
 
-.admin-state-grace {
+.admin-state-grace,
+.admin-review-pending {
   border-left-color: var(--queued);
 }
 
-.admin-state-read_only {
+.admin-state-read_only,
+.admin-review-rejected {
   border-left-color: var(--alarm);
+}
+
+/* What an approval is about: the whole URL, wrapped and never cut, its text kept apart from the
+   direction of what surrounds it. */
+.admin-url,
+.ws-import-url {
+  font-size: var(--text-3);
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.admin-waiting {
+  margin: 0 0 var(--space-7);
+  font-weight: 600;
+}
+
+.admin-waiting:empty {
+  display: none;
+}
+
+.ws-import-url,
+.ws-import-review {
+  display: block;
+}
+
+.ws-import-review {
+  color: var(--queued);
+  font-size: var(--text-3);
+  font-weight: 600;
 }
 
 .admin-main {
@@ -278,6 +309,10 @@
 .admin-name,
 .admin-meta {
   overflow-wrap: anywhere;
+}
+
+.admin-name {
+  unicode-bidi: isolate;
 }
 
 .admin-meta {

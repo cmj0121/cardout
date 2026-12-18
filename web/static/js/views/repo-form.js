@@ -3,6 +3,7 @@
 import { signInURL } from "../lib/auth.js";
 import { errorLine, h, iconAction, setBusy, withTip } from "../lib/dom.js";
 import { parseRepoURL } from "../lib/repourl.js";
+import { isClosed } from "../lib/review.js";
 import { sentence, trackDirty } from "./create.js";
 import { t } from "../lib/i18n.js";
 
@@ -23,8 +24,13 @@ export function repoInput({ url, name = "", token = "" }) {
   };
 }
 
-// How the server last read the repo, for its badge.
+// How the server last read the repo, for its badge; one it may not read yet says so.
 export function readState(repo) {
+  if (isClosed(repo))
+    return {
+      tone: repo.review === "rejected" ? "alarm" : "warn",
+      label: t(`review.${repo.review}`),
+    };
   switch (repo.readStatus) {
     case "ok":
       return { tone: "ok", label: t("repo.read.ok") };
@@ -54,7 +60,36 @@ export function readBadge(repo, href) {
   );
 }
 
-// The board flags a repo whose rules and merge checks are stuck, or one a
+// What a closed repository still allows and what it does not, until a CardOut admin approves it;
+// null for any other.
+export function reviewNotice(repo) {
+  if (!isClosed(repo)) return null;
+  return h(
+    "div",
+    {
+      class: `auth-notice review-notice review-notice-${repo.review}`,
+      role: "status",
+    },
+    h(
+      "p",
+      {},
+      h("strong", {}, t(`review.notice.${repo.review}`)),
+      " ",
+      t("review.notice.text"),
+      !repo.url
+        ? [" ", t("review.notice.noUrl")]
+        : repo.review === "rejected"
+          ? [" ", t("review.notice.later")]
+          : null,
+    ),
+  );
+}
+
+// Said before a repository is added, or gets its first URL, while it will wait for approval.
+export const reviewWarning = (id) =>
+  h("p", { class: "field-hint review-warning", id }, t("review.before"));
+
+// The board flags a repo that is not approved, one whose rules and merge checks are stuck, or one a
 // workspace import brought in with no token and no GitHub App installation.
 // A sample repo (`cardout serve --demo`) points at the reserved .invalid
 // domain (RFC 2606), which never resolves: its failed reads are expected, so
@@ -68,10 +103,11 @@ export function isSample(repo) {
 }
 
 export const needsAttention = (repo) =>
-  !isSample(repo) &&
-  (repo?.readStatus === "unreadable" ||
-    repo?.readStatus === "no_url" ||
-    repo?.needsRelink === true);
+  isClosed(repo) ||
+  (!isSample(repo) &&
+    (repo?.readStatus === "unreadable" ||
+      repo?.readStatus === "no_url" ||
+      repo?.needsRelink === true));
 
 // What fixes a repo GitHub refused for its token: "relogin" when it borrows a
 // sign-in's token (and sign-in is on), "token" when it has its own. A GitHub
@@ -117,7 +153,8 @@ export async function linkSignIn({ api, toast, repo }) {
 // (setupHref; none when already there). A repo to re-link also offers, in Repo
 // setup, its token form (onToken) and the workspace's GitHub App (appHref).
 // A repo that still reads without its deactivated account's token is explained
-// in Repo setup only: its board works.
+// in Repo setup only: its board works. For a closed repo no token helps, so it
+// gets its reviewNotice instead.
 export function authNotice(
   repo,
   {
@@ -129,6 +166,7 @@ export function authNotice(
     appHref = null,
   },
 ) {
+  if (isClosed(repo)) return reviewNotice(repo);
   const gone = repo?.linkDeactivated === true;
   if (gone && setupHref && repo.readStatus === "ok") return null;
   const fix = authFix(repo, { signIn });
@@ -258,12 +296,13 @@ function label(text, control, hint, hintId) {
   );
 }
 
-const primary = (name, label) =>
+const primary = (name, label, describedBy = null) =>
   iconAction("button", {
     type: "submit",
     name,
     label,
     className: "icon-button-primary",
+    "aria-describedby": describedBy,
   });
 
 // The token field shows only while the URL points at github.com;
@@ -315,8 +354,9 @@ function onSubmit(form, { inputs, values, check, error, button, toast, run }) {
 }
 
 // Register-repo form; onCreated(repo) runs after the toast. onCancel adds a
-// Cancel button (the add-repo dialog's Manual tab).
-export function repoForm({ api, toast, onCreated, onCancel }) {
+// Cancel button (the add-repo dialog's Manual tab). review: the repo will wait
+// for a CardOut admin's approval, which the form says first.
+export function repoForm({ api, toast, onCreated, onCancel, review = false }) {
   const error = errorLine();
   const url = urlInput();
   const name = h("input", {
@@ -328,7 +368,11 @@ export function repoForm({ api, toast, onCreated, onCancel }) {
   });
   const token = tokenInput();
   const tokenField = tokenLabel(t("repo.token"), token);
-  const submit = primary("add", t("repo.register"));
+  const submit = primary(
+    "add",
+    t("repo.register"),
+    review ? "repo-review" : null,
+  );
   watchURL(url, tokenField, (u) =>
     name.setAttribute("placeholder", u?.displayName ?? "owner/repo"),
   );
@@ -338,6 +382,7 @@ export function repoForm({ api, toast, onCreated, onCancel }) {
     label(t("repo.url"), url),
     label(t("repo.name"), name, t("repo.nameHint"), "repo-name-hint"),
     tokenField,
+    review && reviewWarning("repo-review"),
     error,
     h(
       "div",
@@ -359,7 +404,14 @@ export function repoForm({ api, toast, onCreated, onCancel }) {
     toast,
     async run(input) {
       const repo = await api.createRepo(input);
-      toast(t("repo.registered", { name: repo.name }));
+      toast(
+        t(
+          repo.review === "pending"
+            ? "repo.registeredWaits"
+            : "repo.registered",
+          { name: repo.name },
+        ),
+      );
       onCreated?.(repo);
     },
   });
@@ -367,18 +419,24 @@ export function repoForm({ api, toast, onCreated, onCancel }) {
 }
 
 // A repo registered before URLs: add its git URL, and a token for a private GitHub repo.
-export function sourceForm({ api, toast, repo }) {
+// review as in repoForm.
+export function sourceForm({ api, toast, repo, review = false }) {
   const error = errorLine();
   const url = urlInput();
   const token = tokenInput();
   const tokenField = tokenLabel(t("repo.token"), token);
-  const submit = primary("check", t("repo.addUrl"));
+  const submit = primary(
+    "check",
+    t("repo.addUrl"),
+    review ? "source-review" : null,
+  );
   watchURL(url, tokenField);
   const form = h(
     "form",
     { class: "repo-form source-form", novalidate: true },
     label(t("repo.url"), url),
     tokenField,
+    review && reviewWarning("source-review"),
     error,
     h("div", { class: "dialog-actions" }, submit),
   );
@@ -389,8 +447,12 @@ export function sourceForm({ api, toast, repo }) {
     button: submit,
     toast,
     async run(patch) {
-      await api.updateRepo(repo.hash, patch);
-      toast(t("repo.urlAdded", { name: repo.name }));
+      const out = await api.updateRepo(repo.hash, patch);
+      toast(
+        t(out?.review === "pending" ? "repo.urlAddedWaits" : "repo.urlAdded", {
+          name: repo.name,
+        }),
+      );
     },
   });
   return form;

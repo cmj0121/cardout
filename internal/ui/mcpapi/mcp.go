@@ -23,6 +23,7 @@ import (
 	"github.com/cmj0121/cardout/internal/app/notify"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
+	"github.com/cmj0121/cardout/internal/ui/auth"
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 	"github.com/cmj0121/cardout/internal/version"
 )
@@ -39,6 +40,7 @@ type mcpTools struct {
 	waiters *atomic.Int64 // card_wait calls in progress
 	slots   waitSlots
 	alerts  *adminalert.Notifier // tells the CardOut admins of registered repositories
+	review  bool                 // a registered repository waits for a CardOut admin, unless its call skips that
 }
 
 // holderActor is the agent actor named name presenting token, the pick token its card_pick returned.
@@ -51,15 +53,16 @@ func holderActor(name, token string) (core.Actor, error) {
 // Register serves /mcp: the agent tools over st, each call scoped to the agent token the service
 // gate authenticated, if any. A new stream (GET) is refused once d drains. service is service
 // mode; wake tells a waiting card_wait that cards changed; waiters counts the card_wait calls in
-// progress.
-func Register(r *gin.Engine, st store.Store, mc *mergecheck.Checker, wake *notify.Broker, logger zerolog.Logger, service bool, d *reqctx.Drain, waiters *atomic.Int64, alerts *adminalert.Notifier) {
-	raw := newMCP(st, mc, wake, logger, service, d, waiters, alerts)
+// progress; review decides whose registered repositories wait for a CardOut admin.
+func Register(r *gin.Engine, st store.Store, mc *mergecheck.Checker, wake *notify.Broker, logger zerolog.Logger, service bool, d *reqctx.Drain, waiters *atomic.Int64, alerts *adminalert.Notifier, review *auth.RepoReview) {
+	raw := newMCP(st, mc, wake, logger, service, d, waiters, alerts, review != nil)
 	plain, withToken := gin.WrapH(raw), gin.WrapH(agentToken(raw))
 	r.Any("/mcp", func(c *gin.Context) {
 		if c.Request.Method == http.MethodGet && d.Draining() {
 			reqctx.RefuseDraining(c)
 			return
 		}
+		markReview(c, review)
 		if reqctx.TokenOf(c.Request.Context()) != nil {
 			withToken(c)
 			return
@@ -71,9 +74,10 @@ func Register(r *gin.Engine, st store.Store, mc *mergecheck.Checker, wake *notif
 // newMCP returns the Streamable HTTP handler exposing the agent tools over st. In service
 // mode the SDK's loopback Host check is off: the host guard checks Host, and a same-host proxy
 // forwards the public one. card_wait returns at once once d drains, and counts itself in waiters.
-func newMCP(st store.Store, mc *mergecheck.Checker, wake waker, logger zerolog.Logger, service bool, d *reqctx.Drain, waiters *atomic.Int64, alerts *adminalert.Notifier) http.Handler {
+// review is whether the review of new repositories is on.
+func newMCP(st store.Store, mc *mergecheck.Checker, wake waker, logger zerolog.Logger, service bool, d *reqctx.Drain, waiters *atomic.Int64, alerts *adminalert.Notifier, review bool) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "cardout", Version: version.Version}, nil)
-	m := &mcpTools{st: st, mc: mc, wake: wake, logger: logger, drain: d, waiters: waiters, alerts: alerts}
+	m := &mcpTools{st: st, mc: mc, wake: wake, logger: logger, drain: d, waiters: waiters, alerts: alerts, review: review}
 	m.register(s)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
 		SessionTimeout:             30 * time.Minute,
@@ -107,7 +111,7 @@ func addTool[In, Out any](s *mcp.Server, m *mcpTools, name, desc string, fn func
 // addSchemaTool registers a tool whose schemas may be preset (for recursive types).
 func addSchemaTool[In, Out any](s *mcp.Server, m *mcpTools, t *mcp.Tool, fn func(context.Context, In) (Out, error)) {
 	mcp.AddTool(s, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		ctx, err := m.scope(ctx, req, t.Name, in)
+		ctx, err := m.scope(withReview(ctx, req), req, t.Name, in)
 		var out Out
 		if err == nil {
 			out, err = fn(ctx, in)

@@ -797,9 +797,10 @@ bin/cardout migrate down-to 3
 降到 3 會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
 請在 **Repo setup** 為每個私有儲存庫重新加上 token。
 
-目前的資料表版本為 40。版本 8 起各自加入欄位、資料表或 policy，或改寫已儲存的值；降到它之前，會連同其值刪除它加入的
-內容。要退回版本 N 之前的版本，請降到 N − 1。下表列出到 25 為止的版本（另見 [Workspace](#workspace)），以及 40；
-降到 40 之前會一併刪除停用紀錄：`down-to 39` 之後，已停用的使用者可以再次登入。使用 PostgreSQL 時，升級到版本 40 前請先備份
+目前的資料表版本為 41。版本 8 起各自加入欄位、資料表或 policy，或改寫已儲存的值；降到它之前，會連同其值刪除它加入的
+內容。要退回版本 N 之前的版本，請降到 N − 1。下表列出到 25 為止的版本（另見 [Workspace](#workspace)），以及 40 與 41；
+降到 40 之前會一併刪除停用紀錄：`down-to 39` 之後，已停用的使用者可以再次登入；`down-to 40` 則會刪除每個儲存庫的審核狀態，
+請先依照[審核新的儲存庫](#審核新的儲存庫)中的順序處理。使用 PostgreSQL 時，升級到版本 40 前請先備份
 資料庫（`pg_dump`，見[備份與還原](#備份與還原)），因為 `make up` 只為 SQLite 建立快照。
 
 | 版本 | 加入的內容                                             |
@@ -823,6 +824,7 @@ bin/cardout migrate down-to 3
 | 24   | 方案。                                                 |
 | 25   | 每個 workspace 連結的 GitHub App installation。        |
 | 40   | 所有登入過的人、他們是否停用，以及管理員的 user id。   |
+| 41   | CardOut 管理員是否核准了每個儲存庫；既有的都是已核准。 |
 
 ```sh
 bin/cardout migrate down-to 7
@@ -1129,7 +1131,7 @@ host 上的 proxy 仍受限制。在受信任的 proxy（`--trusted-proxy`）之
 ### CardOut 管理員
 
 CardOut 管理員照管整個伺服器：它的[方案](#方案與-rate-limit)，以及在 service 模式下的使用者、儲存庫與 workspace；他們
-透過管理員 API 讀取這些資料並停用使用者（見 [API](api.zh-TW.md#cardout-管理員)）。管理員是 `CARDOUT_ADMINS` 中的
+透過管理員 API 讀取這些資料、停用使用者並[審核新的儲存庫](#審核新的儲存庫)（見 [API](api.zh-TW.md#cardout-管理員)）。管理員是 `CARDOUT_ADMINS` 中的
 GitHub login，未設定時為伺服器的擁有者；設定後，擁有者只有列在其中才是管理員。
 
 在 service 模式下，列出的管理員一律可以登入，不屬於任何 workspace 也行。管理員身分不給予任何 workspace 的存取權：
@@ -1169,6 +1171,97 @@ workspace，那個 workspace 便暫時沒有可用的 owner；停用前，單一
 
 版本 40 加入使用者與釘選的 id，並列出在它之前就有帳號或 agent token 的所有人；`down-to 39` 會移除它們，連同所有停用紀錄。
 
+#### 審核新的儲存庫
+
+`CARDOUT_REPO_REVIEW=1` 讓每個新的儲存庫先等 CardOut 管理員核准，伺服器才會開始處理它。這個設定從環境變數或 `.env`
+讀取，且只在 service 模式生效：其他模式沒有可以核准的管理面板，所以不會生效，並記錄警告。未設定或 `0` 為關閉（預設），
+其他的值會讓伺服器在啟動時停止。
+
+每個儲存庫都有三種狀態之一，也就是它的 `review`：
+
+| 狀態       | 意義                                                                   |
+| ---------- | ---------------------------------------------------------------------- |
+| `pending`  | 等待管理員決定。                                                       |
+| `approved` | 伺服器會處理它。版本 41 之前就有的，或審核關閉時新增的，都是這個狀態。 |
+| `rejected` | 管理員拒絕了它。之後仍可核准；已核准的則不能再拒絕。                   |
+
+`pending` 或 `rejected` 的儲存庫是關閉的：
+
+- **伺服器不從它的 remote 讀取任何東西。** 新增時會跳過原本先做的那次讀取，所以打錯的網址或伺服器讀不到的網址，要到核准
+  之後才看得出來。merge check 與 webhook 會略過它，**Refresh rules**、issue 匯入與 `repo_sync` 回 `not_approved`，
+  它的讀取狀態維持 `unknown`。它的 card 的 [issue 同步](api.zh-TW.md#同步到-issue)會等待，不算失敗，核准後才送出。
+  把成員的 GitHub 登入連結到它時，只儲存連結，不會詢問 GitHub；核准後的第一次讀取才看得出那個登入是否讀得到儲存庫。
+  只有 **From GitHub** 的匯入（`POST /github/import`）仍會向 GitHub 詢問：對收到的每個名稱各問一次，用的是成員自己的
+  GitHub 登入，即使那個網址已經以 `pending` 或 `rejected` 的儲存庫存在於看板上也一樣，之後才儲存連結。那只讓成員知道
+  儲存庫存在，伺服器不會從中取得任何東西。
+- **不能新增、排入佇列或認領它的 card。** 建立 card（包括整棵樹、issue 匯入，以及會把 card 包進一張新 card
+  的轉換）、排入佇列、unblock 到 `queued` 與認領都回 `not_approved`（HTTP `423`），`card_wait` 也不會回傳它的 card。
+  不建立 card 的轉換仍然可用。
+- **不會出現在任何公開頁面**，不論它的規則設定的可見性為何。
+
+其餘照常：看板會顯示這個儲存庫並說明它為何關閉，它的 card 可以讀取、留言與關閉，agent 已認領的 card 仍可完成，
+儲存庫也可以改名或刪除。它仍計入 workspace 的方案。
+
+**誰不必審核。** CardOut 管理員登入後在看板上新增的儲存庫，以及用伺服器自己的 bearer token（`CARDOUT_TOKEN`）新增的，
+會直接核准。其他人新增的都要等待；用 agent token 或 OAuth access token 新增的也一樣，即使是管理員自己的 token，
+因為 agent 行動時沒有人在旁邊看著。新增儲存庫仍需要是該 workspace 的 owner 或 admin。
+
+**進入的途徑。** 需要審核時，以下每一種都會讓儲存庫成為 `pending`：
+
+| 途徑                               | 回應                                                               |
+| ---------------------------------- | ------------------------------------------------------------------ |
+| 看板的 **Add repository**          | 兩個 tab 都會事先說明它需要等待；之後看板顯示它正在等待。          |
+| `POST /repos`                      | `review` 為 `pending` 的儲存庫，尚未讀取。                         |
+| `POST /github/import`              | 每個 `created` 的儲存庫 `review` 都是 `pending`。                  |
+| `repo_register`（MCP）             | `review` 為 `pending` 的儲存庫，尚未讀取。                         |
+| 第一個網址（`PATCH /repos/:hash`） | 沒有網址的儲存庫無從審核，所以是已核准；取得網址時變成 `pending`。 |
+| Workspace 匯入                     | 見下方；檔案自己的 `review` 會被忽略。                             |
+| `cardout import`                   | 保留檔案的 `review`：管理者的匯入不需要任何人核准。                |
+
+[Workspace 匯入](#匯出與匯入-workspace)會忽略檔案中的 `review`，所以檔案無法把核准帶進來。它新增的、有網址的儲存庫要
+等待，和手動新增的一樣。它取代的儲存庫只有在網址不變時才保留原本的狀態；網址不同時，若匯入者新增的儲存庫需要審核，或
+被取代的那個尚未核准，就變成 `pending`。它的 card 會跟著匯入，並和它一起維持關閉。預覽會在寫入之前列出每個狀態。
+
+`cardout export` 會把每個儲存庫的 `review` 寫進 `cardout-board` 版本 4 檔案（已核准時省略），`cardout import` 會保留它，
+所以搬移伺服器時每個決定都還在。版本 1 到 3 的檔案沒有這個欄位，匯入後視為已核准。
+
+**核准。** 管理員在管理面板的**儲存庫** tab（見[網頁看板](board.zh-TW.md#cardout-管理面板)）或以管理員 API（見
+[API](api.zh-TW.md#cardout-管理員)）核准或拒絕。每個決定都會在 workspace 的稽核紀錄與全伺服器的稽核紀錄各留下一列
+`repo.approve` 或 `repo.reject`。核准後，伺服器會在背景開始第一次讀取這個儲存庫。
+
+**核准涵蓋的範圍。** 只有一個網址，也就是管理員看到的那一個：送出決定時儲存庫的網址若已不同，會回 `conflict`，不做任何
+變更。儲存庫的網址一旦設定就不能更改；唯一能讓它換網址的是取代它的 workspace 匯入。匯入者新增的儲存庫需要
+審核，或它原本尚未核准時，那會讓它重新等待；已核准的儲存庫若由 CardOut 管理員自己的匯入取代，或在設定關閉時被任何匯入
+取代，則在新網址下維持已核准。核准並不代表
+網址背後的內容：儲存庫的內容（包括它的 `.cardout.yaml`）之後仍可能改變，所以
+[規則檔的限制](repo-rules.zh-TW.md#檔案格式)對已核准的儲存庫仍然適用。
+
+**設定關閉時**，新的儲存庫會直接核准，但已儲存的狀態仍然有效：正在等待或已被拒絕的儲存庫會維持關閉，直到管理員做出
+決定。仍有兩種變更會讓儲存庫等待：尚未核准且沒有網址的儲存庫取得第一個網址，以及 workspace 匯入以另一個網址取代尚未
+核准的儲存庫。伺服器不會記住被拒絕的網址：被拒絕的儲存庫刪除後，它的網址可以重新新增，設定關閉時直接核准，設定開啟時
+則是一次新的申請。
+
+**通知。** 每次有儲存庫變成 `pending`，管理員都會收到一則[通知](#通知)，附上儲存庫的網址與管理面板的連結。沒有設定
+通知頻道時，只有管理面板會顯示有哪些儲存庫在等待。
+
+**搬移伺服器之前。** `cardout import` 會讓每張 card 的 issue 同步從它最後一個事件之後開始，所以還在等待核准的留言與
+關閉，永遠不會從新伺服器送到 GitHub。請在匯出之前核准那些儲存庫，或先完成它們的 card。
+
+**退回版本 41 之前的版本。** `down-to 40` 會刪除所有狀態，而 `migrate down-to` 不會為此提出警告。之後舊版本會像對待
+其他儲存庫一樣對待原本在等待或已被拒絕的儲存庫：讀取它、把它的 card 排入佇列並讓人認領、送出先前被擋下的 issue 同步，
+規則寫著 `visibility: public` 時也會提供它的公開頁面。請依照這個順序：
+
+1. 這個版本仍在運作時，列出等待中與已被拒絕的儲存庫：**儲存庫** tab 的篩選，或 `GET /admin/repos?review=pending` 與
+   `GET /admin/repos?review=rejected`（`review=` 留空會列出所有儲存庫）。清單是分頁的，預設 50 列、最多 200 列，請用
+   `offset` 一路讀到 `total`。核准可以讀取的，其餘請它們的 workspace 刪除。
+2. 停止伺服器的前一刻再確認一次，沒有儲存庫在等待，也沒有被拒絕的：`GET /admin/overview` 的 `pendingRepos` 為 `0`，
+   `GET /admin/repos?review=rejected` 的 `total` 為 `0`。在列出清單到停止之間，成員仍可能新增儲存庫。
+3. 停止伺服器。
+4. 用這個版本的執行檔執行 `cardout migrate down-to 40`。
+5. 啟動舊版本。它會拒絕版本 4 的 board 檔案，所以在這個版本匯出的檔案無法在那裡匯入。
+
+再次升級時，每個儲存庫都會標為已核准。
+
 #### 通知
 
 在 service 模式下，伺服器可以透過 Slack、Telegram 或兩者，把原本要到面板查看的事告訴管理員。每個事件會以一則訊息送到
@@ -1178,13 +1271,19 @@ workspace，那個 workspace 便暫時沒有可用的 owner；停用前，單一
 - 新使用者第一次登入（版本 40 之前就有帳號的人不算）；
 - 新的儲存庫：在看板或 API 新增、以 MCP 工具 `repo_register` 註冊，或由 GitHub 匯入、workspace 匯入建立；一次匯入
   不論帶進多少個，都只有一則訊息；
+- 等待[審核](#審核新的儲存庫)的儲存庫，取代上面那則訊息：每次有儲存庫變成 `pending` 時，包括取得第一個網址，或被匯入
+  取代；
 - 使用者被停用或恢復，並附上執行的管理員；
 - workspace 超出方案且寬限期已過，變成唯讀。
 
-新使用者、新儲存庫與變成唯讀的 workspace 會等 5 秒，讓同類的事件併入同一則訊息，所以一陣大量事件既不會洗版，也不會把
+新使用者、新儲存庫、等待審核的儲存庫與變成唯讀的 workspace 會等 5 秒，讓同類的事件併入同一則訊息，所以一陣大量事件既不會洗版，也不會把
 其他事件擠出佇列。每則訊息以伺服器的 `--public-url` 開頭，方便分辨多台伺服器。login、workspace slug、儲存庫與 agent
 名稱來自使用者，因此每個都放在雙引號中，且不含連結、mention 或 bot 指令：`http:` 或 `https:` scheme 寫成 `hxxp`、
 `://` 寫成 `[:]//`、每個點或形似點的字元（例如 `。`）寫成 `[.]`、`@` 寫成 `[@]`、位於字首的 `/` 寫成 `[/]`。
+審核訊息的內容為 `N repositories wait for review in workspace "<slug>" by "<login>": <URLs>`：名稱由成員自訂，可能
+誤導，所以列出的是以同樣方式處理過的網址，並指名成員，而不是 agent 自己取的名字。第二行
+`Review: <public URL>/#/admin/repos` 是伺服器自己產生的，也是訊息中唯一可以點的連結。超過 150 個字元的網址在訊息中
+會被截短，後面加上 `(cut from N characters)`；管理面板會顯示完整的網址。
 
 | 設定                           | 意義                                                                              |
 | ------------------------------ | --------------------------------------------------------------------------------- |
@@ -1199,7 +1298,7 @@ workspace，那個 workspace 便暫時沒有可用的 owner；停用前，單一
 service 模式以外它們不會生效，並記錄警告。管理面板的**通知** tab 會顯示哪些頻道已開啟，並以**傳送測試**向每個頻道傳送
 一則測試訊息（見[網頁看板](board.zh-TW.md#cardout-管理面板)）。
 
-訊息含有 login、workspace slug 與儲存庫名稱（包括私有儲存庫的），因此會離開伺服器送到 Slack 或 Telegram：只在允許
+訊息含有 login、workspace slug、儲存庫名稱與網址（包括私有儲存庫的），因此會離開伺服器送到 Slack 或 Telegram：只在允許
 這些資料送達的地方設定頻道。
 
 發送不會拖住任何請求：訊息在有上限的佇列中等待唯一的背景發送者，它給每個請求 10 秒、失敗時重試兩次、遵守 `429` 最多
@@ -1221,7 +1320,7 @@ hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 
   repository 的 workspace 會被帶回看板：要匯入空的 workspace，請用 API，或在伺服器上執行 `cardout import`。
 - **API。** `GET /api/v1/export` 與 `POST /api/v1/import`；`default` 以外的 workspace 用 `/api/v1/w/<slug>/export`
   與 `/api/v1/w/<slug>/import`（見[匯出](api.zh-TW.md#匯出)與[匯入](api.zh-TW.md#匯入)）。
-- **檔案。** 與 `cardout export` 相同的 `cardout-board` 版本 3 檔案，只含這個 workspace 的 repository、它們的規則，
+- **檔案。** 與 `cardout export` 相同的 `cardout-board` 版本 4 檔案，只含這個 workspace 的 repository、它們的規則，
   以及 card 與其 activity。檔案不含 token、session 或其他 secret，也不含 member、grant 或 installation。唯讀的
   workspace 仍可匯出，方便搬走。
 - **不帶入。** 匯入不會帶入 card 的 pick（檔案沒有可釋放它的 pick token），也不會帶入它的 GitHub issue 連結，因此
@@ -1234,6 +1333,8 @@ hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 
   repository，連同它的 card、activity 與 token，再匯入檔案中的版本。取代需要輸入 workspace 的 slug
   （`confirm=<slug>`，default workspace 為 `default`）；看板會在勾選 **Replace the repositories that already exist**
   之後要求輸入。
+- **審核。** 檔案中的 `review` 會被忽略。伺服器[審核新的儲存庫](#審核新的儲存庫)時，匯入新增的、有網址的 repository
+  要等 CardOut 管理員核准，被取代的 repository 只有在網址不變時才保留原本的狀態；預覽會顯示每個狀態。
 - **上限。** 匯入後 workspace 的 repository 或 card 數會超過方案上限時（`quota`，見[方案與 rate
   limit](#方案與-rate-limit)）、workspace 為唯讀時，或檔案超過 50 MiB 時（`413 too_large`），整份匯入都會拒絕，
   不寫入任何東西；更大的檔案請在伺服器上用 `cardout import` 匯入。不論檔案的 `workspace` 寫什麼，每個 repository
@@ -1261,6 +1362,7 @@ hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 
 | 方案上限   | 會檢查                                      | 不檢查                                         |
 | 檔案大小   | 最多 50 MiB                                 | 無上限                                         |
 | 重新連結   | 沒有 GitHub App 時標示 `needsRelink`        | 不標示                                         |
+| `review`   | 忽略；由這台伺服器決定                      | 保留檔案中的值                                 |
 | 稽核紀錄   | 每次匯出與匯入各一列                        | 無                                             |
 
 ## Probe
@@ -1479,15 +1581,17 @@ Caddy 預設不信任任何 peer：它把 `X-Forwarded-For` 設為連線來源�
 （`.env.example` 列出這些變數），因此除非設定了 `CARDOUT_MODE`，`make up` 仍維持公開模式。設定 `CARDOUT_DEMO=true`
 即可執行上述 smoke test。
 
-`make export FILE=board.json` 從正在服務的顏色寫出一份 `cardout-board` 版本 3 的 JSON 檔。檔案含有 repositories、
+`make export FILE=board.json` 從正在服務的顏色寫出一份 `cardout-board` 版本 4 的 JSON 檔。檔案含有 repositories、
 cards（activity、rank 與儲存的狀態）與 rules。不在 default workspace 的 repository 帶有 `workspace` 欄位，值為其
 workspace 的 slug；在 default workspace 的則沒有。它不含 token、session 或其他 secret，也不含 member、grant 或
 installation，並以 `0600` 權限建立。`make import FILE=board.json` 會先停止兩個顏色，執行一次 `cardout import`，再啟動
 原先正在服務的顏色。每個 repository 會回到 `workspace` 指定的 workspace，沒有指定則進 default。匯入絕不建立
 workspace：檔案指定了資料庫沒有的 workspace 時會拒絕，訊息為 `unknown workspace <slug>; create it first`，且不寫入
 任何東西。workspace 推出前的版本 2 檔案仍可匯入到 default workspace；目標驗收推出前的版本 1 檔案也可以：底下 card
-全部結束且至少一張 merged 的 epic 或 story 會以 `merged` 匯入。這兩種版本都不得帶 `workspace`。檔案中數值類的 rules
-必須符合 `.cardout.yaml` 允許的範圍（例如 `handleTimeMinutes` 為 5 到 1440），`defaultBranch` 必須由
+全部結束且至少一張 merged 的 epic 或 story 會以 `merged` 匯入。這兩種版本都不得帶 `workspace`。
+repository 的 `review` 狀態推出前的版本 3 檔案仍可匯入，其 repository 視為已核准；只有版本 4 可帶 `review`，`cardout import` 會為每個 repository 保留它
+（`pending`、`approved` 或 `rejected`；沒有則視為已核准，其他的值會讓整個檔案被拒絕）。
+檔案中數值類的 rules 必須符合 `.cardout.yaml` 允許的範圍（例如 `handleTimeMinutes` 為 5 到 1440），`defaultBranch` 必須由
 `[A-Za-z0-9._/-]` 組成，card 的 `branch` 必須由 `[A-Za-z0-9._/-]` 組成、不以 `-` 開頭且不含 `..`，`pr` 必須是
 http(s) URL，`rank` 必須在 ±2^52 之內。這些比現行的 branch 檢查寬鬆，因此先前版本儲存的 default branch（如 `x..y`）或 card branch
 （如 `feature.lock`）仍可匯入。若 repository 的 hash 已存在，或 URL 在同一個 workspace 內屬於另一個 hash，

@@ -561,7 +561,7 @@ func TestMigrationRankBigint(t *testing.T) {
 	}
 
 	s = openConfig(t, cfg)
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 40 {
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 41 {
 		t.Fatalf("SchemaVersion = %d, %v", v, err)
 	}
 	if got := rankType(t, cfg); pg && got != "bigint" {

@@ -19,6 +19,8 @@ const (
 	Busy      Code = "busy" // a write lock was not granted in time; retry later
 	Quota     Code = "quota_exceeded"
 	ReadOnly  Code = "read_only" // the workspace is over its plan past its grace period; see Settle
+
+	NotApproved Code = "not_approved" // the repository waits for a CardOut admin's approval, or was rejected
 )
 
 // Error is a failure the caller caused or can act on, with its Code.

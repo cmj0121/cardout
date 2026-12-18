@@ -140,7 +140,8 @@ type BoardFiles interface {
 	ExportWorkspace(ctx context.Context, workspace int64) (core.BoardFile, error)
 	// ImportWorkspace reads a board file from r into workspace, whatever workspace the file
 	// names, within its plan; a hash another workspace holds is refused, and one workspace
-	// already holds only with OnConflictReplace and Confirm naming its slug. A dry run answers
+	// already holds only with OnConflictReplace and Confirm naming its slug. The file's review
+	// states are ignored: opt.Pending and the URL already stored decide. A dry run answers
 	// the preview and writes nothing; every other import, refused or not, is in its audit log.
 	// A failure to read r wraps the reader's error. NotFound when ctx is scoped to another workspace.
 	ImportWorkspace(ctx context.Context, workspace int64, r io.Reader, opt core.WorkspaceImport) (core.ImportPreview, error)

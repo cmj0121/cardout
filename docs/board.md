@@ -213,7 +213,9 @@ repository first.
   in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export
   CSV**, which downloads the repo's cards in board order, **Add repository**, a dialog with two tabs: **From
   GitHub** picks and imports repositories your account can reach (shown but disabled until GitHub sign-in is on),
-  and **Manual** registers one by its git URL with an optional GitHub access token, **Install for agents**, with
+  and **Manual** registers one by its git URL with an optional GitHub access token (on a server that reviews new
+  repositories both tabs say first that it will wait, see [Waiting for approval](#waiting-for-approval)),
+  **Install for agents**, with
   copy buttons for the install prompt and the `claude mcp add` line for the board's address, and **Search
   engines**, which shows the repo's `seo.visibility`, links to `robots.txt`, the sitemaps and, when public,
   `/w/<slug>/r/<hash>`, and a copyable
@@ -235,6 +237,28 @@ repository first.
   filed from an issue shows **GitHub issue**, `#12` linking to it, in its detail; its comments and its end
   (`merged` or `closed`) are written back to the issue, and while that sync fails the field says why and when it
   tries again (see [Card API](api.md#issue-sync)).
+
+## Waiting for approval
+
+On a server that [reviews new repositories](modes.md#reviewing-new-repositories), a repository you add waits until a
+CardOut admin approves it, unless you are one. The board says so before and after:
+
+- **Before.** **Add repository**'s two tabs, and the form in **Repo setup** that gives an old repository its first
+  URL, say that a CardOut admin approves each new repository and what is off until then.
+- **After.** The toast says the repository waits. Its board, its cards and **Repo setup** show a notice: it waits
+  for a CardOut admin's approval, or a CardOut admin rejected it, and in both cases the server does not read it and
+  its cards cannot be added, queued or picked, while a card an agent already holds can still be finished. A rejected
+  one adds that an admin can still approve it later.
+- **Marks.** The navbar's repository picker names the state after the repository's name, the alert icon in the
+  navbar links to **Repo setup**, and **Source** shows **Waiting for approval** or **Rejected** where the read status
+  would be.
+- **What is off.** **New card**, queueing, **Refresh rules** and the GitHub issue import are disabled, each saying
+  that a CardOut admin has not approved this repository.
+- **Import workspace.** The preview shows each repository's URL and says which will wait for a CardOut admin's
+  approval and which stay rejected.
+
+The page follows the decision live: once an admin approves the repository the notice goes, the controls come back
+and the read status shows the server's first read.
 
 ## Look
 
@@ -260,8 +284,9 @@ pattern as **Repo setup** does. Each tab reads the server the first time it open
 **Try again**.
 
 - **Overview** counts the server's users (and how many are deactivated), workspaces (how many are over their plan in
-  grace and how many are read only), repositories (how many are unreadable, a link to them), cards, signed-in sessions
-  and live agent tokens. A count that needs a look is edged in the warning or alarm tone.
+  grace and how many are read only), repositories (how many are unreadable and how many wait for approval, each a
+  link to them), cards, signed-in sessions and live agent tokens. A count that needs a look is edged in the warning
+  or alarm tone.
 - **Users** lists everyone who has signed in, a page at a time with **Load more**, searched by login or name and
   filtered by state. Each row shows the user's first and last sign-in, sessions and agent tokens, and whether they are
   deactivated, by whom and when; it opens to their workspaces and the repositories that read with their sign-in.
@@ -270,12 +295,19 @@ pattern as **Repo setup** does. Each tab reads the server the first time it open
   owner. A CardOut admin and the server's owner cannot be deactivated, which the row says.
 - **Repositories** lists every workspace's repositories with their URL, workspace, read status (with the last error
   when unreadable), last read and what they read with, never their cards, tokens or rules; it is searched by name or
-  URL and filtered by workspace and read status, and the filters are in the URL.
+  URL and filtered by workspace, read status and approval, and the filters are in the URL. It is also where new
+  repositories are [reviewed](modes.md#reviewing-new-repositories): while any waits, the tab opens on the waiting ones
+  and says how many there are, and the alert's link (`#/admin/repos`) lands here. A waiting row shows the whole URL
+  as plain text, who asked and when, with **Approve** and **Reject**; a rejected row keeps **Approve** and names who
+  decided and when. Each asks first, showing the URL the decision is about, opens with the focus on **Cancel**, and
+  its action turns on a moment later, so a double click decides nothing. The decision is sent for that URL: when the
+  repository has another one by then, or is gone, nothing is decided, and the row is read again and says why. A
+  waiting repository without a URL has no buttons and says it needs a URL first.
 - **Workspaces** lists each workspace's plan, usage, state and owners; its plan select puts it on another plan at once.
   **Plans** below lists the plans with their limits and how many workspaces are on each: **New plan** defines one,
   and a custom plan's **Edit** opens a form filled from the list (the built-in ones cannot be changed).
 - **Audit log** is the server-wide log, newest first: plans defined and assigned, workspaces deleted, users
-  deactivated, reactivated or signed out, and test alerts sent (see [API](api.md#audit-log)).
+  deactivated, reactivated or signed out, repositories approved or rejected, and test alerts sent (see [API](api.md#audit-log)).
 - **Alerts** lists the [alert channels](modes.md#alerts), Slack and Telegram, each marked on or off with the
   environment settings that turn it on; their values never leave the server, so the tab shows none. With no channel
   on, it says so and what to set. **Send a test** sends one message, naming you, to each channel that is on; it is

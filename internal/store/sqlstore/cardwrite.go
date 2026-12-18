@@ -28,7 +28,7 @@ func (s *SQL) CreateCard(ctx context.Context, in core.NewCard, by core.Actor) (c
 
 // insertCard validates and inserts one card, returning its key.
 func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in core.NewCard, by core.Actor) (string, error) {
-	if err := s.mustRepo(ctx, tx, in.Repo); err != nil {
+	if err := s.approved(ctx, tx, in.Repo); err != nil {
 		return "", err
 	}
 	if err := core.ValidateFields(in.Type, in.Subject, in.Summary, in.AC); err != nil {

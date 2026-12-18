@@ -113,10 +113,13 @@ blocked tasks and bugs in rank order, each with `key`, `subject`, and the `reaso
 `blocked` (`""` and `null` when none is recorded); `[]` when none is blocked.
 `session` returns `{"authEnabled": true, "user": {"login", "name", "avatarUrl", "admin"}}`, `user` being `null` when
 nobody is signed in, and `admin` telling whether they are a [CardOut admin](#cardout-admins), always `false` outside
-service mode. `github/repos` returns `{repos, nextPage}`: each repository's `fullName`, `url`, `private`, `description`,
+service mode. It adds `"repoReview": true` when a repository this person adds on the board, or gives its first URL,
+will wait for a CardOut admin's approval, and leaves it out otherwise. `github/repos` returns `{repos, nextPage}`:
+each repository's `fullName`, `url`, `private`, `description`,
 `pushedAt` and `imported` (its hash when it is already on the board, else `null`), and `nextPage` `null` on the last
 page. `github/import` takes 1 to 50 distinct names and returns `{results}`, one per name with `fullName`, `status`
-(`created`, `linked`, `exists` or `error`), `repo` and `message` (why it failed, else `null`).
+(`created`, `linked`, `exists` or `error`), `repo` and `message` (why it failed, else `null`). Where new repositories
+are [reviewed](#repositories), a `created` one comes back with `review` `pending` and is not read until its approval.
 
 ### Filing proposed cards
 
@@ -227,7 +230,8 @@ sign-in it answers `not_found`, without a session `unauthorized`, and for a repo
 answers `conflict`, and when GitHub refuses or cannot be reached `unavailable` (502), each with a plain-language
 `message` and no card filed. It returns
 `{"imported": [cards], "skipped": n}`, where `skipped` counts the issues a card of the repository already links to,
-so importing again files only the new ones.
+so importing again files only the new ones. A repository that is not [approved](#repositories) answers
+`not_approved` before GitHub is asked.
 
 Every card carries `issue`: `{"number": 12, "url": "https://github.com/owner/repo/issues/12"}` for a card filed from
 an issue, `null` otherwise. MCP's `card_get` and `card_wait` return the same field, and an agent working the card
@@ -252,6 +256,8 @@ The sync writes with the repository's token, its own or the one it borrows from 
 write access to issues. A failure (no token, refused, rate limit, GitHub down) never fails the card write: the sync
 tries again after a minute, doubling the wait up to an hour, and the card's `issue` carries
 `"sync": {"error": "…", "attempts": n, "nextAt": "…"}` until a try succeeds; `sync` is absent while it is healthy.
+In a repository that is not [approved](#repositories) the sync waits instead: nothing is sent, no failure is recorded
+and `sync` stays absent, and what waited goes out once a CardOut admin approves the repository.
 The board shows it under **GitHub issue**. A crash between GitHub taking a write and the server recording it can
 write that one event again. Before a comment or close reason goes out, a zero-width joiner goes after each `@`, `#`
 and `GH-` that would mention someone or link an issue, and the writer's name is a code span no backtick in it can
@@ -275,14 +281,36 @@ never checked the repository or cannot read it. `needsRelink` is true for a repo
 [workspace import](#import) brought in while the workspace had no GitHub App installation: the file carries
 no token, so set one or link the App; the server's first successful read clears it. `linkDeactivated` is true while
 the repository is linked to the GitHub sign-in of a [deactivated user](modes.md#deactivating-a-user): its
-`tokenSource` is then `none` and it reads without a token, and the link may be replaced.
+`tokenSource` is then `none` and it reads without a token, and the link may be replaced. `review` says whether a
+CardOut admin has approved the repository: `pending`, `approved` or `rejected`. One that was never reviewed is
+`approved`.
+
+On a server that reviews new repositories (`CARDOUT_REPO_REVIEW=1`, see
+[Reviewing new repositories](modes.md#reviewing-new-repositories)), `POST /repos` answers `201` with `review`
+`pending` and `readStatus` `unknown`: the repository is stored without being read, so a URL the server cannot read
+shows only after the approval. A request with a CardOut admin's board session or the server's own bearer token skips
+the review; one with an agent token never does. `PATCH /repos/:hash` that gives a repository its first `url` answers
+it `pending` the same way. A `pending` or `rejected` repository is closed: every route that would read its remote or
+add, queue or pick one of its cards answers `not_approved` (423), which is `POST /repos/:hash/refresh`, the issue
+import, `POST /repos/:hash/cards`, `POST /cards/:key/tree`, a `convert` that creates a card (one that wraps the card
+in a new one), `queue` and an `unblock` to `queued`. Reading it and its cards, comments, closing a card, a `convert`
+that creates no card, `unqueue`, renaming and deleting still work. A CardOut admin opens it with
+the [admin routes](#cardout-admins).
 
 `link-login` needs a board session (`401` without one, `404` while GitHub sign-in is off) and links a
 `github.com` repository that has no token to the signed-in account, as an import does. It first reads the
 repository with the account's token: `invalid` when that token cannot read it, `conflict` when the repository has a
 token of its own, which is never replaced, or is linked to another account that is not deactivated. It then reads
-the repository again and returns it. An import of a repository already on the board links it the same way when it has
-no token, with the status `linked`.
+the repository again and returns it. It also answers `conflict`, as does a `PATCH /repos/:hash` that sets a `token`,
+when the repository's URL changed while the credential was checked against it (a workspace import replaced the
+repository meanwhile): nothing is stored, so try again. For a repository that is not approved these two
+routes ask GitHub nothing: the server stores a `token` or the `link-login` link unchecked, so `link-login` then
+answers no `invalid` for a sign-in that cannot read it. The first read after the approval tells: a credential GitHub refuses
+leaves the repository `unreadable`, with the reason in `lastReadError`. `POST /github/import` of a repository already
+on the
+board links it when it has no token, with the status `linked`. It asks GitHub for every name it is given first, once,
+with the member's own sign-in, so it still does for a URL that is on the board as a `pending` or `rejected`
+repository, and then stores the link.
 
 `PATCH /repos/:hash` with `name` renames the repository on the board only; its hash and card keys stay. The name is
 trimmed and at most 200 characters; an empty one goes back to `owner/repo` from the URL (`invalid` for an old repo
@@ -303,16 +331,16 @@ event stream of the workspace that saw it, and the merge check never reads the r
 `events` is a `text/event-stream` that opens with `retry: 3000` and an `event: ready`, then sends an
 `event: change` whenever the repo's cards or rules change, from the API or from agents over MCP, with data such as
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"]}`. `kind` is `cards`, `rules`, `runs` (a run report
-was filed), `repos` (a repository was registered, edited, read or deleted, or the caller's workspaces or grants
-changed; sent to every stream of its workspace that sees the repository, with `repo` `""`) or `resync` (the client
-fell behind and should refetch everything). `keys` names the cards a `cards` change touched. A change carries
-`"complete":true`, and the field only then, when those keys are every card the write created or changed and it
-deleted, re-parented, re-typed or re-ranked no other card:
+was filed), `repos` (a repository was registered, edited, read or deleted, or approved or rejected by a CardOut
+admin, or the caller's workspaces or grants changed; sent to every stream of its workspace that sees the repository,
+with `repo` `""`) or `resync` (the client fell behind and should refetch everything). `keys` names the cards a
+`cards` change touched. A change carries `"complete":true`, and the field only then, when those keys are every card
+the write created or changed and it deleted, re-parented, re-typed or re-ranked no other card:
 `{"repo":"772154CE","kind":"cards","keys":["CO-772154CE-1"],"complete":true}`. Then reading
 `GET /repos/:hash/cards?touched=` with those keys is enough: put each card it returns in place of the one you hold,
 drop a key you asked for that it did not return, and sort by `rank`, then `id`. On any other change, on `ready`
 (sent again on each reconnect) and on `resync`, refetch what you show. A move that gives every card of the
-repository a new `rank` is sent as a `resync`.
+repository a new `rank` is sent as a `resync`, and an approval sends one for its repository after the `repos` change.
 An idle stream gets a `: ping` comment every 25 seconds. Streams are kept apart per workspace: a stream gets only its
 own workspace's changes, and of them only those of repositories its caller sees (see [Grants](#grants)). Each
 workspace holds at most 64 streams, each member 32 of them and each repo 16, below a server-wide 1024, so one
@@ -438,7 +466,7 @@ who is not an admin, a workspace's owner included, answer `forbidden`. Each admi
 
 ### CardOut admins
 
-In service mode the admin routes also read the whole server and deactivate its users (see
+In service mode the admin routes also read the whole server, deactivate its users and review its repositories (see
 [CardOut admins](modes.md#cardout-admins)); outside it these routes answer `not_found`. They refuse whom the plan
 routes refuse, and no answer holds a token, a card, an owner's email address or a repository's rules.
 
@@ -450,7 +478,9 @@ routes refuse, and no answer holds a token, a card, an owner's email address or 
 | `POST /admin/users/:id/deactivate` | Deactivates the user.                                                         |
 | `POST /admin/users/:id/reactivate` | Undoes that.                                                                  |
 | `POST /admin/users/:id/signout`    | Ends every session of the user: `{"ended": n}`.                               |
-| `GET /admin/repos`                 | Lists every workspace's repositories: `?workspace=<slug>`, `?status=`.        |
+| `GET /admin/repos`                 | Lists the repositories: `?workspace=<slug>`, `?status=`, `?review=`.          |
+| `POST /admin/repos/:hash/approve`  | Approves the repository at `{"url": "<the URL shown>"}`.                      |
+| `POST /admin/repos/:hash/reject`   | Rejects it, with the same body.                                               |
 | `GET /admin/workspaces`            | Lists the workspaces with their plan, usage, state and owners.                |
 | `GET /admin/plans`                 | Lists the plans with their limits and how many `workspaces` are on each.      |
 | `GET /admin/alerts`                | Names the alert channels that are on: `{"channels": ["slack", "telegram"]}`.  |
@@ -472,10 +502,21 @@ sign-in, or would again once they are reactivated.
 for a protected user, the caller included, and for anyone while the server's owner has never signed in. A user
 nobody knows answers `not_found`.
 
-A repository is `{hash, name, url, workspace, readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated}`, as
-in [Repositories](#repositories), with `workspace` `default` for that one. A workspace is its `GET /plan` body with
+A repository is `{hash, name, url, workspace, readStatus, lastReadError, lastCheckAt, tokenSource, linkDeactivated,
+review, reviewRequestedBy, reviewRequestedAt, reviewedBy, reviewedAt}`, as in [Repositories](#repositories), with
+`workspace` `default` for that one; the last four name who asked for the review and who decided it, and when, and are
+null when that never happened. `?repo=<hash>` keeps that one alone, `?review=` the `pending`, `approved` or `rejected`
+ones, and `GET /admin/overview` counts the pending ones as `pendingRepos`. A workspace is its `GET /plan` body with
 `name`, `createdAt` and `owners`, their logins. A plan is `{name, maxRepos, maxMembers, maxCards, builtin, workspaces}`;
 a `PUT` of a plan that leaves a limit out removes it, so send back the ones listed.
+
+`approve` and `reject` answer the repository. The decision is about the URL the admin was shown, and an approval
+covers that URL alone: without a `url` it answers `invalid`, and `conflict` when the repository now has another one
+or none, as after a workspace import that replaced it; an unknown repository answers `not_found`. After a `conflict`,
+read the repository again with `GET /admin/repos?repo=<hash>` and decide on what it is now. A rejected repository can
+be approved later, but rejecting an approved one answers `conflict`. Deciding
+what is already decided changes nothing and is not logged again. Approving starts the repository's first read in the
+background. Both work in a read-only workspace.
 
 `GET /admin/alerts` names the [alert channels](modes.md#alerts) that are on, `[]` when none is, and never their
 settings. `POST /admin/alerts/test` sends each of them, at once and once, a message saying it is a test and which admin
@@ -502,25 +543,27 @@ page, and `next` is `null` on the last. A member, a viewer and an agent token an
 `replaced`), `plan.assign`, `datakey.create`, `datakey.rewrap`, `datakey.replace`, `datakey.reseal`, `rules.change`
 (the keys `changed`, their `source` and the agent and member that sent them; the texts stay in the rules log),
 `repo.visibility`, `repo.create`, `repo.update` (the names of the settings it `changed` — `url`, `name`, `token`,
-`tokenLogin` — never their values), `repo.delete`, `workspace.export` (the `repos` and `cards` the file held) and
+`tokenLogin` — never their values), `repo.delete`, `repo.approve` and `repo.reject` (a CardOut admin's decision on the
+`repo` and its `url`), `workspace.export` (the `repos` and `cards` the file held) and
 `workspace.import` (its `outcome`, `imported` or `refused` with the `reason`, its `onConflict`, the `repos` and
 `cards` the file held, and how many it `added` and `replaced`).
 The server's own changes, at start or on schedule, have the actor `{kind: "system", name: "cardout"}`.
 
 `GET /admin/audit` answers a CardOut admin, as the other admin routes, with the server-wide rows in the same shape:
-`plan.set`, `plan.assign` (in the workspace's own log too) and `workspace.delete`, which outlive the workspace they
-name, `user.deactivate`, `user.reactivate` and `user.signout` (with how many `sessions` it ended), and `alerts.test`
-(the `results` of the test, without a channel's settings).
+`plan.set`, `plan.assign`, `repo.approve` and `repo.reject` (these three in the workspace's own log too) and
+`workspace.delete`, which outlive the workspace they name, `user.deactivate`, `user.reactivate` and `user.signout`
+(with how many `sessions` it ended), and `alerts.test` (the `results` of the test, without a channel's settings).
 
 ### Export
 
 `GET /export` (or `GET /w/:slug/export`) answers the workspace's owners and admins with its board as a download
-(`Content-Disposition: attachment; filename="cardout-<slug>-<date>.json"`): the `cardout-board` version 3 file that
+(`Content-Disposition: attachment; filename="cardout-<slug>-<date>.json"`): the `cardout-board` version 4 file that
 `cardout export` writes, holding only this workspace's repositories, with their `workspace` slug (none for the default
 workspace), rules and cards with their activity. Like the CLI's file, it has no token, session, secret, member, grant
 or installation. A member, a viewer and an agent token answer `forbidden`; someone who is not in the workspace
 answers `not_found`. A read-only workspace is still exported. Each export writes a `workspace.export` row to the
-workspace's audit log, with who, when and how many repositories and cards it held.
+workspace's audit log, with who, when and how many repositories and cards it held. A repository that is `pending` or
+`rejected` carries that as its `review`; an approved one has no such field.
 
 ### Import
 
@@ -528,7 +571,8 @@ workspace's audit log, with who, when and how many repositories and cards it hel
 as an export from another server, into this workspace; the body is the file itself, at most 50 MiB. Every repository
 goes to this workspace, whatever `workspace` the file names, and keeps its hash and cards. The file has no token, so
 while the workspace has no GitHub App installation each repository it adds or replaces carries `needsRelink` until
-the server first reads it. The query takes:
+the server first reads it. A `review` in the file is ignored: the server sets each repository's state itself (see
+[Reviewing new repositories](modes.md#reviewing-new-repositories)), and the answer below names it. The query takes:
 
 - `dry_run=true`: answer the preview below and write nothing.
 - `on_conflict=refuse` (the default) or `replace`: `replace` deletes each repository already in this workspace with a
@@ -548,8 +592,10 @@ only (`read_only`). A body over 50 MiB answers `413 too_large`: import a larger 
 answers `not_found`.
 
 The answer, the preview of a dry run and the result of an import, is
-`{dryRun, added, replaced, refused, repos, cards}`: `added` and `replaced` list `{hash, name, cards, currentCards}`
-(the file's cards, and those a replaced repository holds now), `refused` the reasons a dry run would be refused (empty
+`{dryRun, added, replaced, refused, repos, cards}`: `added` and `replaced` list
+`{hash, name, url, cards, currentCards, review}` (the file's cards, and those a replaced repository holds now; `url` is
+the file's, `null` without one, and `review` the state the repository has once imported: `pending`, `approved` or
+`rejected`, whatever `review` the file carries), `refused` the reasons a dry run would be refused (empty
 once imported), and `repos` and `cards` what the workspace holds after the import. Each import but a dry run, refused
 or not, writes a `workspace.import` row to the workspace's audit log.
 
@@ -617,7 +663,8 @@ and answers `not_found` while sign-in is off. Unknown body fields are rejected. 
 `{"error":{"code":"…","message":"…"}}` with `code` one of `invalid` or
 `cross_repo` (400), `unauthorized` (401, sign in with GitHub, or send the bearer token in service mode), `not_found`
 (404), `forbidden`, `conflict` or `quota_exceeded` (409), `read_only` (423, see
-[Over a plan](#over-a-plan-grace-and-read-only)), `rate_limited` (429, see [Rate limits](#rate-limits)),
+[Over a plan](#over-a-plan-grace-and-read-only)), `not_approved` (423) when the repository waits for a CardOut
+admin's approval or was rejected by one, `rate_limited` (429, see [Rate limits](#rate-limits)),
 `unavailable` (502) when the repository could not be reached for a reason that may pass, such as a network failure,
 a rate limit or a timeout, `busy` (503) when the database stayed locked too long to write (try again), or `internal`
 (500).

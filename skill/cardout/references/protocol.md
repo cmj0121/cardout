@@ -550,10 +550,11 @@ said in one line; the report is still printed whole.
 
 A tool error reads `<code>: <message>`.
 
-| Code         | Meaning                                                   | Do                                   |
-| ------------ | --------------------------------------------------------- | ------------------------------------ |
-| `invalid`    | A bad input or a move the lifecycle does not allow.       | Fix the call; do not retry blindly.  |
-| `not_found`  | No such repository or card.                               | Check the key and repository hash.   |
-| `forbidden`  | Not the holder, a wrong `pick_token`, not queued, closed. | Re-read the card; stop if not yours. |
-| `conflict`   | Someone holds the card, or the repository URL exists.     | Skip the card; use the named repo.   |
-| `cross_repo` | A parent from another repository.                         | Use a parent in the same repository. |
+| Code           | Meaning                                                   | Do                                   |
+| -------------- | --------------------------------------------------------- | ------------------------------------ |
+| `invalid`      | A bad input or a move the lifecycle does not allow.       | Fix the call; do not retry blindly.  |
+| `not_found`    | No such repository or card.                               | Check the key and repository hash.   |
+| `forbidden`    | Not the holder, a wrong `pick_token`, not queued, closed. | Re-read the card; stop if not yours. |
+| `conflict`     | Someone holds the card, or the repository URL exists.     | Skip the card; use the named repo.   |
+| `cross_repo`   | A parent from another repository.                         | Use a parent in the same repository. |
+| `not_approved` | The repository waits for an admin, or was rejected.       | Do not retry; tell the user.         |

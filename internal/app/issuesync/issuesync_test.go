@@ -23,6 +23,7 @@ import (
 )
 
 type syncEnv struct {
+	path   string
 	st     store.Store // publishes on b
 	b      *notify.Broker
 	api    *apptest.IssueAPI
@@ -37,7 +38,8 @@ func newSyncEnv(t *testing.T) *syncEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := apptest.OpenStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithSecret(box))
+	path := filepath.Join(t.TempDir(), "cardout.db")
+	raw := apptest.OpenStoreAt(t, path, sqlstore.WithSecret(box))
 	ctx := context.Background()
 	token := apptest.OwnToken
 	repo, err := raw.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/issues", Token: &token})
@@ -56,7 +58,7 @@ func newSyncEnv(t *testing.T) *syncEnv {
 	b := notify.NewBroker(zerolog.Nop(), notify.DefaultCaps)
 	st := notify.Wrap(raw, b, nil)
 	api := apptest.NewIssueAPI()
-	return &syncEnv{st: st, b: b, api: api, sync: New(st, api, repocreds.New(st, nil, nil), 0, wakeOf(b), zerolog.Nop()),
+	return &syncEnv{path: path, st: st, b: b, api: api, sync: New(st, api, repocreds.New(st, nil, nil), 0, wakeOf(b), zerolog.Nop()),
 		linked: out.Imported[0].Key, plain: plain.Key}
 }
 
@@ -481,4 +483,37 @@ func TestSyncMessage(t *testing.T) {
 func wakeOf(b *notify.Broker) <-chan struct{} {
 	w, _ := b.Wake(notify.EveryWorkspace)
 	return w
+}
+
+// TestClosedRepoWritesNothing: the events of a repository no admin approved stay off GitHub, with no
+// failed attempt and no log line however many ticks pass; once approved they are written at once.
+func TestClosedRepoWritesNothing(t *testing.T) {
+	for _, state := range []string{core.ReviewPending, core.ReviewRejected} {
+		t.Run(state, func(t *testing.T) {
+			e := newSyncEnv(t)
+			ctx := context.Background()
+			logs := &apptest.LogBuf{}
+			e.sync.logger = zerolog.New(logs).Level(zerolog.InfoLevel)
+			hash := e.card(t, e.linked).Repo
+			if _, err := e.st.Comment(ctx, e.linked, "Seen.", apptest.Ada); err != nil {
+				t.Fatal(err)
+			}
+			listed, err := e.st.IssueSyncDue(ctx, batch)
+			if err != nil || len(listed) != 1 {
+				t.Fatalf("due = %+v, %v", listed, err)
+			}
+			apptest.Review(t, e.path, hash, state)
+			for range 3 {
+				wantCalls(t, e.run(t))
+			}
+			// and one listed just before the repository was closed
+			e.sync.syncRepo(ctx, hash, listed)
+			wantCalls(t, e.api.Take())
+			if s := e.card(t, e.linked).Issue.Sync; s != nil || logs.String() != "" {
+				t.Errorf("sync state = %+v, log = %s", s, logs.String())
+			}
+			apptest.Review(t, e.path, hash, core.ReviewApproved)
+			wantCalls(t, e.run(t), "comment #4 Comment by `ada` on card `"+e.linked+"`:\n\nSeen.")
+		})
+	}
 }

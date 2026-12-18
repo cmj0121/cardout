@@ -109,6 +109,11 @@ func (s *SQL) Unblock(ctx context.Context, key, to, text string, by core.Actor) 
 		if err != nil {
 			return err
 		}
+		if to == "queued" {
+			if err := s.approved(ctx, tx, c.Repo); err != nil {
+				return err
+			}
+		}
 		if _, err = s.setStatus(ctx, tx, c, to, "status", reason, by, dropPick+resetMerge+", verify_failures = 0, review_rounds = 0"); err != nil {
 			return err
 		}

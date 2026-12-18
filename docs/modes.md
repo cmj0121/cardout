@@ -886,11 +886,13 @@ bin/cardout migrate down-to 3
 Going down to 3 drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
 repositories imported from GitHub lose their token. Add a token again in **Repo setup** for each private one.
 
-The current table version is 40. Versions from 8 on each add columns, a table or a policy, or rewrite stored values;
+The current table version is 41. Versions from 8 on each add columns, a table or a policy, or rewrite stored values;
 going down past one drops what it added, with its values. For a release from before version N, go down to N − 1. The
-table names the versions up to 25 (see also [Workspaces](#workspaces)), and 40, which takes the deactivations with it:
-a deactivated user may sign in again after `down-to 39`. On PostgreSQL, back the database up (`pg_dump`, see
-[Backup and restore](#backup-and-restore)) before you upgrade to version 40, since `make up` snapshots SQLite only.
+table names the versions up to 25 (see also [Workspaces](#workspaces)), 40, which takes the deactivations with it: a
+deactivated user may sign in again after `down-to 39`, and 41: `down-to 40` drops every repository's review, so follow
+the order in [Reviewing new repositories](#reviewing-new-repositories) first. On
+PostgreSQL, back the database up (`pg_dump`, see [Backup and restore](#backup-and-restore)) before you upgrade to
+version 40, since `make up` snapshots SQLite only.
 
 | Version | Adds                                                                               |
 | ------- | ---------------------------------------------------------------------------------- |
@@ -913,6 +915,7 @@ a deactivated user may sign in again after `down-to 39`. On PostgreSQL, back the
 | 24      | Plans.                                                                             |
 | 25      | The GitHub App installation linked to each workspace.                              |
 | 40      | Everyone who signed in, whether they are deactivated, and the admins' user ids.    |
+| 41      | Whether a CardOut admin approved each repository; every existing one is approved.  |
 
 ```sh
 bin/cardout migrate down-to 7
@@ -1261,8 +1264,9 @@ the audit log (see [Audit log](api.md#audit-log)).
 ### CardOut admins
 
 A CardOut admin looks after the whole server: its [plans](#plans-and-rate-limits) and, in service mode, its users,
-repositories and workspaces, which they read and whose users they deactivate through the admin API (see
-[API](api.md#cardout-admins)). The admins are the GitHub logins in `CARDOUT_ADMINS`, or the server's owner while that
+repositories and workspaces, which they read, whose users they deactivate and whose new repositories they
+[review](#reviewing-new-repositories) through the admin API (see [API](api.md#cardout-admins)). The admins are the
+GitHub logins in `CARDOUT_ADMINS`, or the server's owner while that
 is unset; with it set, the owner is an admin only when listed.
 
 In service mode a listed admin may always sign in, as a member of no workspace too. Being an admin gives no access to
@@ -1309,6 +1313,113 @@ their sessions alone.
 Version 40 adds the users and the pinned ids, and lists everyone with an account or an agent token from before it;
 `down-to 39` drops them, and with them every deactivation.
 
+#### Reviewing new repositories
+
+`CARDOUT_REPO_REVIEW=1` makes each new repository wait for a CardOut admin's approval before the server works with
+it. It is read from the environment or `.env`, in service mode only: elsewhere it is off, with a warning, as there is
+no admin panel to approve from. Unset or `0` is off, the default, and any other value stops the server at start.
+
+Every repository has one of three states, its `review`:
+
+| State      | Meaning                                                                                          |
+| ---------- | ------------------------------------------------------------------------------------------------ |
+| `pending`  | It waits for an admin.                                                                           |
+| `approved` | The server works with it. One from before version 41, or added while the review is off, is this. |
+| `rejected` | An admin refused it. An admin can still approve it later; an approved one cannot be rejected.    |
+
+A pending or a rejected repository is closed:
+
+- **Nothing is read from its remote.** It is added without the read that otherwise comes first, so a mistyped URL or
+  one the server cannot read shows only after the approval. The merge check and the webhooks leave it alone, **Refresh
+  rules**, the issue import and `repo_sync` answer `not_approved`, and its read status stays `unknown`. Its cards'
+  [issue syncs](api.md#issue-sync) wait, with no failed attempt, and go out once it is approved. Linking a
+  member's GitHub sign-in to it stores the link without asking GitHub; the first read after the approval shows
+  whether that sign-in reaches the repository. Only the **From GitHub** import (`POST /github/import`)
+  still asks GitHub about it: once for every name it is given, with the member's own sign-in, also when that URL is
+  already on the board as a pending or rejected repository, and it then stores the link. That tells the member the
+  repository exists, and the server takes nothing from it.
+- **It takes no new, queued or picked card.** Creating a card (a tree, an issue import and a conversion that wraps
+  the card in a new one too), queueing one, unblocking one to `queued` and picking one answer `not_approved` (HTTP
+  `423`), and `card_wait` leaves its cards out. A conversion that creates no card still works.
+- **It is on no public page**, whatever visibility its rules give it.
+
+The rest works: the board shows the repository and says why it is closed, its cards can be read, commented on and
+closed, a card an agent already holds can still be finished, and it can be renamed or deleted. It counts towards its
+workspace's plan.
+
+**Who skips the review.** A repository a CardOut admin adds from the board, signed in, and one added with the
+server's own bearer token (`CARDOUT_TOKEN`) are approved at once. Everyone else's waits, and so does one added with
+an agent token or an OAuth access token, an admin's own included, as an agent acts without its person looking on.
+Adding a repository still takes an owner or admin of the workspace.
+
+**The ways in.** Each of these leaves the repository `pending` when it is reviewed:
+
+| Way in                             | What it answers                                                              |
+| ---------------------------------- | ---------------------------------------------------------------------------- |
+| **Add repository** on the board    | Both tabs say beforehand that it will wait; the board then shows it waiting. |
+| `POST /repos`                      | The repository with `review` `pending`, unread.                              |
+| `POST /github/import`              | Each `created` repository with `review` `pending`.                           |
+| `repo_register` (MCP)              | The repository with `review` `pending`, unread.                              |
+| A first URL (`PATCH /repos/:hash`) | A repository without a URL has nothing to judge and is approved; it turns    |
+|                                    | pending when it gets one.                                                    |
+| Workspace import                   | See below; the file's own `review` is ignored.                               |
+| `cardout import`                   | The file's `review` is kept: the operator's import asks nobody.              |
+
+A [workspace import](#export-and-import-a-workspace) ignores any `review` in the file, so a file cannot carry an
+approval in. A repository it adds with a URL waits, as one added by hand would. One it replaces keeps its state only
+with the URL it had; with another URL it turns pending when the importer's repositories are reviewed, and also when
+the replaced one was not approved. Its cards come in with it and stay closed with it. The preview names each state
+before anything is written.
+
+`cardout export` writes each repository's `review` into the `cardout-board` version 4 file (left out when approved),
+and `cardout import` keeps it, so moving a server keeps every decision. A file of version 1 to 3 has none and comes in
+approved.
+
+**Approving.** An admin approves or rejects in the admin panel's **Repositories** tab (see
+[Web board](board.md#cardout-admin-panel)) or with the admin API (see [API](api.md#cardout-admins)). Each decision is
+a `repo.approve` or `repo.reject` row in the workspace's audit log and the server-wide one. Approving starts the
+repository's first read in the background.
+
+**What an approval covers.** One URL, the one the admin was shown: a decision sent for a repository that has another
+URL by then answers `conflict` and changes nothing. A repository's URL cannot be changed once set, and the one way it
+gets another is a workspace import that replaces it. That makes it wait again when the importer's repositories are
+reviewed, or when it was not approved; an approved one replaced by a CardOut admin's own import, or by any import
+while the setting is off, stays approved under the new URL. An approval says nothing of what is behind
+the URL: the repository's content, its `.cardout.yaml` included, can change afterwards, so the
+[limits on a rules file](repo-rules.md#the-file-format) still apply to an approved repository.
+
+**With the setting off** a new repository is approved, but a stored state still applies: a repository that waits or
+was rejected stays closed until an admin decides. Two changes still make a repository wait: one that is not approved
+and has no URL gets its first URL, and a workspace import replaces one that is not approved with another URL. The
+server remembers no rejected URL: once a rejected repository is deleted, its URL can be added anew, approved while the
+setting is off and as a new request while it is on.
+
+**Alerts.** Each change to `pending` sends the admins one [alert](#alerts) with the repository's URL and a link to the
+admin panel. With no alert channel set, only the admin panel shows what waits.
+
+**Before moving a server.** `cardout import` starts each card's issue sync after its last event, so comments and
+closes that still wait for an approval never reach GitHub from the new server. Approve those repositories, or finish
+their cards, before the export.
+
+**Going back to a release before version 41.** `down-to 40` drops every state, and `migrate down-to` does not warn
+of it. The older release then treats a repository that waited or was rejected like any other: it reads it, queues
+and picks its cards, sends the issue syncs that were held, and serves its public page when its rules say
+`visibility: public`. Keep this order:
+
+1. While this release still runs, list the waiting and the rejected repositories: the **Repositories** tab's
+   filter, or `GET /admin/repos?review=pending` and `GET /admin/repos?review=rejected` (an empty `review=` lists every
+   repository). The list is paged, 50 rows by default and 200 at most, so read on with `offset` up to `total`.
+   Approve the ones that may be read, and have their workspaces delete the others.
+2. Right before the stop, check again that nothing waits and nothing is rejected: `GET /admin/overview` answers
+   `pendingRepos` `0` and `GET /admin/repos?review=rejected` answers `total` `0`. Members can add repositories between
+   the listing and the stop.
+3. Stop the server.
+4. Run `cardout migrate down-to 40` with this release's binary.
+5. Start the older release. It refuses a version 4 board file, so an export taken on this release does not import
+   there.
+
+Upgrading again marks every repository approved.
+
 #### Alerts
 
 In service mode the server can tell the admins, over Slack, Telegram or both, what they would otherwise have to look
@@ -1318,15 +1429,22 @@ up in the panel. Each event is one message to every channel set:
 - a new user signs in for the first time (not someone with an account from before version 40);
 - new repositories: one added on the board or the API, registered with the MCP tool `repo_register`, or created by a
   GitHub import or a workspace import, one message per import however many it brings;
+- repositories that wait for [review](#reviewing-new-repositories), in place of the message above: each time one turns
+  pending, also by getting its first URL or by an import that replaces it;
 - a user is deactivated or reactivated, with the admin who did it;
 - a workspace turns read only, over its plan past its grace period.
 
-New users, new repositories and workspaces turning read only wait 5 seconds for more of their kind, which then go out
+New users, new repositories, those that wait for review and workspaces turning read only wait 5 seconds for more of
+their kind, which then go out
 in the same message, so a burst of them neither floods the channel nor pushes the other events out of the queue. Each
 message begins with the server's `--public-url`, to tell several servers apart. Logins, workspace slugs and repository
 and agent names come from users, so each is in double quotes with no link, mention or bot command in it: an `http:` or
 `https:` scheme reads `hxxp`, `://` reads `[:]//`, each dot or dot lookalike (such as `。`) `[.]`, `@` reads `[@]` and a
-`/` that starts a word `[/]`.
+`/` that starts a word `[/]`. A review message reads
+`N repositories wait for review in workspace "<slug>" by "<login>": <URLs>`, the URLs made inert the same way since the
+name is the member's choice and can mislead, and names the member, never an agent's own name. Its second line,
+`Review: <public URL>/#/admin/repos`, is the server's own and the one working link in it. A URL over 150 characters
+is cut in the message, followed by `(cut from N characters)`; the admin panel shows the whole URL.
 
 | Setting                        | Meaning                                                                      |
 | ------------------------------ | ---------------------------------------------------------------------------- |
@@ -1342,7 +1460,7 @@ chat, or a chat without its token, a token not in @BotFather's `<bot id>:<secret
 mode they are off, with a warning. The admin panel's **Alerts** tab shows which channels are on and sends each a test
 message with **Send a test** (see [Web board](board.md#cardout-admin-panel)).
 
-The messages carry logins, workspace slugs and repository names, private repositories' too, so they leave the server
+The messages carry logins, workspace slugs and repository names and URLs, private repositories' too, so they leave the server
 for Slack's or Telegram's: set a channel only where those may go.
 
 Sending never holds a request up: messages wait in a bounded queue for one background sender, which gives each request
@@ -1369,7 +1487,7 @@ replace, and the message does not say that another workspace holds it, let alone
 - **API.** `GET /api/v1/export` and `POST /api/v1/import`, or `/api/v1/w/<slug>/export` and
   `/api/v1/w/<slug>/import` for a workspace other than `default` (see [Export](api.md#export) and
   [Import](api.md#import)).
-- **The file.** The `cardout-board` version 3 file that `cardout export` writes, holding only this workspace's
+- **The file.** The `cardout-board` version 4 file that `cardout export` writes, holding only this workspace's
   repositories, their rules and their cards with their activity. It has no tokens, sessions or other secrets, and no
   members, grants or installations. A read-only workspace is still exported, so it can move.
 - **Dropped.** An import does not carry a card's pick, as the file has no pick token to release it with, nor its
@@ -1383,6 +1501,9 @@ replace, and the message does not say that another workspace holds it, let alone
   deletes it here, its cards, activity and token included, and imports the file's. Replace needs the workspace's
   slug typed (`confirm=<slug>`, `default` for the default workspace); the board asks for it once **Replace the
   repositories that already exist** is ticked.
+- **Review.** A `review` in the file is ignored. Where new repositories are
+  [reviewed](#reviewing-new-repositories), one the import adds with a URL waits for a CardOut admin, and one it
+  replaces keeps its state only with the URL it had; the preview shows each state.
 - **Limits.** The import is refused whole, and writes nothing, when the workspace would then hold more repositories
   or cards than its plan allows (`quota`, see [Plans and rate limits](#plans-and-rate-limits)), when the workspace is
   read only, or when the file is over 50 MiB (`413 too_large`): import a larger file on the server with
@@ -1412,6 +1533,7 @@ differ as below. Both refuse a repository hash that another workspace holds.
 | Plan limits    | Checked                                    | Not checked                                 |
 | File size      | At most 50 MiB                             | No limit                                    |
 | Re-linking     | `needsRelink` without a GitHub App         | Not marked                                  |
+| `review`       | Ignored; set by this server                | Kept from the file                          |
 | Audit log      | A row per export and import                | None                                        |
 
 ## Probes
@@ -1657,7 +1779,7 @@ The colors run `serve --mode ${CARDOUT_MODE:-standalone} --listen 0.0.0.0:8080 -
 or from `.env` (`.env.example` lists them), so `make up` stays in public mode unless `CARDOUT_MODE` is set. Set
 `CARDOUT_DEMO=true` for the smoke test above.
 
-`make export FILE=board.json` writes one `cardout-board` version 3 JSON file from the running color. The file has
+`make export FILE=board.json` writes one `cardout-board` version 4 JSON file from the running color. The file has
 repositories, cards (activity, rank and stored status) and rules. Each repository outside the default workspace has a
 `workspace` field with its workspace's slug; one in the default workspace has none. It has no tokens, sessions or
 other secrets, and no members, grants or installations, and it is created mode `0600`. `make import FILE=board.json`
@@ -1666,9 +1788,12 @@ workspace its `workspace` names, or to the default one. Import never creates a w
 database does not have is refused with `unknown workspace <slug>; create it first`, and nothing is written. A version
 2 file, from before workspaces, still imports into the default workspace, and so does a version 1 file, from before
 goal verification: an epic or story whose cards had all ended with one merged comes in `merged`. Neither may carry
-`workspace`. The numeric rules in the file must keep the ranges `.cardout.yaml` allows (for example
-`handleTimeMinutes` from 5 to 1440), `defaultBranch` must be `[A-Za-z0-9._/-]`, a card's `branch` must be
-`[A-Za-z0-9._/-]` without a leading `-` or `..`, its `pr` an http(s) URL, and its `rank` within ±2^52. These are
+`workspace`. A version 3 file, from before each repository's `review` state, still imports with its repositories
+approved; only version 4 may carry `review`, which `cardout import` keeps for each repository (`pending`, `approved`
+or `rejected`; none means approved, and any other value refuses the file). The numeric rules in the file must keep
+the ranges `.cardout.yaml`
+allows (for example `handleTimeMinutes` from 5 to 1440), `defaultBranch` must be `[A-Za-z0-9._/-]`, a card's `branch`
+must be `[A-Za-z0-9._/-]` without a leading `-` or `..`, its `pr` an http(s) URL, and its `rank` within ±2^52. These are
 looser than today's branch check, so a default branch such as `x..y` or a card branch such as `feature.lock` stored
 by an earlier release still imports. Import refuses when a repository hash is already there, or a URL is owned by a
 different hash in the same workspace, and names the conflict. `make import FILE=board.json ON_CONFLICT=replace`

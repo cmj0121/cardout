@@ -2,6 +2,7 @@
 // merged pull requests and a countdown to the next look.
 import { h, icon, tip as tipEl } from "../lib/dom.js";
 import { clockTime, formatDay, t } from "../lib/i18n.js";
+import { isClosed } from "../lib/review.js";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -38,6 +39,8 @@ export function localTime(at, now = new Date()) {
 // What the merge-checker tip says about `repo` at `now`: its state
 // (checked | due | never | unreadable) and one or two lines.
 export function checkTip(repo, now = new Date()) {
+  if (isClosed(repo))
+    return { state: "never", lines: [t("check.notApproved")] };
   if (repo?.readStatus === "unreadable")
     return {
       state: "unreadable",

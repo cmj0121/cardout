@@ -11,9 +11,13 @@ import (
 const (
 	// BoardFormat is the format field of an exported board file.
 	BoardFormat = "cardout-board"
-	// BoardVersion is the file version this binary writes: version 3 added each repository's
-	// workspace. It also reads versions 2 and LegacyBoardVersion, which carry no workspace.
-	BoardVersion = 3
+	// BoardVersion is the file version this binary writes: version 4 added each repository's
+	// review state. It also reads the versions from LegacyBoardVersion on, which carry none.
+	BoardVersion = 4
+	// workspaceBoardVersion is the first file version that names each repository's workspace.
+	workspaceBoardVersion = 3
+	// reviewBoardVersion is the first file version that carries each repository's review state.
+	reviewBoardVersion = 4
 	// LegacyBoardVersion is a file from before goal verification: an epic or story whose children
 	// had all ended with one merged was merged, and its import keeps it merged .
 	LegacyBoardVersion = 1
@@ -57,6 +61,7 @@ type BoardRepo struct {
 	RulesSyncedAt string      `json:"rulesSyncedAt,omitempty"`
 	RulesSyncedBy string      `json:"rulesSyncedBy,omitempty"`
 	RulesSource   string      `json:"rulesSource,omitempty"` // SourceRemote | SourceAgent; empty = remote
+	Review        string      `json:"review,omitempty"`      // ReviewPending | ReviewApproved | ReviewRejected; empty = approved
 	Cards         []BoardCard `json:"cards"`
 }
 
@@ -106,15 +111,22 @@ type WorkspaceImport struct {
 	OnConflict string // OnConflictRefuse (the default when empty) or OnConflictReplace
 	Confirm    string // the workspace's slug; OnConflictReplace is refused without it
 	DryRun     bool   // answer the preview and write nothing
+	// Pending starts each repository with a URL that the import adds as ReviewPending, requested by
+	// the context's audit actor, and each one it replaces to which the import gives another URL.
+	Pending bool
 }
 
 // ImportedRepo is one repository of an import: the cards the file holds for it and, when it
-// replaces one already there, the cards that one holds now.
+// replaces one already there, the cards that one holds now. Review is its state once imported, and
+// ReviewRequested is true when the import itself makes it wait, not when it only leaves it waiting.
 type ImportedRepo struct {
-	Hash         string `json:"hash"`
-	Name         string `json:"name"`
-	Cards        int    `json:"cards"`
-	CurrentCards int    `json:"currentCards"`
+	Hash            string  `json:"hash"`
+	Name            string  `json:"name"`
+	URL             *string `json:"url"`
+	Cards           int     `json:"cards"`
+	CurrentCards    int     `json:"currentCards"`
+	Review          string  `json:"review"`
+	ReviewRequested bool    `json:"-"`
 }
 
 // ImportPreview is what an import adds and replaces, why it is refused, and the workspace's

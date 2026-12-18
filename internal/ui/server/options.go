@@ -37,6 +37,7 @@ type options struct {
 	workspaces int          // how many workspaces one login may own
 	admins     *auth.Admins // nil leaves it to the owner
 	alerts     *adminalert.Notifier
+	repoReview bool // a new repository waits for a CardOut admin
 	limits     ops.RateLimits
 	// requireSession makes the API need a session outside service mode
 	requireSession bool
@@ -125,9 +126,15 @@ func WithAdmins(a *auth.Admins) Option {
 }
 
 // WithAlerts makes the server tell the CardOut admins, through n, of admin sign-ins, new users
-// and repositories, and deactivations; service mode only, like the admin panel.
+// and repositories, repositories to review, and deactivations; service mode only, like the admin panel.
 func WithAlerts(n *adminalert.Notifier) Option {
 	return func(o *options) { o.alerts = n }
+}
+
+// WithRepoReview makes each new repository wait for a CardOut admin's approval, but an admin's own
+// from the board and the static bearer token's; service mode only, like the admin panel.
+func WithRepoReview() Option {
+	return func(o *options) { o.repoReview = true }
 }
 
 // WithRateLimits sets the request rate limits.

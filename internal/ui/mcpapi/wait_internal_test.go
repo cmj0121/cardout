@@ -118,6 +118,8 @@ type waitStore struct {
 	reads atomic.Int64
 	ready atomic.Bool
 	dead  atomic.Bool // its agent tokens no longer authenticate
+	// closed makes RepoA one that is not approved
+	closed atomic.Bool
 }
 
 func (s *waitStore) AgentTokenLive(context.Context, int64) error {
@@ -131,8 +133,11 @@ func (s *waitStore) ListRepos(context.Context) ([]core.Repo, error) {
 	return []core.Repo{{Hash: apptest.RepoA}}, nil
 }
 
-func (s *waitStore) ListCards(context.Context, core.CardFilter) ([]core.Card, error) {
+func (s *waitStore) ListCards(_ context.Context, f core.CardFilter) ([]core.Card, error) {
 	s.reads.Add(1)
+	if f.Approved && s.closed.Load() {
+		return nil, core.CheckReview(f.Repo, core.ReviewPending)
+	}
 	if !s.ready.Load() {
 		return nil, nil
 	}
@@ -237,6 +242,25 @@ func TestCardWaitWakesOnChange(t *testing.T) {
 	}
 	if n := e.st.reads.Load(); n != 2 {
 		t.Fatalf("store read %d times, want 2", n)
+	}
+}
+
+// TestCardWaitClosedRepo: a repository that is not approved neither ends a wait nor makes it read
+// the store over and over, and its ready card is found at the next read once it is approved.
+func TestCardWaitClosedRepo(t *testing.T) {
+	waitEvery(t, time.Millisecond, time.Hour)
+	e := newWaitEnv(t)
+	e.st.closed.Store(true)
+	e.st.ready.Store(true)
+	done := e.start(t, e.ctx, maxWaitSeconds, 1)
+	time.Sleep(50 * time.Millisecond) // long enough for a waiter in a loop to read again
+	if n := e.st.reads.Load(); n != 1 {
+		t.Fatalf("store read %d times while the repository is closed, want 1", n)
+	}
+	e.st.closed.Store(false)
+	e.b.Publish(cardChange(1))
+	if keys, err := answer(t, done); err != nil || len(keys) != 1 || keys[0] != apptest.KeyA(1) {
+		t.Fatalf("card_wait after the approval = %v, %v; want %s", keys, err, apptest.KeyA(1))
 	}
 }
 

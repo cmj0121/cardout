@@ -35,7 +35,7 @@ func (sqliteDialect) rebind(q string) string { return q }
 func (sqliteDialect) collate() string        { return "" }
 
 func (sqliteDialect) publicReposSQL() string {
-	return "SELECT " + repoCols + " FROM repos r JOIN repo_rules rr ON rr.repo = r.hash WHERE json_extract(rr.rules, '$.visibility') = 'public'"
+	return "SELECT " + repoCols + " FROM repos r JOIN repo_rules rr ON rr.repo = r.hash WHERE json_extract(rr.rules, '$.visibility') = 'public' AND r.review = 'approved'"
 }
 
 // lock is a no-op: one connection and _txlock=immediate already serialize every write.
@@ -67,7 +67,7 @@ func (postgresDialect) rebind(q string) string {
 }
 
 func (postgresDialect) publicReposSQL() string {
-	return "SELECT " + repoCols + " FROM repos r JOIN repo_rules rr ON rr.repo = r.hash WHERE (rr.rules::jsonb ->> 'visibility') = 'public'"
+	return "SELECT " + repoCols + " FROM repos r JOIN repo_rules rr ON rr.repo = r.hash WHERE (rr.rules::jsonb ->> 'visibility') = 'public' AND r.review = 'approved'"
 }
 
 // lockTimeout bounds every lock wait of a postgres write transaction; write()

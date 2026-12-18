@@ -158,6 +158,16 @@ owner's or admin's token with write access to every repository may register one,
 In service mode a registered repository is one of the new repositories the server [alerts](modes.md#alerts) the
 CardOut admins of, when an alert channel is set.
 
+On a server that [reviews new repositories](modes.md#reviewing-new-repositories), `repo_register` can answer the
+repository with `review: "pending"`: it is stored but not read (`readStatus` `unknown`), and it waits for a CardOut
+admin. Every agent token's registration waits, a CardOut admin's own included; the server's bearer token skips the
+review. Tell the user that an admin has to approve it, and do not retry: registering the URL again answers
+`conflict`. Until then, and for a `rejected` repository, `repo_sync`, `card_file`, `card_file_tree`, `card_queue`,
+a `card_convert` that creates a card (one that wraps the card in a new one) and `card_pick` answer `not_approved`,
+and `card_wait` leaves its cards out, also when it is named, so a coordinator idles instead of looping between a wait
+and a refused pick. A `card_convert` that creates no card still works. `repo_rules`, `card_list` and `card_get` still
+read it, and the holder of a card picked before the repository closed can still finish it.
+
 `repo_sync` returns `{repo, rules, source, rulesFile}`, plus `sources` when it was sent `defaults_yaml`. When the
 repository has a URL and the server can read it, the
 server reads `.cardout.yaml` from the default branch itself. `rulesFile` says what it found:
@@ -212,6 +222,8 @@ needs to write it into the file, and agents use the server's hash in trailers. `
 holds a read token for it and `tokenSource` where that comes from (`none`, `repo` or `login`), never the token itself.
 `needsRelink` is true for a repository a workspace import brought in with no token and no GitHub App installation,
 until the server first reads it: tell the user to set a token or link the App in Repo setup.
+`review` is `pending`, `approved` or `rejected`, a CardOut admin's decision on the repository; one that was never
+reviewed is `approved`.
 `rulesFile` is `present` or `missing`
 from the last read (null before one), `rulesSource` is `remote` or `agent` for the rules in force (null before any
 sync), and `rulesSyncedBy` and `rulesSyncedAt` name who synced them (an agent's name, or `merge-check` for the
@@ -622,12 +634,13 @@ through the `/api/v1` REST API.
 A tool that fails returns a tool error whose text is `<code>: <message>`, such as
 `forbidden: agent-1 does not hold CO-3F9A1B2C-7`.
 
-| Code         | Meaning                                                                                              |
-| ------------ | ---------------------------------------------------------------------------------------------------- |
-| `invalid`    | A bad input: a missing field, a bad `agent`, a move that is not the next step, bad rules.            |
-| `not_found`  | No such repository or card.                                                                          |
-| `forbidden`  | Not allowed: not the holder or a wrong `pick_token`, cannot be picked or queued, or a closed parent. |
-| `conflict`   | Someone else holds the card, or the repository already exists.                                       |
-| `busy`       | Too many `card_wait` calls, or the repository is busy with another write; call again later.          |
-| `cross_repo` | The cards belong to different repositories.                                                          |
-| `internal`   | An unexpected server error; the details are in the server log.                                       |
+| Code           | Meaning                                                                                            |
+| -------------- | -------------------------------------------------------------------------------------------------- |
+| `invalid`      | A bad input: a missing field, a bad `agent`, a move that is not the next step, bad rules.          |
+| `not_found`    | No such repository or card.                                                                        |
+| `forbidden`    | Not allowed: not the holder or a wrong `pick_token`, cannot be picked or queued, or closed parent. |
+| `conflict`     | Someone else holds the card, or the repository already exists.                                     |
+| `busy`         | Too many `card_wait` calls, or the repository is busy with another write; call again later.        |
+| `cross_repo`   | The cards belong to different repositories.                                                        |
+| `not_approved` | The repository waits for a CardOut admin's approval, or was rejected by one.                       |
+| `internal`     | An unexpected server error; the details are in the server log.                                     |

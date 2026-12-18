@@ -14,11 +14,12 @@ import {
   settingsHash,
   sideHash,
 } from "./board.js";
-import { openCreate } from "./create.js";
+import { openCreate, sentence } from "./create.js";
 import { mergeCheckBadge } from "./merge-check.js";
 import { needsAttention } from "./repo-form.js";
 import { OVERVIEW, home, many } from "./overview.js";
 import { t, tn } from "../lib/i18n.js";
+import { closedLabel, isClosed, reviewOption } from "../lib/review.js";
 
 // The views the navbar links to, in its order: [view, icon, label key].
 // The overview shows only while the server has many repos.
@@ -46,12 +47,17 @@ const NAV_ICONS = Object.fromEntries(
 // are off, and the board, which adds the first one, is the way in.
 export const REPO_VIEWS = ["blocked", "closed", "settings"];
 
-// Turns a navbar control on or off: off, it is dimmed and named as needing a
-// repository in its tip and its label; it keeps its focus (so the tip shows on
-// the keyboard too) and its place in More actions, and does nothing when
+// Turns a navbar control on or off: off, it is dimmed and its tip and label say
+// why, by default that it needs a repository; it keeps its focus (so the tip
+// shows on the keyboard too) and its place in More actions, and does nothing when
 // picked (see refuseOff). label: its name when on.
-export function setNeedsRepo(control, label, off) {
-  const name = off ? t("nav.needsRepo", { label }) : label;
+export function setNeedsRepo(
+  control,
+  label,
+  off,
+  why = t("nav.needsRepo", { label }),
+) {
+  const name = off ? why : label;
   control.setAttribute("aria-label", name);
   const tipEl = [...control.children].findLast((c) =>
     c.className?.split?.(" ").includes("tip"),
@@ -202,6 +208,9 @@ export function createNavbar({
   function create() {
     const repo = current();
     if (!repo || !ctx) return;
+    // The hotkey has no tip to say why.
+    if (isClosed(repo))
+      return ctx.toast(sentence(t("api.notApproved")), "warning");
     const view = currentView(route);
     const after = afterCreate(filter, go);
     open(
@@ -252,7 +261,7 @@ export function createNavbar({
     const wide = route && currentView(route) === "overview";
     const sig = JSON.stringify([
       wide,
-      list.map((r) => [r.hash, r.name, r.needsRelink === true]),
+      list.map((r) => [r.hash, r.name, r.review, r.needsRelink === true]),
     ]);
     if (sig !== listSig) {
       listSig = sig;
@@ -262,7 +271,9 @@ export function createNavbar({
           h(
             "option",
             { value: r.hash },
-            r.needsRelink ? t("board.relink.option", { name: r.name }) : r.name,
+            r.needsRelink && !isClosed(r)
+              ? t("board.relink.option", { name: r.name })
+              : reviewOption(r),
           ),
         ),
       );
@@ -306,7 +317,13 @@ export function createNavbar({
       else link.removeAttribute("aria-current");
       setIcon(link, NAV_ICONS[mine], mine === view);
     }
-    setNeedsRepo(newCard, t("create.title"), none);
+    const closed = isClosed(current());
+    setNeedsRepo(
+      newCard,
+      t("create.title"),
+      none || closed,
+      closed ? closedLabel(t("create.title")) : undefined,
+    );
     if (!none && !current()) newCard.setAttribute("aria-disabled", "true");
     paintPicker();
     paintRepo();

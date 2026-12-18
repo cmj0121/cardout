@@ -47,6 +47,7 @@ import {
   unblockTargets,
 } from "../lib/rules.js";
 import { clockTime, formatDay, labelTable, t, tn } from "../lib/i18n.js";
+import { closedLabel, isClosed } from "../lib/review.js";
 import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
 import { NOTICE_MS, notice } from "../lib/toast.js";
@@ -316,8 +317,9 @@ export const newCardAction = (onClick, className = "", label = null) =>
   });
 
 // What floats over the veiled columns: a title, one line and one next step.
-// An empty board offers New card; a filter miss offers Clear filter with
-// the count. Its title names it; the slot it goes in reads it out.
+// An empty board offers New card, unless it is closed, onCreate then being
+// null; a filter miss offers Clear filter with the count. Its title names it;
+// the slot it goes in reads it out.
 export function boardNotice(kind, { total = 0, onCreate, onClear }) {
   const title = h(
     "h2",
@@ -337,8 +339,12 @@ export function boardNotice(kind, { total = 0, onCreate, onClear }) {
     return frame(
       icon("tray"),
       title,
-      h("p", { class: "empty" }, t("board.empty.board")),
-      newCardAction(onCreate),
+      h(
+        "p",
+        { class: "empty" },
+        t(onCreate ? "board.empty.board" : "board.empty.closed"),
+      ),
+      onCreate && newCardAction(onCreate),
     );
   return frame(
     illustration("no-match"),
@@ -483,16 +489,28 @@ export function expiryTimer(redraw) {
 }
 
 // Tile menu entries; actions open the card detail focused on that form, while
-// Queue and Unqueue (`run`) act at once. `below` is every card nested under it.
+// Queue and Unqueue (`run`) act at once. `below` is every card nested under it;
+// `closed`, a repository that is not approved, turns Queue off.
 export function cardMenu(
   card,
-  { movable = false, first, last, below, workspace = null } = {},
+  {
+    movable = false,
+    first,
+    last,
+    below,
+    workspace = null,
+    closed = false,
+  } = {},
 ) {
   const href = (action) => cardHash(card.key, workspace, action);
   return [
     { label: t("menu.open"), href: href() },
     { label: t("menu.comment"), href: href("comment") },
-    canQueue(card, below) && { label: t("menu.queue"), run: "queue" },
+    canQueue(card, below) && {
+      label: closed ? closedLabel(t("menu.queue")) : t("menu.queue"),
+      run: "queue",
+      ...(closed ? { disabled: true } : {}),
+    },
     canUnqueue(card, below) && { label: t("menu.unqueue"), run: "unqueue" },
     canClose(card) && { label: t("menu.close"), href: href("close") },
     card.status === "blocked" && {
@@ -619,6 +637,7 @@ export function undoMove({ api, toast }, key, place) {
 // then place a task, bug or empty goal at the drop `target` (rank is global)
 // when there is one. An epic or story with cards only moves its descendants,
 // so it keeps its place. A queue or unqueue offers Undo, back to `place`.
+// → false when the server refused it and the card stayed.
 export async function carry(
   { api, toast, go, place = null },
   card,
@@ -634,7 +653,8 @@ export async function carry(
   try {
     moved = await call(key);
   } catch (err) {
-    return toast(sentence(err.message), "error");
+    toast(sentence(err.message), "error");
+    return false;
   }
   const done = queuedText(action, moved.length);
   const undo = undoQueue({ api, toast }, card, action, place, moved);
@@ -1166,12 +1186,14 @@ export function subbar(...lead) {
   );
 }
 
-// The board's warning that this repo's rules and merge checks are stuck.
+// The board's warning that this repo is not approved, or that its rules and
+// merge checks are stuck.
 // It links to the setup page, where the read error can be fixed.
 export function attentionAction(repo, href) {
   const s = readState(repo);
-  const label =
-    s.tone === "alarm"
+  const label = isClosed(repo)
+    ? t(`review.notice.${repo.review}`)
+    : s.tone === "alarm"
       ? s.detail
         ? t("board.unreadable.detail", { detail: s.detail })
         : t("board.unreadable")
@@ -1449,6 +1471,7 @@ export function pile(
   cards,
   {
     onAdd,
+    closed = false,
     filtered = false,
     onRun,
     onCloseMerged,
@@ -1478,6 +1501,7 @@ export function pile(
         first: i === 0,
         last: i === cards.length - 1,
         below: below(c.key),
+        closed,
         onRun,
         workspace,
         parentOf,
@@ -1639,6 +1663,7 @@ export function noRepos({ api, toast, go, session }) {
       toast,
       onCreated: (repo) => go(boardHash({ repo: repo.hash }, api.workspace())),
       github: session?.authEnabled === true,
+      review: session?.repoReview === true,
     }),
     h(
       "p",
@@ -1811,10 +1836,16 @@ export function render(root, ctx) {
     owed = joinTouched(owed, info?.touched ?? null);
     hidden.onChange();
   }
-  function onCarry(card, action, to, target) {
+  function onCarry(card, action, to, target, refused = () => {}) {
     if (action === "queue" || action === "unqueue") moved = card.key;
     const place = placeTarget(shown?.all ?? [], card.key);
-    held.hold(carry({ api, toast, go, place }, card, action, to, target));
+    held.hold(
+      carry({ api, toast, go, place }, card, action, to, target).then((ok) => {
+        if (ok !== false) return;
+        if (moved === card.key) moved = null;
+        refused();
+      }),
+    );
   }
 
   function onMove(key, target, button) {
@@ -1832,13 +1863,24 @@ export function render(root, ctx) {
     );
   }
 
-  // After an Alt+←/→ carry, focus and the narrow board follow the card.
+  // After an Alt+←/→ carry, focus and the narrow board follow the card; a refused one leaves
+  // both where they were.
   function onCross(card, cross) {
+    const was = { focus, column };
+    const follow = { key: card.key, control: null, announce: true };
     if (cross?.action) {
-      focus = { key: card.key, control: null, announce: true };
+      focus = follow;
       column = cross.to;
     }
-    keyCross({ toast, onCarry }, card, cross);
+    const refused = () => {
+      if (focus === follow) focus = was.focus;
+      if (column === cross.to) column = was.column;
+    };
+    keyCross(
+      { toast, onCarry: (...args) => onCarry(...args, refused) },
+      card,
+      cross,
+    );
   }
 
   // Reads the whole board again and redraws it.
@@ -1902,6 +1944,7 @@ export function render(root, ctx) {
       return;
     }
     const current = repos.find((r) => r.hash === f.repo);
+    const closed = isClosed(current);
     const workspace = api.workspace();
 
     const create = () =>
@@ -1943,7 +1986,8 @@ export function render(root, ctx) {
           s,
           cards.filter((c) => c.status === s),
           {
-            onAdd: s === "initial" ? create : null,
+            onAdd: s === "initial" && !closed ? create : null,
+            closed,
             filtered: isFiltered(f),
             onRun,
             onCloseMerged: s === "merged" ? closeMerged : null,
@@ -1990,7 +2034,7 @@ export function render(root, ctx) {
           ? [
               boardNotice(kind, {
                 total,
-                onCreate: create,
+                onCreate: closed ? null : create,
                 onClear: clearFilter,
               }),
             ]

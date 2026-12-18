@@ -244,6 +244,8 @@ func TestAdminRepos(t *testing.T) {
 		{"no such workspace", core.AdminQuery{Workspace: "nowhere"}, []string{}, 0},
 		{"unreadable", core.AdminQuery{Status: core.ReadUnreadable}, []string{linked.Hash}, 1},
 		{"unread", core.AdminQuery{Status: core.ReadUnknown}, []string{other.Hash}, 1},
+		{"by hash", core.AdminQuery{Repo: linked.Hash}, []string{linked.Hash}, 1},
+		{"by hash, elsewhere", core.AdminQuery{Repo: linked.Hash, Workspace: "acme"}, []string{}, 0},
 		{"without a URL", core.AdminQuery{Status: core.ReadNoURL}, []string{repoA}, 1},
 	} {
 		repos, total, err := s.AdminRepos(store.InWorkspace(ctx, acme), tc.q)
@@ -380,7 +382,7 @@ func TestAdminOverview(t *testing.T) {
 	}
 	raw, err := json.Marshal(out)
 	if want := `{"users":{"total":3,"deactivated":1},"workspaces":{"total":3,"grace":1,"readOnly":1},"repos":{"total":2,"unreadable":1},` +
-		`"cards":2,"sessions":1,"agentTokens":1}`; err != nil || string(raw) != want {
+		`"pendingRepos":0,"cards":2,"sessions":1,"agentTokens":1}`; err != nil || string(raw) != want {
 		t.Fatalf("overview = %s, %v\nwant %s", raw, err, want)
 	}
 }

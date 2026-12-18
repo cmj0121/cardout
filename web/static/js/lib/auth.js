@@ -25,7 +25,8 @@ export const signInURL = (next) =>
 const isText = (v) => typeof v === "string" && v !== "";
 
 // → { authEnabled, user: { login, name, avatarUrl, admin } | null }; admin is true only for a
-// CardOut admin, whom the server names only in service mode.
+// CardOut admin, whom the server names only in service mode. repoReview: true is there only when a
+// repository they add will wait for a CardOut admin's approval.
 export async function fetchSession(api) {
   const s = await api.session();
   const u = s?.user;
@@ -37,7 +38,11 @@ export async function fetchSession(api) {
         admin: u.admin === true,
       }
     : null;
-  return { authEnabled: s?.authEnabled === true, user };
+  return {
+    authEnabled: s?.authEnabled === true,
+    user,
+    ...(s?.repoReview === true ? { repoReview: true } : {}),
+  };
 }
 
 // A 401 ends the session; it also locks a board whose server said sign-in is

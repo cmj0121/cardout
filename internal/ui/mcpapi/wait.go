@@ -24,7 +24,7 @@ var (
 	waitMinInterval = 500 * time.Millisecond
 	// waitFallback is how long a card_wait goes without a change before it re-reads anyway. It
 	// covers what makes a card ready with no card change published: a lease expiring, a rules
-	// change of the handle time, repositories registered or deleted, and members' or grants'
+	// change of the handle time, repositories registered, approved or deleted, and members' or grants'
 	// changes. All are rare and none is urgent, so they wait for the tick instead of each waking
 	// every waiter. A user deactivated does wake them, as it must end the calls of their tokens.
 	waitFallback = 10 * time.Second
@@ -269,18 +269,21 @@ type readyCard struct {
 // With goals it also lists the unpicked verifying epics and stories, each queued as the latest
 // queue event of the tasks and bugs beneath it. With plan it also lists the unpicked empty epics
 // and stories in queued or planning, not waiting on a dependency, each queued as its own latest
-// queue event.
+// queue event. A repository that is not approved has none of these: a pick there is refused.
 func (m *mcpTools) ready(ctx context.Context, repos []string, excluded map[string]bool, anyQueuer bool, agent, model string, goals, plan bool) (cardListOut, error) {
 	queues := make([][]readyCard, 0, len(repos))
 	for _, repo := range repos {
-		f := core.CardFilter{Repo: repo, Status: core.Pickable, Type: []string{"task", "bug"}}
+		f := core.CardFilter{Repo: repo, Status: core.Pickable, Type: []string{"task", "bug"}, Approved: true}
 		switch {
 		case goals:
-			f = core.CardFilter{Repo: repo}
+			f = core.CardFilter{Repo: repo, Approved: true}
 		case plan:
 			f.Type = append(f.Type, "epic", "story")
 		}
 		cards, err := m.st.ListCards(ctx, f)
+		if core.CodeOf(err) == core.NotApproved {
+			continue
+		}
 		if err != nil {
 			return cardListOut{}, err
 		}

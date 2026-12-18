@@ -1,4 +1,5 @@
-// The routes a CardOut admin reads the whole server through and deactivates users with.
+// The routes a CardOut admin reads the whole server through, deactivates users and reviews
+// repositories with.
 
 package httpapi
 
@@ -193,14 +194,20 @@ func (a *api) signOutUser(c *gin.Context) {
 }
 
 // adminRepos lists the repositories of every workspace, or of ?workspace=, with ?status= as their
-// read status.
+// read status and ?review= as their review state, or the one whose hash is ?repo=.
 func (a *api) adminRepos(c *gin.Context) {
 	q, err := adminQuery(c)
 	if err == nil {
 		q.Status, err = oneOf(c, "status", core.ReadUnknown, core.ReadOK, core.ReadUnreadable, core.ReadNoURL)
 	}
+	if err == nil {
+		q.Review, err = oneOf(c, "review", core.ReviewPending, core.ReviewApproved, core.ReviewRejected)
+	}
 	if q.Workspace = c.Query("workspace"); err == nil && q.Workspace != "" && !core.ValidSlug(q.Workspace) {
 		err = reqctx.Invalid("workspace must be a workspace's slug")
+	}
+	if q.Repo = c.Query("repo"); err == nil && q.Repo != "" && !core.ValidHash(q.Repo) {
+		err = reqctx.Invalid("repo must be a repository's hash")
 	}
 	if err != nil {
 		a.fail(c, err)
@@ -208,6 +215,26 @@ func (a *api) adminRepos(c *gin.Context) {
 	}
 	repos, total, err := a.st.AdminRepos(c.Request.Context(), q)
 	list(a, c, "repos", repos, total, err)
+}
+
+// decideRepo approves or rejects repository :hash, whose URL must still be {"url"}, the one the
+// admin was shown. An approval that changes
+// the state starts the repository's first read.
+func (a *api) decideRepo(approve bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var in struct {
+			URL string `json:"url"`
+		}
+		if err := reqctx.Bind(c, &in); err != nil {
+			a.fail(c, err)
+			return
+		}
+		r, changed, err := a.st.DecideRepo(c.Request.Context(), c.Param("hash"), in.URL, approve, reqctx.Actor(c))
+		if err == nil && changed && approve {
+			a.mc.ReadLater(r.Hash)
+		}
+		respond(a, c, http.StatusOK, r, err)
+	}
 }
 
 func (a *api) adminWorkspaces(c *gin.Context) {

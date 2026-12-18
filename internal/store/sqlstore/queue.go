@@ -41,6 +41,11 @@ func (s *SQL) queue(ctx context.Context, key, text string, by core.Actor, from, 
 		if err != nil {
 			return err
 		}
+		if to == "queued" {
+			if err := s.approved(ctx, tx, c.Repo); err != nil {
+				return err
+			}
+		}
 		var targets []core.Card
 		empty, err := s.isEmptyGoal(ctx, tx, c)
 		if err != nil {

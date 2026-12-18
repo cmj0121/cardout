@@ -135,9 +135,15 @@ func (s *SQL) CreateRepo(ctx context.Context, in core.NewRepo) (core.Repo, error
 				hash, workspace, name, u.Canonical, tok.cipher, tok.salt, tok.nonce, tokenDataKey, in.TokenLogin); err != nil {
 				return err
 			}
+			if in.Pending {
+				if err := s.requestReview(ctx, tx, hash); err != nil {
+					return err
+				}
+			}
 			if repo, err = s.getRepo(ctx, tx, hash); err != nil {
 				return err
 			}
+			repo.ReviewRequested = in.Pending
 			return s.audit(ctx, tx, workspace, core.AuditRepoCreate, map[string]any{
 				"repo": hash, "name": name, "url": u.Canonical, "token": in.Token != nil, "tokenLogin": in.TokenLogin != nil,
 			})
@@ -145,6 +151,15 @@ func (s *SQL) CreateRepo(ctx context.Context, in core.NewRepo) (core.Repo, error
 		return fmt.Errorf("no free repository hash after %d attempts", hashAttempts)
 	})
 	return repo, err
+}
+
+// requestReview turns repo hash pending, requested now by the member behind ctx's request, or by
+// its actor when there is none: an agent picks its own name. An earlier decision is forgotten.
+func (s *SQL) requestReview(ctx context.Context, tx *sql.Tx, hash string) error {
+	by := store.AuditActor(ctx)
+	_, err := tx.ExecContext(ctx, s.q("UPDATE repos SET review = ?, review_requested_by = ?, review_requested_at = ?, reviewed_by = NULL, reviewed_at = NULL WHERE hash = ?"),
+		core.ReviewPending, cmp.Or(by.Member, by.Name), s.stamp(), hash)
+	return err
 }
 
 // resetRead marks a repo as not read since its URL or token changed.
@@ -175,7 +190,11 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p core.RepoPatch) (co
 		if err != nil {
 			return err
 		}
-		before := cur
+		// an import that replaces the repo takes the lock on hash too, so the URL stays this one
+		if p.CheckedURL != nil && core.Deref(cur.URL) != *p.CheckedURL {
+			return core.Errorf(core.Conflict, "the URL of repository %s changed while the credential was checked; try again", hash)
+		}
+		before, requested := cur, false
 		if p.SetURL {
 			u, err := core.ParseRepoURL(p.URL)
 			if err != nil {
@@ -197,6 +216,11 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p core.RepoPatch) (co
 				}
 				if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET url = ?"+resetRead+" WHERE hash = ?"), u.Canonical, hash); err != nil {
 					return err
+				}
+				if requested = p.Pending || cur.Review != core.ReviewApproved; requested {
+					if err := s.requestReview(ctx, tx, hash); err != nil {
+						return err
+					}
 				}
 				cur.URL = &u.Canonical
 			}
@@ -253,6 +277,7 @@ func (s *SQL) UpdateRepo(ctx context.Context, hash string, p core.RepoPatch) (co
 		if repo, err = s.getRepo(ctx, tx, hash); err != nil {
 			return err
 		}
+		repo.ReviewRequested = requested
 		fields := repoChanges(before, repo, p)
 		if len(fields) == 0 {
 			return nil

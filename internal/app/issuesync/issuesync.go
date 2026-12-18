@@ -141,7 +141,7 @@ func (s *Syncer) target(ctx context.Context, hash string) issueTarget {
 		return issueTarget{err: errors.New("the repository is not on github.com")}
 	}
 	token, inst, err := s.creds.TokenOf(ctx, hash, u)
-	if _, ok := errors.AsType[*gitsrc.ReadError](err); ok {
+	if _, ok := errors.AsType[*gitsrc.ReadError](err); ok || core.CodeOf(err) == core.NotApproved {
 		return issueTarget{err: err}
 	}
 	if err != nil {
@@ -156,6 +156,9 @@ func (s *Syncer) target(ctx context.Context, hash string) issueTarget {
 // syncCard writes d's events to its issue in order, moving the cursor past each one GitHub
 // took; the first failure stops the card until its next attempt is due.
 func (s *Syncer) syncCard(ctx context.Context, t issueTarget, d core.IssueSync) {
+	if core.CodeOf(t.err) == core.NotApproved {
+		return // closed since the card was listed: IssueSyncDue lists it again once approved
+	}
 	if t.err != nil {
 		s.failed(ctx, d, t.err)
 		return

@@ -89,6 +89,7 @@ type SignIn struct {
 	service   bool    // in service mode, the only one whose session read names an admin
 	admins    *Admins // nil lists none
 	alerts    *adminalert.Notifier
+	review    *RepoReview // whose repositories the session read says will wait; nil for nobody's
 	// requireSession is whether, outside service mode, every API request needs a session.
 	requireSession bool
 
@@ -130,6 +131,9 @@ func (au *SignIn) AdmitAdmins(a *Admins) { au.admins = a }
 
 // Alert makes sign-in tell the admins of a new user and of an admin's sign-in through n.
 func (au *SignIn) Alert(n *adminalert.Notifier) { au.alerts = n }
+
+// Review makes the session read say whether r holds the repositories the caller adds for review.
+func (au *SignIn) Review(r *RepoReview) { au.review = r }
 
 // RequireSession sets whether, outside service mode, every /api/v1 request needs a session: on,
 // a local request without one, read or write, answers 401 instead of acting as local.
@@ -295,7 +299,12 @@ func (au *SignIn) session(c *gin.Context) {
 	if au != nil {
 		s, err := au.Current(c.Request)
 		if err == nil {
-			out["user"] = sessionUser{Login: s.Login, Name: s.Name, AvatarURL: s.AvatarURL, Admin: au.service && au.admins.Is(au.Caller(s))}
+			who := au.Caller(s)
+			out["user"] = sessionUser{Login: s.Login, Name: s.Name, AvatarURL: s.AvatarURL, Admin: au.service && au.admins.Is(who)}
+			// the service gate lets this route through unauthenticated, so the request carries no caller
+			if au.review.needs(who, reqctx.CredSession) {
+				out["repoReview"] = true
+			}
 		} else if core.CodeOf(err) != core.NotFound {
 			au.Unauthorized(c, err)
 			return

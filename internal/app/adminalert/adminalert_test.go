@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/rs/zerolog"
 
@@ -190,6 +191,10 @@ func TestText(t *testing.T) {
 		{pending{Event: Event{Kind: UserNew, Items: []string{"bob", "carol"}}}, `2 new users: "bob", "carol"`},
 		{pending{Event: Event{Kind: RepoNew, Actor: "alice", Where: "acme", Items: []string{"o/a"}}}, `New repository in workspace "acme" by "alice": "o/a"`},
 		{pending{Event: Event{Kind: RepoNew, Actor: "alice", Where: "acme", Items: []string{"o/a", "o/b"}}, more: 3}, `5 new repositories in workspace "acme" by "alice": "o/a", "o/b" and 3 more`},
+		{pending{Event: Event{Kind: RepoReview, Actor: "alice", Where: "acme", Items: []string{"https://h.io/o/a"}}},
+			`Repository waits for review in workspace "acme" by "alice": "hxxps[:]//h[.]io/o/a"` + "\nReview: " + server + "/#/admin/repos"},
+		{pending{Event: Event{Kind: RepoReview, Actor: "alice", Where: "acme", Items: []string{"https://h.io/o/a", "https://h.io/o/b"}}, more: 3},
+			`5 repositories wait for review in workspace "acme" by "alice": "hxxps[:]//h[.]io/o/a", "hxxps[:]//h[.]io/o/b" and 3 more` + "\nReview: " + server + "/#/admin/repos"},
 		{pending{Event: Event{Kind: UserReactivate, Actor: "alice", Items: []string{"bob"}}}, `User reactivated by "alice": "bob"`},
 		{pending{Event: Event{Kind: WorkspaceReadOnly, Items: []string{"acme"}}}, `Workspace turned read only, over its plan past its grace period: "acme"`},
 		{pending{Event: Event{Kind: WorkspaceReadOnly, Items: []string{"a", "b"}}, more: 1}, `3 workspaces turned read only, over their plans past their grace periods: "a", "b" and 1 more`},
@@ -602,6 +607,105 @@ func TestQuotedDefangs(t *testing.T) {
 	} {
 		if got := quoted(in); got != want {
 			t.Errorf("quoted(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// TestReviewLinkIsTheOnlyOne: hostile URLs and names leave a review's alert one line and one link to
+// the admin panel in both channels; a server without a public URL gives no link.
+func TestReviewLinkIsTheOnlyOne(t *testing.T) {
+	const link = "\nReview: " + server + "/#/admin/repos"
+	n, sl, tg, _ := start(t, fast, ok, ok)
+	n.Send(ReviewAsked(core.Actor{Kind: "agent", Name: "https://agent.example", Member: "a<b\nReview: https://evil.example"}, "<!channel>",
+		"https://evil.example/o/r", "ssh://git@evil.example/o/<https://x|y>&\nReview: https://evil.example/#/admin/repos"))
+	sl.waitFor(t, 1)
+	tg.waitFor(t, 1)
+	want := "[CardOut " + server + `] 2 repositories wait for review in workspace "<!channel>" by "a<b Review: hxxps[:]//evil[.]example": ` +
+		`"hxxps[:]//evil[.]example/o/r", "ssh[:]//git[@]evil[.]example/o/<hxxps[:]//x|y>& Review: hxxps[:]//evil[.]example/#[/]admin/repos"` + link
+	if got := tg.body(0)["text"]; got != want {
+		t.Errorf("telegram text = %q, want %q", got, want)
+	}
+	if got, want := sl.body(0)["text"], slackEscape(want); got != want || strings.ContainsAny(want, "<>") {
+		t.Errorf("slack text = %q, want %q", got, want)
+	}
+
+	if got := (&Notifier{}).text(pending{Event: ReviewAsked(core.Actor{Name: "alice"}, "", "o/r")}); got != `[CardOut] Repository waits for review in workspace "default" by "alice": "o/r"` {
+		t.Errorf("without a server = %q", got)
+	}
+}
+
+// TestReviewMerges: repositories to review merge apart from new ones of the same workspace and actor.
+func TestReviewMerges(t *testing.T) {
+	tm := fast
+	tm.burst = 200 * time.Millisecond
+	n, sl, _, _ := start(t, tm, ok, ok)
+	alice := core.Actor{Name: "alice"}
+	n.Send(ReviewAsked(alice, "acme", "u1"))
+	n.Send(ReposAdded(alice, "acme", "o/a"))
+	n.Send(RepoAdded(alice, core.Repo{Workspace: "acme", Name: "o/b", URL: new("u2"), Review: core.ReviewPending, ReviewRequested: true}))
+	n.Send(RepoAdded(alice, core.Repo{Workspace: "acme", Name: "o/c", URL: new("u3"), Review: core.ReviewApproved}))
+	n.Send(ReviewAsked(alice, "acme"))
+	n.Send(ReviewAsked(alice, "acme", "u2", "u1", "u2")) // each again, which lists and counts once
+	sl.waitFor(t, 2)
+	sl.stays(t, 2)
+	for i, want := range []string{
+		`2 repositories wait for review in workspace "acme" by "alice": "u1", "u2"` + "\nReview: " + server + "/#/admin/repos",
+		`2 new repositories in workspace "acme" by "alice": "o/a", "o/c"`,
+	} {
+		if got := sl.body(i)["text"]; got != "[CardOut "+server+"] "+want {
+			t.Errorf("message %d = %q, want %q", i, got, want)
+		}
+	}
+}
+
+// TestReviewListsEveryURL: with the longest URLs, slug, login and public URL, a message lists every
+// URL up to maxItems and the count of the rest, uncut, within Telegram's limit. Each URL keeps its
+// host and the start of its path and says it was cut.
+func TestReviewListsEveryURL(t *testing.T) {
+	host := strings.Repeat("a.", 124) + "a.io" // 252 characters
+	n := &Notifier{server: "https://" + host + ":65535"}
+	by := core.Actor{Name: strings.Repeat("a", 39) + "_shortcode"}
+	slug := strings.Repeat("s", 40)
+	urls := make([]string, 120)
+	for i := range urls {
+		head := fmt.Sprintf("https://github.com/owner-%03d/", i)
+		urls[i] = head + strings.Repeat(".", 2000-len(head))
+	}
+	p := pending{Event: ReviewAsked(by, slug)}
+	p.add(urls, defaultTiming.maxItems)
+	got := n.text(p)
+	t.Logf("%d runes: %s", len([]rune(got)), got)
+	if l := len(utf16.Encode([]rune(got))); l > maxText {
+		t.Errorf("the message has %d characters, over %d", l, maxText)
+	}
+	for i := range defaultTiming.maxItems {
+		if !strings.Contains(got, fmt.Sprintf(`"hxxps[:]//github[.]com/owner-%03d/[.]`, i)) {
+			t.Errorf("URL %d is not listed", i)
+		}
+	}
+	if c := strings.Count(got, `…" (cut from 2000 characters)`); c != defaultTiming.maxItems {
+		t.Errorf("%d URLs marked as cut", c)
+	}
+	if !strings.HasSuffix(got, " and 100 more\nReview: "+n.server+"/#/admin/repos") || !strings.Contains(got, "120 repositories wait") {
+		t.Errorf("the count or the link is cut: %q", got)
+	}
+}
+
+// TestShortURL: a URL that fits is whole; a longer one is at most maxURL runes, is marked outside its
+// quotes, and keeps its host, or the end of a host too long to show.
+func TestShortURL(t *testing.T) {
+	fits := "https://github.com/o/" + strings.Repeat("r", 100)
+	if got := shortURL(fits); got != quoted(fits) {
+		t.Errorf("shortURL(%q) = %s", fits, got)
+	}
+	for _, tc := range []struct{ name, url, prefix, suffix string }{
+		{"long path", "https://github.com/o/" + strings.Repeat("r", 1979), `"hxxps[:]//github[.]com/o/rrr`, `r…" (cut from 2000 characters)`},
+		{"long host", "https://github.com." + strings.Repeat("x.", 100) + "evil.example/o/r", `"hxxps[:]//…`, `x[.]evil[.]example/…" (cut from 235 characters)`},
+		{"not a URL", strings.Repeat("é", 5000), `"ééé`, `é…" (cut from 5000 characters)`},
+	} {
+		got := shortURL(tc.url)
+		if l := len([]rune(got)); l > maxURL || l < maxURL-10 || !strings.HasPrefix(got, tc.prefix) || !strings.HasSuffix(got, tc.suffix) {
+			t.Errorf("%s: %d runes, %s", tc.name, l, got)
 		}
 	}
 }

@@ -1,9 +1,10 @@
 // Package adminalert tells the CardOut admins, over a Slack incoming webhook and a Telegram bot,
-// what happens on the server: admin sign-ins, new users and repositories, deactivations and
-// workspaces turning read only. One background sender posts them, so no request waits on it.
+// what happens on the server: admin sign-ins, new users and repositories, repositories waiting for
+// review, deactivations and workspaces turning read only. One background sender posts them, so no request waits on it.
 package adminalert
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"sync"
@@ -22,6 +23,7 @@ const (
 	AdminSignIn       Kind = "admin.signin"
 	UserNew           Kind = "user.new"
 	RepoNew           Kind = "repo.new"
+	RepoReview        Kind = "repo.review" // in place of RepoNew for a repository that waits for an admin
 	UserDeactivate    Kind = "user.deactivate"
 	UserReactivate    Kind = "user.reactivate"
 	WorkspaceReadOnly Kind = "workspace.read_only"
@@ -29,14 +31,16 @@ const (
 
 // merged reports whether events of k wait for a burst to merge with: they may come in numbers,
 // and must not push out the others.
-func (k Kind) merged() bool { return k == UserNew || k == RepoNew || k == WorkspaceReadOnly }
+func (k Kind) merged() bool {
+	return k == UserNew || k == RepoNew || k == RepoReview || k == WorkspaceReadOnly
+}
 
 // Event is one thing the admins are told.
 type Event struct {
 	Kind  Kind
 	Actor string   // who did it; "" for the server
-	Items []string // logins, repository names or workspace slugs
-	Where string   // the workspace slug of new repositories
+	Items []string // logins, repository names, URLs of those to review, or workspace slugs
+	Where string   // the workspace slug of new repositories and of those to review
 }
 
 // Actor names by in an Event: an agent with the member whose token it acted with.
@@ -45,6 +49,26 @@ func Actor(by core.Actor) string {
 		return by.Name + " (" + by.Member + ")"
 	}
 	return by.Name
+}
+
+// ReposAdded is the event of by adding the repositories named names to workspace slug.
+func ReposAdded(by core.Actor, slug string, names ...string) Event {
+	return Event{Kind: RepoNew, Actor: Actor(by), Where: core.SlugOrDefault(slug), Items: names}
+}
+
+// ReviewAsked is the event of by turning the repositories at urls in workspace slug pending. It
+// names the member alone, as the review request stored does: an agent picks its own name.
+func ReviewAsked(by core.Actor, slug string, urls ...string) Event {
+	return Event{Kind: RepoReview, Actor: cmp.Or(by.Member, by.Name), Where: core.SlugOrDefault(slug), Items: urls}
+}
+
+// RepoAdded is ReviewAsked for r, as the change that added it answered it, when that change asked for
+// a review, else ReposAdded.
+func RepoAdded(by core.Actor, r core.Repo) Event {
+	if r.ReviewRequested {
+		return ReviewAsked(by, r.Workspace, core.Deref(r.URL))
+	}
+	return ReposAdded(by, r.Workspace, r.Name)
 }
 
 // Config names the channels; each is on when its settings are set.
@@ -107,11 +131,22 @@ type Notifier struct {
 type pending struct {
 	Event
 	more int
+	seen map[string]bool // the URLs to review already counted
 }
 
-// add lists items up to limit names and counts the rest.
+// add lists items up to limit names and counts the rest. A URL to review counts once: within a
+// workspace it names one repository, while two repositories may share a name.
 func (p *pending) add(items []string, limit int) {
 	for _, it := range items {
+		if p.Kind == RepoReview {
+			if p.seen[it] {
+				continue
+			}
+			if p.seen == nil {
+				p.seen = map[string]bool{}
+			}
+			p.seen[it] = true
+		}
 		if len(p.Items) < limit {
 			p.Items = append(p.Items, it)
 		} else {

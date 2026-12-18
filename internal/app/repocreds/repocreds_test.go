@@ -346,3 +346,78 @@ func TestPickerRenewsBorrowedSignIn(t *testing.T) {
 		t.Fatalf("without sign-in = %q, %v", tok, err)
 	}
 }
+
+// TestPickerRefusesClosed: a repository no admin approved gets no token of any source, and GitHub
+// is asked for none: neither a renewed sign-in nor an installation's.
+func TestPickerRefusesClosed(t *testing.T) {
+	ctx := context.Background()
+	e := newRefreshEnv(t, apptest.Expiring(time.Minute))
+	login, own := "octocat", apptest.OwnToken
+	app := &apptest.App{}
+	if _, err := e.st.LinkInstallation(ctx, core.DefaultWorkspace, core.Installation{ID: 7, Account: "octo"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, in := range map[string]core.NewRepo{
+		"own token":    {URL: "https://github.com/octo/owned", Token: &own},
+		"sign-in":      {URL: "https://github.com/octo/borrowed", TokenLogin: &login},
+		"installation": {URL: "https://github.com/octo/issues"},
+		"anonymous":    {URL: "https://example.com/octo/other"},
+	} {
+		in.Pending = true
+		r, err := e.st.CreateRepo(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := core.ParseRepoURL(*r.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tok, inst, err := New(e.st, NewAppTokens(app), e.tokens).TokenOf(ctx, r.Hash, u); core.CodeOf(err) != core.NotApproved || tok != "" || inst != 0 {
+			t.Errorf("%s = %q from %d, %v, want not_approved", name, tok, inst, err)
+		}
+	}
+	if app.Mints != 0 || e.gh.Count() != 0 {
+		t.Errorf("minted %d installation tokens and renewed %d sign-ins, want none", app.Mints, e.gh.Count())
+	}
+}
+
+// linkingApp lends the repository octocat's sign-in, in place of its own token, while its
+// installation's repositories are listed.
+type linkingApp struct {
+	*apptest.App
+	link func()
+}
+
+func (a linkingApp) InstallationRepos(ctx context.Context, token string) ([]string, error) {
+	a.link()
+	return a.App.InstallationRepos(ctx, token)
+}
+
+// TestPickerLinkedWhileMinting: a sign-in linked while the installation's token is minted is taken for
+// a borrowed one: its token is not handed out once its account is deactivated.
+func TestPickerLinkedWhileMinting(t *testing.T) {
+	ctx := context.Background()
+	e := newRefreshEnv(t, core.GitHubAccount{Token: "ghu_0"})
+	own := apptest.OwnToken
+	r, err := e.st.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/octo/elsewhere", Token: &own})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.LinkInstallation(ctx, core.DefaultWorkspace, core.Installation{ID: 7, Account: "octo"}); err != nil {
+		t.Fatal(err)
+	}
+	u, err := core.ParseRepoURL(*r.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := linkingApp{App: &apptest.App{}, link: func() {
+		for _, p := range []core.RepoPatch{{SetToken: true}, {SetTokenLogin: true, TokenLogin: "octocat"}} {
+			if _, err := e.st.UpdateRepo(ctx, r.Hash, p); err != nil {
+				t.Error(err)
+			}
+		}
+	}}
+	if tok, _, err := New(deactivatingStore{e.st}, NewAppTokens(app), e.tokens).TokenOf(ctx, r.Hash, u); err != nil || tok != "" {
+		t.Fatalf("TokenOf = %q, %v, want none of a deactivated account", tok, err)
+	}
+}

@@ -1457,6 +1457,9 @@ test("the CardOut admin's calls go to the server's own routes, whichever workspa
     limit: 50,
     offset: 50,
   });
+  await api.adminRepos({ review: "pending", limit: 1 });
+  await api.approveRepo("AB12CD34", "https://github.com/me/app");
+  await api.rejectRepo("AB/../34", "https://github.com/me/app");
   await api.adminWorkspaces({ q: "a b", limit: 200, offset: null });
   await api.adminPlans();
   await api.adminAudit();
@@ -1483,6 +1486,17 @@ test("the CardOut admin's calls go to the server's own routes, whichever workspa
         "GET",
         "/api/v1/admin/repos?workspace=acme&status=unreadable&limit=50&offset=50",
         undefined,
+      ],
+      ["GET", "/api/v1/admin/repos?review=pending&limit=1", undefined],
+      [
+        "POST",
+        "/api/v1/admin/repos/AB12CD34/approve",
+        { url: "https://github.com/me/app" },
+      ],
+      [
+        "POST",
+        "/api/v1/admin/repos/AB%2F..%2F34/reject",
+        { url: "https://github.com/me/app" },
       ],
       ["GET", "/api/v1/admin/workspaces?q=a+b&limit=200", undefined],
       ["GET", "/api/v1/admin/plans", undefined],
@@ -1574,6 +1588,7 @@ test("the shared fake answers the admin routes for a CardOut admin only", async 
     users: { total: 2, deactivated: 0 },
     workspaces: { total: 2, grace: 1, readOnly: 0 },
     repos: { total: 2, unreadable: 1 },
+    pendingRepos: 0,
     cards: 0,
     sessions: 5,
     agentTokens: 1,

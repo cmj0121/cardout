@@ -22,6 +22,8 @@ type AdminQuery struct {
 	State     string // users: UserActive | UserDeactivated
 	Workspace string // repositories: the slug of the workspace owning them
 	Status    string // repositories: a read status
+	Repo      string // repositories: the hash of the only one
+	Review    string // repositories: ReviewPending | ReviewApproved | ReviewRejected
 	Limit     int    // DefaultAdminPage when 0 or less, MaxAdminPage at most
 	Offset    int
 }
@@ -41,9 +43,10 @@ type AdminOverview struct {
 		Total      int `json:"total"`
 		Unreadable int `json:"unreadable"`
 	} `json:"repos"`
-	Cards       int `json:"cards"`
-	Sessions    int `json:"sessions"`    // live
-	AgentTokens int `json:"agentTokens"` // live, as User's
+	PendingRepos int `json:"pendingRepos"` // waiting for a CardOut admin's review
+	Cards        int `json:"cards"`
+	Sessions     int `json:"sessions"`    // live
+	AgentTokens  int `json:"agentTokens"` // live, as User's
 }
 
 // UserDetail is a user with what deactivating them reaches.
@@ -81,6 +84,13 @@ type AdminRepo struct {
 	LastCheckAt     *string `json:"lastCheckAt"`
 	TokenSource     string  `json:"tokenSource"`
 	LinkDeactivated bool    `json:"linkDeactivated"`
+	Review          string  `json:"review"`
+
+	// Who asked for the review and who decided, and when; null for what never happened.
+	ReviewRequestedBy *string `json:"reviewRequestedBy"`
+	ReviewRequestedAt *string `json:"reviewRequestedAt"`
+	ReviewedBy        *string `json:"reviewedBy"`
+	ReviewedAt        *string `json:"reviewedAt"`
 }
 
 // AdminWorkspace is a workspace with its plan, usage and owners.

@@ -11,6 +11,7 @@ import {
 import { byRank, TYPES } from "../lib/model.js";
 import { LABELS } from "./board.js";
 import { t } from "../lib/i18n.js";
+import { reviewOption } from "../lib/review.js";
 
 export function parseAC(text) {
   return String(text ?? "")
@@ -373,7 +374,11 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
         : repos[0].hash;
       repoSelect.append(
         ...repos.map((r) =>
-          h("option", { value: r.hash, selected: r.hash === repo }, r.name),
+          h(
+            "option",
+            { value: r.hash, selected: r.hash === repo },
+            reviewOption(r),
+          ),
         ),
       );
       return fillParents(repo, preset.parent ?? null);

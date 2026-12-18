@@ -47,7 +47,7 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 	var nodes []core.Node
 	err = s.write(ctx, repo, func(tx *sql.Tx) error {
 		filed := map[string]string{}
-		if err := s.mustRepo(ctx, tx, repo); err != nil {
+		if err := s.approved(ctx, tx, repo); err != nil {
 			return err
 		}
 		for _, root := range roots {

@@ -19,7 +19,7 @@ const repoCols = "r.hash, r.name, r.next_id, r.url, (r.token_cipher IS NOT NULL)
 	"(SELECT rx.source FROM repo_rules rx WHERE rx.repo = r.hash), " +
 	"(SELECT rx.synced_by FROM repo_rules rx WHERE rx.repo = r.hash), " +
 	"(SELECT rx.synced_at FROM repo_rules rx WHERE rx.repo = r.hash), " +
-	"(SELECT w.slug FROM workspaces w WHERE w.id = r.workspace_id AND w.id <> 1), r.needs_relink, " + linkDeactivatedSQL
+	"(SELECT w.slug FROM workspaces w WHERE w.id = r.workspace_id AND w.id <> 1), r.needs_relink, " + linkDeactivatedSQL + ", r.review"
 
 // linkDeactivatedSQL is Repo.LinkDeactivated of repo r.
 const linkDeactivatedSQL = "(r.token_cipher IS NULL AND EXISTS (SELECT 1 FROM github_accounts a JOIN users u ON u.user_id = a.user_id " +
@@ -56,7 +56,7 @@ func scanRepo(row interface{ Scan(...any) error }) (core.Repo, error) {
 	var tokenLogin, cursorSHA, cursorAt, checkAt, rules, workspace sql.NullString
 	if err := row.Scan(&r.Hash, &r.Name, &r.NextID, &r.URL, &own, &tokenLogin, &r.DefaultBranch, &r.ReadStatus,
 		&r.LastReadError, &r.LastReadAt, &r.RulesHash, &cursorSHA, &cursorAt, &checkAt, &rules,
-		&r.RulesFile, &r.RulesSource, &r.RulesSyncedBy, &r.RulesSyncedAt, &workspace, &r.NeedsRelink, &r.LinkDeactivated); err != nil {
+		&r.RulesFile, &r.RulesSource, &r.RulesSyncedBy, &r.RulesSyncedAt, &workspace, &r.NeedsRelink, &r.LinkDeactivated, &r.Review); err != nil {
 		return core.Repo{}, err
 	}
 	r.Workspace = workspace.String
@@ -137,7 +137,7 @@ func (s *SQL) ListRepos(ctx context.Context) ([]core.Repo, error) {
 }
 
 func (s *SQL) ListReadable(ctx context.Context) ([]core.Repo, error) {
-	return s.listRepos(ctx, "r.url IS NOT NULL")
+	return s.listRepos(ctx, "r.url IS NOT NULL AND r.review = 'approved'")
 }
 
 // listRepos returns the repos matching where within ctx's workspace, in ListRepos order.
@@ -176,13 +176,33 @@ func (s *SQL) mustRepo(ctx context.Context, q querier, hash string) error {
 		return err
 	}
 	if !ok {
-		// a workspace other than the default, or a grantee, answers a repo it cannot see as
-		// missing, the same for one that does not exist, one of another workspace and one not granted
-		limited := len(store.Grantees(ctx)) > 0
-		if id, scoped := store.WorkspaceOf(ctx); limited || (scoped && id != core.DefaultWorkspace) {
-			return core.Errorf(core.NotFound, "repository %s not found", hash)
-		}
-		return core.Errorf(core.Invalid, "unknown repository %s", hash)
+		return missingRepo(ctx, hash)
 	}
 	return nil
+}
+
+// approved is mustRepo, in the same one query, that also answers NotApproved for a repository
+// whose review is pending or rejected: no card is filed, queued or picked there, and no rules
+// are taken.
+func (s *SQL) approved(ctx context.Context, q querier, repo string) error {
+	var review string
+	err := q.QueryRowContext(ctx, s.q("SELECT review FROM repos WHERE hash = ?"+repoScope(ctx, "")), repo).Scan(&review)
+	if errors.Is(err, sql.ErrNoRows) {
+		return missingRepo(ctx, repo)
+	}
+	if err != nil {
+		return err
+	}
+	return core.CheckReview(repo, review)
+}
+
+// missingRepo is the answer for a repository ctx cannot see.
+func missingRepo(ctx context.Context, hash string) error {
+	// a workspace other than the default, or a grantee, answers a repo it cannot see as
+	// missing, the same for one that does not exist, one of another workspace and one not granted
+	limited := len(store.Grantees(ctx)) > 0
+	if id, scoped := store.WorkspaceOf(ctx); limited || (scoped && id != core.DefaultWorkspace) {
+		return core.Errorf(core.NotFound, "repository %s not found", hash)
+	}
+	return core.Errorf(core.Invalid, "unknown repository %s", hash)
 }

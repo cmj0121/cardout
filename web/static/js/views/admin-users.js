@@ -358,10 +358,23 @@ export function usersSection({
 // Opens a question in dialog: title, a body slot the caller fills, an error line and Cancel
 // beside the action. run() does it; the dialog closes when it is done, or shows why it was
 // refused and stays. A question that left the screen meanwhile is not touched: its refusal
-// goes to toast instead. → { slot, submit }.
+// goes to toast instead. With `arm`, the action works only that many milliseconds after the
+// question opened: until then it is aria-disabled, stays in the tab order, and a line it is
+// described by says so, then that it is ready. A held key and the second click of a double click never press a button here.
+// → { slot, submit }.
 export function confirmDialog(
   dialog,
-  { title, action, icon, danger = false, run, opener, fallback, toast },
+  {
+    title,
+    action,
+    icon,
+    danger = false,
+    run,
+    opener,
+    fallback,
+    toast,
+    arm = 0,
+  },
 ) {
   const slot = h("div", {
     class: "admin-confirm-body",
@@ -394,7 +407,28 @@ export function confirmDialog(
     className: danger
       ? "icon-button-danger icon-button-labelled"
       : "icon-button-primary icon-button-labelled",
+    onClick: (e) => {
+      if (e.detail > 1 || !armed) e.preventDefault();
+    },
   });
+  let armed = arm <= 0;
+  const wait =
+    !armed &&
+    h(
+      "p",
+      { class: "field-hint", id: "admin-confirm-wait", role: "status" },
+      t("admin.confirm.wait"),
+    );
+  if (wait) {
+    submit.setAttribute("aria-disabled", "true");
+    submit.setAttribute("aria-describedby", wait.id);
+    setTimeout(() => {
+      armed = true;
+      submit.removeAttribute("aria-disabled");
+      wait.textContent = t("admin.confirm.ready");
+      wait.classList.add("visually-hidden");
+    }, arm);
+  }
   const form = h(
     "form",
     {
@@ -402,9 +436,13 @@ export function confirmDialog(
       "aria-labelledby": "admin-confirm-title",
       "aria-describedby": "admin-confirm-body",
       novalidate: true,
+      onKeydown: (e) => {
+        if (e.repeat && (e.key === "Enter" || e.key === " "))
+          e.preventDefault();
+      },
       onSubmit: async (e) => {
         e.preventDefault();
-        if (submit.disabled || !submit.isConnected) return;
+        if (!armed || submit.disabled || !submit.isConnected) return;
         error.textContent = "";
         busy = true;
         setBusy(submit, true);
@@ -419,12 +457,15 @@ export function confirmDialog(
           busy = false;
           setBusy(submit, false);
           cancel.disabled = false;
+          // Disabled while it ran, the action lost focus to the page.
+          if (shown()) cancel.focus();
         }
       },
     },
     h("h2", { class: "dialog-title", id: "admin-confirm-title" }, title),
     slot,
     error,
+    wait,
     h("div", { class: "dialog-actions" }, cancel, submit),
   );
   dialog.replaceChildren(form);

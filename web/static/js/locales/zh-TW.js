@@ -14,6 +14,25 @@ export default {
   "markdown.todo": "未完成",
   "api.network": "無法連線到 CardOut 伺服器",
   "api.http": "請求失敗（HTTP {status}）",
+  "api.notApproved":
+    "CardOut 管理員尚未核准這個儲存庫：核准前無法新增卡片、排入佇列或領取卡片，伺服器也不會讀取它。Agent 已領取的卡片仍可完成。",
+
+  // The review of new repositories
+  "review.pending": "等待核准",
+  "review.approved": "已核准",
+  "review.rejected": "已拒絕",
+  "review.option": "{name}（{state}）",
+  "review.off": "{label}：CardOut 管理員尚未核准這個儲存庫",
+  "review.before":
+    "新的儲存庫需要 CardOut 管理員核准。核准前伺服器不會讀取它，也無法新增卡片、排入佇列或領取卡片。",
+  "review.notice.pending": "這個儲存庫正在等待 CardOut 管理員核准。",
+  "review.notice.rejected": "CardOut 管理員拒絕了這個儲存庫。",
+  "review.notice.text":
+    "伺服器不會讀取它，也無法新增卡片、排入佇列或領取卡片。Agent 已領取的卡片仍可完成。",
+  "review.notice.later": "管理員之後仍可核准它。",
+  "review.notice.noUrl": "加入網址後，管理員才能核准它。",
+  "review.noRead": "CardOut 管理員核准這個儲存庫後才會讀取",
+  "review.noIssues": "CardOut 管理員核准這個儲存庫後，才能匯入 issue。",
 
   // Language
   "lang.label": "語言",
@@ -40,6 +59,10 @@ export default {
   "wsImport.repo": "{name}（{hash}）：{cards}",
   "wsImport.replaceRepo":
     "{name}（{hash}）：檔案中的 {cards}，取代這裡現有的 {current}",
+  "wsImport.review.pending": "匯入後需等待 CardOut 管理員核准",
+  "wsImport.review.rejected": "維持被 CardOut 管理員拒絕的狀態",
+  "wsImport.waiting":
+    "這些儲存庫正在等待 CardOut 管理員核准。核准前伺服器不會讀取它們，它們的卡片也無法排入佇列或被領取。",
   "wsImport.after": "匯入後這個 workspace 會有 {repos}、{cards}。",
   "wsImport.repos.one": "{n} 個儲存庫",
   "wsImport.repos.other": "{n} 個儲存庫",
@@ -229,6 +252,7 @@ export default {
   // Board
   "board.loading": "正在載入看板…",
   "board.empty.board": "還沒有卡片，先新增一張吧",
+  "board.empty.closed": "CardOut 管理員核准這個儲存庫後，才能新增卡片",
   "board.empty.filtered": "沒有符合這個篩選條件的卡片",
   "board.empty.initial": "把卡片排入佇列，交給 agent 處理",
   "board.empty.queued": "Agent 會拿走最上面的卡片",
@@ -551,6 +575,7 @@ export default {
   "check.label": "合併檢查",
   "check.unreadable": "伺服器無法讀取這個儲存庫，合併檢查暫停中",
   "check.noUrl": "沒有合併檢查：儲存庫沒有網址",
+  "check.notApproved": "沒有合併檢查：CardOut 管理員尚未核准這個儲存庫",
   "check.never": "伺服器還沒有檢查過這個儲存庫",
   "check.last": "上次掃描 {at}（{ago}）",
   "check.due": "現在該進行下一次檢查了",
@@ -594,8 +619,10 @@ export default {
   "repo.tokenRequired": "請輸入要儲存的 token",
   "repo.register": "註冊儲存庫",
   "repo.registered": "已註冊 {name}",
+  "repo.registeredWaits": "已註冊 {name}，正在等待 CardOut 管理員核准",
   "repo.addUrl": "加入網址",
   "repo.urlAdded": "已為 {name} 加入網址",
+  "repo.urlAddedWaits": "已為 {name} 加入網址，正在等待 CardOut 管理員核准",
   "repo.saveToken": "儲存 token",
   "repo.tokenSaved": "已儲存 access token",
   "repo.read.ok": "已讀取",
@@ -654,12 +681,15 @@ export default {
   "picker.noMatch": "沒有符合「{query}」的儲存庫。",
   "picker.tooMany": "一次最多選 {max} 個；目前選了 {n} 個。",
   "picker.note.created": "已匯入",
+  "picker.note.waits": "已匯入，等待核准",
   "picker.note.linked": "現在使用你的登入讀取",
   "picker.note.exists": "已在看板上",
   "picker.note.onBoard": "在看板上",
   "picker.note.failed": "匯入失敗",
   "picker.sum.created.one": "已匯入 {n} 個儲存庫",
   "picker.sum.created.other": "已匯入 {n} 個儲存庫",
+  "picker.sum.waits.one": "{n} 個等待 CardOut 管理員核准",
+  "picker.sum.waits.other": "{n} 個等待 CardOut 管理員核准",
   "picker.sum.linked.one": "{n} 個現在使用你的 GitHub 登入讀取",
   "picker.sum.linked.other": "{n} 個現在使用你的 GitHub 登入讀取",
   "picker.sum.exists.one": "{n} 個已在看板上",
@@ -767,6 +797,8 @@ export default {
   "audit.action.repo.create": "新增 repo",
   "audit.action.repo.update": "repo 設定變更",
   "audit.action.repo.delete": "刪除 repo",
+  "audit.action.repo.approve": "核准 repo",
+  "audit.action.repo.reject": "拒絕 repo",
   "audit.action.user.deactivate": "停用使用者",
   "audit.action.user.reactivate": "重新啟用使用者",
   "audit.action.user.signout": "將使用者從所有裝置登出",
@@ -1034,18 +1066,20 @@ export default {
     "結束 {login} 在所有裝置上的 {n} 個 session。agent token 仍可使用，他也可以再次登入。",
   "admin.users.signoutText.other":
     "結束 {login} 在所有裝置上的 {n} 個 session。agent token 仍可使用，他也可以再次登入。",
+  "admin.confirm.wait": "請稍候，這個動作馬上就能使用。",
+  "admin.confirm.ready": "這個動作現在可以使用了。",
   "admin.users.signoutSelf": "這是你自己：這個瀏覽器也會被登出。",
   "admin.users.signedOut.one": "已將 {login} 登出：結束了 {n} 個 session",
   "admin.users.signedOut.other": "已將 {login} 登出：結束了 {n} 個 session",
   "admin.tab.repos": "儲存庫",
   "admin.tab.repos.text":
-    "每個 workspace 的儲存庫，以及伺服器上次讀取它們的結果。卡片、token 與規則都留在各自的 workspace。",
+    "每個 workspace 的儲存庫、伺服器上次讀取它們的結果，以及等待核准的新儲存庫。卡片、token 與規則都留在各自的 workspace。",
   "admin.tab.workspaces": "Workspace",
   "admin.tab.workspaces.text":
     "每個 workspace 的方案、用量、狀態與 owner。換到容納不下現有內容的較小方案時，會先有寬限期，之後轉為唯讀。",
   "admin.tab.audit": "稽核紀錄",
   "admin.tab.audit.text":
-    "比 workspace 存在更久的變更：定義與指派方案、刪除 workspace、停用、重新啟用或登出使用者，以及傳送測試通知。",
+    "比 workspace 存在更久的變更：定義與指派方案、刪除 workspace、核准與拒絕儲存庫、停用、重新啟用或登出使用者，以及傳送測試通知。",
   "admin.tab.alerts": "通知",
   "admin.tab.alerts.text":
     "伺服器在管理員登入、新使用者與新儲存庫、停用使用者以及 workspace 轉為唯讀時，透過這些管道通知管理員。",
@@ -1062,10 +1096,44 @@ export default {
   "admin.count.grace": "{n} 個超出方案、寬限期中",
   "admin.count.readOnly": "{n} 個唯讀",
   "admin.count.unreadable": "{n} 個無法讀取",
+  "admin.count.waiting": "{n} 個等待核准",
   "admin.repos.title": "儲存庫",
   "admin.repos.filters": "篩選儲存庫",
   "admin.repos.workspace": "Workspace",
   "admin.repos.status": "讀取狀態",
+  "admin.repos.review": "核准狀態",
+  "admin.repos.anyReview": "任何核准狀態",
+  "admin.repos.waiting.one": "{n} 個儲存庫正在等待核准。",
+  "admin.repos.waiting.other": "{n} 個儲存庫正在等待核准。",
+  "admin.repos.waitingNone": "沒有等待核准的儲存庫。",
+  "admin.repos.moreFailed":
+    "清單變動太大，無法從這裡繼續。請變更篩選條件或重新搜尋，從頭讀取",
+  "admin.repos.askedBy": "申請者",
+  "admin.repos.askedAt": "申請時間",
+  "admin.repos.approvedBy": "核准者",
+  "admin.repos.rejectedBy": "拒絕者",
+  "admin.repos.decidedAt": "決定時間",
+  "admin.repos.unknown": "不明",
+  "admin.repos.needsUrl":
+    "它沒有網址，所以還沒有可以核准的內容。請由它的 workspace 管理者在儲存庫設定中加入網址。",
+  "admin.repos.approveOne": "核准 {name}",
+  "admin.repos.approved": "已核准 {name}",
+  "admin.repos.rejectOne": "拒絕 {name}",
+  "admin.repos.rejected": "已拒絕 {name}",
+  "admin.repos.approve.title": "核准 {name}？",
+  "admin.repos.approve.text":
+    "伺服器會立刻開始讀取這個網址，也可以新增卡片、排入佇列與領取卡片。已核准的儲存庫之後無法再拒絕。",
+  "admin.repos.reject.title": "拒絕 {name}？",
+  "admin.repos.reject.text":
+    "伺服器不會讀取它，也無法新增卡片、排入佇列或領取卡片。它的 workspace 會看到它已被拒絕。你之後仍可核准它。",
+  "admin.repos.changed.url":
+    "尚未做出決定：它的網址在顯示之後變更了。請先確認新的網址。",
+  "admin.repos.changed.noUrl": "尚未做出決定：它已經沒有先前顯示的網址。",
+  "admin.repos.changed.gone": "尚未做出決定：{name} 已不在這台伺服器上。",
+  "admin.repos.changed.unclear":
+    "尚未做出決定：它在顯示之後變更了。請再確認一次。",
+  "admin.repos.changed.approved":
+    "它在這段期間已被核准，而已核准的儲存庫無法拒絕。",
   "admin.repos.anyWorkspace": "所有 workspace",
   "admin.repos.anyStatus": "任何讀取狀態",
   "admin.repos.token": "讀取方式",
