@@ -108,6 +108,8 @@ func serviceSetup(gh string) (env []string, bearer string) {
 		"CARDOUT_WORKSPACES_PER_USER=" + strconv.Itoa(workspacesPerUser),
 		// and no scenario is about the review of new repositories, which would need a CardOut admin
 		"CARDOUT_REPO_REVIEW=0",
+		// and on PostgreSQL it connects as the role that created the database, usually a superuser
+		"CARDOUT_ALLOW_RLS_BYPASS=1",
 	}, bearer
 }
 

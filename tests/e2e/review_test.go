@@ -166,6 +166,8 @@ func startReview(t *testing.T) *reviewBoard {
 		"CARDOUT_SECRET=" + kit.RandomHex(32),
 		"CARDOUT_OWNER=" + reviewAdmin + "@" + reviewDomain,
 		"CARDOUT_TOKEN=" + bearer,
+		// the PostgreSQL run connects as the role that created the database, usually a superuser
+		"CARDOUT_ALLOW_RLS_BYPASS=1",
 	}, db.Env())
 	srv, err := kit.Start(ctx, kit.Options{Bin: binPath, Dir: dir, Env: env, LogPath: log, Service: true})
 	if err != nil {
