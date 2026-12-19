@@ -23,7 +23,10 @@ cat >"$work/stub/docker" <<'EOF'
 # starts, binary/<svc> the only version <svc> is ready on; version-fail and down-fail fail
 # migrate version and migrate down-to, and version-fail-after holds how many migrate version
 # calls succeed before the rest fail.
-# docker-root holds the directory docker info names.
+# PostgreSQL: dump-bad and dump-cut fail listing and reading an archive, dump-foreign lists another
+# application's; objects holds how many objects the database has (none without it), objects-fail
+# fails counting them, restore-fail and interrupt-restore stop pg_restore, and restored holds
+# what it read. docker-root holds the directory docker info names.
 set -u
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
 # interrupt sends TERM to compose.sh, past the command substitution that may run docker.
@@ -138,6 +141,35 @@ exec)
 			[ -e "$FAKE/dump-empty" ] && exit 0
 			printf 'PGDMP'
 			;;
+		*"pg_restore --list")
+			cat >/dev/null
+			[ -e "$FAKE/dump-bad" ] && exit 1
+			[ -e "$FAKE/dump-foreign" ] && echo "1; 0 1 TABLE DATA public other cardout" && exit 0
+			echo "1; 0 1 TABLE DATA public goose_db_version cardout"
+			;;
+		*"pg_restore -f /dev/null")
+			cat >/dev/null
+			[ -e "$FAKE/dump-cut" ] && exit 1 || exit 0
+			;;
+		*"pg_restore "*)
+			cat >"$FAKE/restored"
+			[ -e "$FAKE/interrupt-restore" ] && interrupt && exit 1
+			[ -e "$FAKE/restore-fail" ] && exit 1 || exit 0
+			;;
+		# like docker compose exec, these take whatever input they are left
+		*"ALTER DATABASE cardout RENAME TO "*)
+			cat >/dev/null
+			rm "$FAKE/objects"
+			;;
+		*"createdb "*)
+			cat >/dev/null
+			[ ! -e "$FAKE/objects" ]
+			;;
+		*"psql -U cardout -d cardout "*)
+			cat >/dev/null
+			[ -e "$FAKE/objects-fail" ] && exit 1
+			cat "$FAKE/objects" 2>/dev/null || echo 0
+			;;
 		*) exit 1 ;;
 		esac
 		;;
@@ -243,6 +275,17 @@ run_cmd() {
 # run_env runs a command with the stubs and the settings given before it: run_env A=b bash ...
 run_env() {
 	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "$@" >"$FAKE/out" 2>&1
+}
+
+# run_printed runs the indented commands the last run printed, pasted as one block into a shell
+# in the repository root.
+run_printed() {
+	local commands
+	commands=$(sed -n 's/^  //p' "$FAKE/out")
+	cp "$src/Makefile" "$repo/deploy/Makefile"
+	cp "$src/../Makefile" "$repo/Makefile"
+	: >"$FAKE/log"
+	(cd "$repo" && run_env "${pg_env[@]}" bash -s <<<"$commands")
 }
 
 running() { [ -e "$FAKE/running/$1" ]; }
@@ -415,7 +458,7 @@ logged "pg_dump" && fail "dumped without a schema version"
 setup dump-after-down-pg-unready
 touch "$FAKE/pg-unready"
 run_up "${pg_env[@]}" CARDOUT_READY_WAIT=2 && fail "make up succeeded without PostgreSQL"
-grep -qx "make up: PostgreSQL did not become ready, so no dump was taken; CardOut was not started" "$FAKE/out" ||
+grep -qx "make up: PostgreSQL did not become ready; CardOut was not started" "$FAKE/out" ||
 	fail "no message: $(cat "$FAKE/out")"
 [ "$(grep -c "$pg_probe" "$FAKE/log")" = 4 ] || fail "want 4 probes in 2 s, got $(grep -c "$pg_probe" "$FAKE/log")"
 logged " migrate version" && fail "schema read from a database that is not ready"
@@ -930,7 +973,7 @@ env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "${pg_env[@]}" 
 newest="$FAKE/snaps/cardout-20260102T000000Z-schema5.dump"
 for line in "make rollback: migrate down-to 5 failed; CardOut stays stopped and nothing serves" \
 	"make rollback: the newest pre-upgrade dump is $newest" \
-	"make rollback: restore it with: make restore FILE=$newest" \
+	"  make restore FILE=$newest" \
 	"make rollback: then run make rollback CONFIRM=cardout:abc1234 again"; do
 	grep -qxF -- "$line" "$FAKE/out" || fail "no line \"$line\": $(cat "$FAKE/out")"
 done
@@ -939,6 +982,17 @@ running cardout-blue && fail "cardout-blue was started"
 logged "docker tag" && fail "tagged after a failed down migration"
 logged "docker start" && fail "started after a failed down migration"
 cmp -s "$record" "$FAKE/record-before" || fail "the record changed"
+# The printed commands work as they are, with both colors stopped, and the rollback then finishes.
+echo 12 >"$FAKE/objects"
+run_printed || fail "exit $?: $(cat "$FAKE/out")"
+before "ALTER DATABASE cardout RENAME TO cardout_aside_[0-9_]* " "createdb -U cardout -O cardout_app cardout " ||
+	fail "the current database was not set aside first: $(cat "$FAKE/log")"
+cmp -s "$newest" "$FAKE/restored" || fail "the printed commands did not restore $newest"
+logged "docker start" && fail "the restore started a color"
+rm -f "$FAKE/down-fail"
+echo 5 >"$FAKE/schema"
+run_env "${pg_env[@]}" bash "$repo/deploy/compose.sh" rollback cardout:abc1234 || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "the previous version is not running after the restore"
 
 setup rollback-make-down-fails-no-dump postgres proxy cardout-green
 put_record
@@ -946,7 +1000,7 @@ touch "$FAKE/down-fail"
 env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "${pg_env[@]}" \
 	bash "$repo/deploy/compose.sh" rollback cardout:abc1234 >"$FAKE/out" 2>&1 && fail "rollback succeeded"
 grep -qxF "make rollback: there is no pre-upgrade dump in ./cardout-data/snapshots" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
-grep -qxF "make rollback: restore a dump of your own with: make restore FILE=<dump>" "$FAKE/out" || fail "no restore command: $(cat "$FAKE/out")"
+grep -qxF "  make restore FILE=<dump>" "$FAKE/out" || fail "no restore command: $(cat "$FAKE/out")"
 [ -e "$repo/cardout-data/snapshots" ] && fail "a failed rollback created the snapshot directory"
 
 # No dump is taken of an external database, and make restore does not reach it.
@@ -1505,7 +1559,7 @@ echo keep >"$FAKE/backup/cardout.db"
 run_cmd backup "$FAKE/backup/cardout.db" && fail "backup overwrote a file"
 [ "$(cat "$FAKE/backup/cardout.db")" = "keep" ] || fail "existing file changed"
 
-# The compose PostgreSQL is dumped with its owners.
+# The compose PostgreSQL is dumped with its owners, and restored with them into an empty database.
 pg_app=("${pg_env[@]}" "CARDOUT_DB_DSN=postgres://cardout_app:app-pass@postgres:5432/cardout?sslmode=disable")
 pg_external=(CARDOUT_DB_DRIVER=postgres "CARDOUT_DB_DSN=postgres://cardout:pw@db.example.com:5432/cardout")
 setup backup-pg postgres proxy cardout-blue
@@ -1526,20 +1580,84 @@ for how in dump-fail dump-empty; do
 	[ -z "$(ls -A "$FAKE/backup")" ] || fail "backup left: $(ls -A "$FAKE/backup")"
 done
 
-setup backup-pg-external proxy cardout-blue
-run_env "${pg_external[@]}" bash "$repo/deploy/compose.sh" backup "$FAKE/out.dump" && fail "backup ran on an external database"
-grep -q "external database; back it up with pg_dump and restore it with pg_restore" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
-[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
-[ -e "$FAKE/out.dump" ] && fail "a file was written"
+echo PGDMP-archive >"$work/in.dump"
+for what in backup restore; do
+	setup "$what-pg-external" proxy cardout-blue
+	file="$work/in.dump"
+	[ "$what" = backup ] && file="$FAKE/out.dump"
+	run_env "${pg_external[@]}" bash "$repo/deploy/compose.sh" "$what" "$file" && fail "$what ran on an external database"
+	grep -q "external database; back it up with pg_dump and restore it with pg_restore" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	[ -e "$FAKE/out.dump" ] && fail "a file was written"
+done
 
-# Only the database cardout is dumped and restored, so a DSN on another one stops make up
-# and backup. Without a name the server takes the user's.
+setup restore-pg postgres proxy
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" || fail "exit $?: $(cat "$FAKE/out")"
+before "pg_restore -f /dev/null" "pg_restore -U cardout -d cardout --single-transaction --exit-on-error sum=" ||
+	fail "not checked and then restored in one transaction: $(cat "$FAKE/log")"
+cmp -s "$work/in.dump" "$FAKE/restored" || fail "pg_restore did not read the file"
+grep -q "^restored $work/in.dump; run make up to start CardOut" "$FAKE/out" || fail "no make up hint: $(cat "$FAKE/out")"
+logged "docker start" && fail "a color was started"
+
+setup restore-pg-down
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" || fail "exit $?: $(cat "$FAKE/out")"
+before "up -d --no-build postgres" "pg_restore --list" || fail "PostgreSQL not started first: $(cat "$FAKE/log")"
+[ -e "$FAKE/exists/cardout-blue" ] && fail "a restore started CardOut"
+
+# What cannot be restored stops and changes nothing.
+for how in dump-bad dump-cut dump-foreign objects-fail; do
+	setup "restore-pg-$how" postgres proxy cardout-blue
+	touch "$FAKE/$how"
+	run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restore succeeded"
+	want="is not a complete pg_dump -Fc archive of a CardOut database; nothing was changed"
+	[ "$how" = objects-fail ] && want="could not read the database; nothing was changed"
+	grep -q "$want" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	logged " stop " && fail "CardOut was stopped"
+	[ -e "$FAKE/restored" ] && fail "restored"
+done
+
+# A database in use is refused with the commands that set it aside, which then work as printed,
+# for a dump whose path has a space as well.
+setup restore-pg-not-empty postgres proxy cardout-blue
+echo 12 >"$FAKE/objects"
+mkdir -p "$FAKE/my dumps"
+cp "$work/in.dump" "$FAKE/my dumps/in.dump"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$FAKE/my dumps/in.dump" && fail "restored over a database in use"
+grep -q "a dump is restored only into an empty one; nothing was changed" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+logged " stop \|ALTER DATABASE\|createdb\|dropdb" && fail "something was changed: $(cat "$FAKE/log")"
+[ -e "$FAKE/restored" ] && fail "restored over a database in use"
+running cardout-blue || fail "cardout-blue was stopped"
+run_printed || fail "exit $?: $(cat "$FAKE/out")"
+before "stop cardout-blue cardout-green" "ALTER DATABASE cardout RENAME TO " || fail "renamed with CardOut up: $(cat "$FAKE/log")"
+cmp -s "$work/in.dump" "$FAKE/restored" || fail "the printed commands did not restore the dump"
+
+setup restore-pg-running postgres proxy cardout-blue
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restored under a running color"
+grep -q "CardOut is running; nothing was changed" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ -e "$FAKE/restored" ] && fail "restored under a running color"
+
+setup restore-pg-restore-fail postgres proxy
+touch "$FAKE/restore-fail"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restore succeeded"
+grep -q "it was rolled back and the database is still empty" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+grep -q "^restored \|interrupted" "$FAKE/out" && fail "two outcomes for one failure: $(cat "$FAKE/out")"
+
+setup restore-pg-interrupted postgres proxy
+touch "$FAKE/interrupt-restore"
+rc=0
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" || rc=$?
+[ "$rc" -eq 143 ] || fail "want exit 143, got $rc"
+grep -q "either still empty or fully restored" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+
+# Only the database cardout is dumped and restored, so a DSN on another one stops make up,
+# backup and restore. Without a name the server takes the user's.
 name_case=0
 while read -r want dsn; do
 	name_case=$((name_case + 1))
-	for what in up backup; do
+	for what in up backup restore; do
 		setup "db-name-$name_case-$what" postgres proxy
-		file="$FAKE/out.dump"
+		file="$work/in.dump"
+		[ "$what" = backup ] && file="$FAKE/out.dump"
 		rc=0
 		run_env "${pg_env[@]}" CARDOUT_DB_DSN="$dsn" bash "$repo/deploy/compose.sh" "$what" "$file" || rc=$?
 		if [ "$want" = cardout ]; then
@@ -1551,6 +1669,7 @@ while read -r want dsn; do
 		case "$what" in
 		up) hint="name cardout in CARDOUT_DB_DSN" ;;
 		backup) hint="pg_dump -U cardout -d $want " ;;
+		restore) hint="pg_restore -U cardout -d $want " ;;
 		esac
 		grep -qF -- "$hint" "$FAKE/out" || fail "no way out named: $(cat "$FAKE/out")"
 		grep -q "s3cret" "$FAKE/out" && fail "the DSN's password was printed"
@@ -1570,6 +1689,11 @@ cardout postgres://cardout:s3cret@postgres:5432
 cardout postgres://cardout_app:s3cret@postgres:5432/cardout?application_name=a/b
 cardout host=postgres user=cardout_app password=s3cret dbname='cardout' sslmode=disable
 DSNS
+
+setup restore-pg-damaged postgres proxy cardout-blue
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" 1 && fail "REPLACE_DAMAGED accepted on postgres"
+grep -q "REPLACE_DAMAGED is for SQLite only" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
 
 # The scheduled job.
 hook=https://hooks.example.com/services/T0/B0/s3cret

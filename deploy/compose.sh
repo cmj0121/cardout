@@ -222,9 +222,10 @@ wait_tries() {
 
 # Work an interrupted or failed run must undo: a temp file to remove, a color to drop,
 # the schema version to migrate back to, a stopped container to start again and the color
-# it is, whose /readyz is then awaited; and the image a make rollback that has begun to
+# it is, whose /readyz is then awaited; a PostgreSQL restore to report on; and the image a make rollback that has begun to
 # change things was going back to, so one cut short says how to finish.
 cleanup_tmp=""
+cleanup_restore=""
 cleanup_drop=""
 cleanup_schema=""
 cleanup_start=""
@@ -243,6 +244,9 @@ on_exit() {
 	fi
 	if [ -n "$cleanup_tmp" ]; then
 		rm -f "$cleanup_tmp"
+	fi
+	if [ -n "$cleanup_restore" ]; then
+		echo "make restore: interrupted; it is one transaction, so the database is either still empty or fully restored: run it again, and it refuses a database that is restored" >&2
 	fi
 	if [ -n "$cleanup_drop" ]; then
 		if [ -n "$cleanup_old" ]; then
@@ -313,7 +317,7 @@ rollback_manual() {
 	local want=$1 id=$2
 	{
 		echo "make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:"
-		echo "  1. deploy/compose.sh dc run --rm --no-deps cardout-blue migrate down-to $want"
+		echo "  1. deploy/compose.sh dc run --rm --no-deps -T cardout-blue migrate down-to $want </dev/null"
 		echo "     (on SQLite, if that fails: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)"
 		echo "  2. docker start $id"
 		echo "See Rollback in docs/modes.md."
@@ -548,14 +552,6 @@ build_commit() {
 	printf '%s' "$commit"
 }
 
-# require_sqlite stops a restore of PostgreSQL, which pg_restore covers.
-require_sqlite() {
-	if [ "$(db_driver)" != "sqlite" ]; then
-		echo "make $1: works on SQLite only; back PostgreSQL up with pg_dump and pg_restore (see deploy/README.md)" >&2
-		exit 1
-	fi
-}
-
 # require_own_db stops make $1 on a database that is neither the SQLite file nor cardout in the
 # compose PostgreSQL: one on another host is its operator's to back up and restore.
 require_own_db() {
@@ -563,7 +559,11 @@ require_own_db() {
 	sqlite) return 0 ;;
 	postgres)
 		if [ "$(db_host)" = "postgres" ]; then
-			check_db_name backup "dump it with: deploy/compose.sh dc --profile pg exec -T postgres pg_dump -U cardout -d %s -Fc >FILE"
+			if [ "$1" = "backup" ]; then
+				check_db_name backup "dump it with: deploy/compose.sh dc --profile pg exec -T postgres pg_dump -U cardout -d %s -Fc >FILE"
+			else
+				check_db_name restore "restore into it with: deploy/compose.sh dc --profile pg exec -T postgres pg_restore -U cardout -d %s --single-transaction <FILE"
+			fi
 			return 0
 		fi
 		echo "make $1: CARDOUT_DB_DSN names an external database; back it up with pg_dump and restore it with pg_restore" >&2
@@ -745,10 +745,11 @@ active_color() {
 
 # start_pg starts the compose PostgreSQL alone and waits until it accepts connections over
 # TCP, as CardOut reaches it; the socket the image's healthcheck probes also answers while
-# a new data directory is still being set up.
+# a new data directory is still being set up. $1 is the make target and $2 what a failure
+# leaves, for the message.
 start_pg() {
 	if ! compose up -d --no-build postgres >/dev/null; then
-		echo "make up: could not start PostgreSQL; CardOut was not started" >&2
+		echo "make $1: could not start PostgreSQL; $2" >&2
 		exit 1
 	fi
 	local i=0
@@ -759,7 +760,7 @@ start_pg() {
 		i=$((i + 1))
 		sleep 0.5
 	done
-	echo "make up: PostgreSQL did not become ready, so no dump was taken; CardOut was not started" >&2
+	echo "make $1: PostgreSQL did not become ready; $2" >&2
 	exit 1
 }
 
@@ -791,7 +792,7 @@ snapshot_pg() {
 		exit 1
 	fi
 	if [ "$serving" -eq 0 ]; then
-		start_pg
+		start_pg up "$left"
 	fi
 	if ! schema=$(schema_version); then
 		echo "make up: could not read the schema version; $left" >&2
@@ -970,6 +971,22 @@ rollback_plan() {
 	} >&2
 }
 
+# set_aside prints, for make $1, the commands that keep the current PostgreSQL database under
+# another name and restore the dump $2, quoted for the shell, into a new one. The owner is the
+# one deploy/postgres gives the database. docker compose exec reads its input, so without
+# </dev/null it would swallow the lines pasted after it.
+set_aside() {
+	local aside
+	aside=cardout_aside_$(date -u +%Y%m%d_%H%M%S)
+	cat >&2 <<MSG
+make $1: to set the current database aside as $aside and restore into a new one, run here, in $PWD:
+  deploy/compose.sh dc --profile green stop cardout-blue cardout-green
+  deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE cardout RENAME TO $aside' </dev/null
+  deploy/compose.sh dc --profile pg exec -T postgres createdb -U cardout -O cardout_app cardout </dev/null
+  make restore FILE=$2
+MSG
+}
+
 # rollback_restore tells how to get past a failed down migration: the newest snapshot make up
 # took before an upgrade, and the command that restores it. CardOut stays stopped.
 rollback_restore() {
@@ -985,13 +1002,13 @@ rollback_restore() {
 		newest=${dumps[$((${#dumps[@]} - 1))]}
 		if ! dir_private "$dir"; then
 			echo "make rollback: $dir is writable by other users, so no dump in it is named; chmod 700 $dir" >&2
-			echo "make rollback: restore a dump you trust with: make restore FILE=<dump>" >&2
+			set_aside rollback "<dump>"
 		elif [ -f "$newest" ]; then
 			echo "make rollback: the newest pre-upgrade dump is $newest" >&2
-			echo "make rollback: restore it with: make restore FILE=$newest" >&2
+			set_aside rollback "$(printf '%q' "$newest")"
 		else
 			echo "make rollback: there is no pre-upgrade dump in $dir" >&2
-			echo "make rollback: restore a dump of your own with: make restore FILE=<dump>" >&2
+			set_aside rollback "<dump>"
 		fi
 	else
 		newest=$(compose run --rm --no-deps --pull never -T --entrypoint sh cardout-blue \
@@ -1197,6 +1214,72 @@ cmd_backup() {
 	echo "backed up $file" >&2
 }
 
+# check_dump passes when the file $1 is a whole pg_dump archive of a CardOut database. Listing
+# it reads the table of contents alone, so it is also read to the end: a dump cut short fails.
+check_dump() {
+	local toc
+	toc=$(compose exec -T postgres pg_restore --list <"$1") || return 1
+	case "$toc" in
+	*" TABLE DATA public goose_db_version "*) ;;
+	*) return 1 ;;
+	esac
+	compose exec -T postgres pg_restore -f /dev/null <"$1"
+}
+
+# count_objects prints how many relations, functions and schemas of its own the compose
+# PostgreSQL database holds; 0 is a new volume's. PostgreSQL reserves the names pg_*.
+count_objects() {
+	compose exec -T postgres psql -U cardout -d cardout -v ON_ERROR_STOP=1 -At <<'SQL'
+WITH own AS (SELECT oid, nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema')
+SELECT (SELECT count(*) FROM pg_class WHERE relnamespace IN (SELECT oid FROM own))
+	+ (SELECT count(*) FROM pg_proc WHERE pronamespace IN (SELECT oid FROM own))
+	+ (SELECT count(*) FROM own WHERE nspname <> 'public');
+SQL
+}
+
+# restore_pg restores the dump $1, made by make backup or make up, into the compose PostgreSQL
+# with the owners and grants it holds. It takes only an empty database, such as a new volume
+# has, and drops nothing: a database in use is the operator's to set aside. One transaction
+# restores all of the dump or none of it.
+restore_pg() {
+	local file=$1 objects
+	if ! running_service postgres; then
+		ready_wait=$(ready_tries restore) || exit 1
+		start_pg restore "nothing was restored"
+	fi
+	if ! check_dump "$file"; then
+		echo "make restore: $file is not a complete pg_dump -Fc archive of a CardOut database; nothing was changed" >&2
+		exit 1
+	fi
+	objects=$(count_objects) || objects=""
+	case "$objects" in
+	0) ;;
+	"" | *[!0-9]*)
+		echo "make restore: could not read the database; nothing was changed" >&2
+		exit 1
+		;;
+	*)
+		echo "make restore: the database is not empty, and a dump is restored only into an empty one; nothing was changed" >&2
+		set_aside restore "$(printf '%q' "$file")"
+		exit 1
+		;;
+	esac
+	# A color that is up would migrate the empty database under the restore.
+	if running_service cardout-blue || running_service cardout-green; then
+		echo "make restore: CardOut is running; nothing was changed" >&2
+		echo "make restore: stop it with: deploy/compose.sh dc --profile green stop cardout-blue cardout-green" >&2
+		exit 1
+	fi
+	cleanup_restore=1
+	if ! compose exec -T postgres pg_restore -U cardout -d cardout --single-transaction --exit-on-error <"$file"; then
+		cleanup_restore=""
+		echo "make restore: could not restore $file; it was rolled back and the database is still empty" >&2
+		exit 1
+	fi
+	cleanup_restore=""
+	echo "restored $file; run make up to start CardOut, or make rollback again if that sent you here" >&2
+}
+
 cmd_restore() {
 	local file=$1 damaged=${2:-}
 	if [ -z "$file" ] || [ ! -f "$file" ]; then
@@ -1210,7 +1293,15 @@ cmd_restore() {
 		exit 1
 		;;
 	esac
-	require_sqlite restore
+	require_own_db restore
+	if [ "$(db_driver)" = "postgres" ]; then
+		if [ -n "$damaged" ]; then
+			echo "make restore: REPLACE_DAMAGED is for SQLite only" >&2
+			exit 1
+		fi
+		restore_pg "$file"
+		return
+	fi
 	stop_colors
 	if [ -n "$damaged" ]; then
 		if [ -n "$stop_failed" ]; then

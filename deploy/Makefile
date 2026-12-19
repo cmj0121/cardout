@@ -32,5 +32,5 @@ import:				# read FILE; ON_CONFLICT=replace to replace
 backup:				# copy the whole database to FILE
 	bash compose.sh backup "$(FILE)"
 
-restore:			# restore the backup FILE; REPLACE_DAMAGED=1 over a damaged database
+restore:			# restore the backup FILE; REPLACE_DAMAGED=1 over a damaged SQLite database
 	bash compose.sh restore "$(FILE)" "$(REPLACE_DAMAGED)"
