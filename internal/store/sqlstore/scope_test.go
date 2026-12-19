@@ -5,9 +5,17 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
+	"io/fs"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
@@ -248,5 +256,131 @@ func TestMigrationRowSecurity(t *testing.T) {
 	}
 	if _, err := p.UpTo(ctx, 17); err != nil {
 		t.Fatalf("up again: %v", err)
+	}
+}
+
+// TestBypassesRLS: the probe is false on SQLite without opening anything; on PostgreSQL it
+// agrees with the store about the test role, is false for a plain role, and migrates nothing.
+func TestBypassesRLS(t *testing.T) {
+	ctx := context.Background()
+	if backend == "sqlite" {
+		path := filepath.Join(t.TempDir(), "cardout.db")
+		got, err := BypassesRLS(ctx, Config{Driver: "sqlite", DSN: path})
+		if err != nil || got {
+			t.Fatalf("BypassesRLS on SQLite = %v, %v", got, err)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the probe touched %s: %v", path, err)
+		}
+		return
+	}
+	cfg := testDB(t)
+	got, err := BypassesRLS(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := sql.Open("pgx", cfg.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	var tables int
+	if err := admin.QueryRow("SELECT count(*) FROM information_schema.tables WHERE table_schema = current_schema()").Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("the probe left %d tables behind: %v", tables, err)
+	}
+	var bypass bool
+	if err := admin.QueryRow(bypassesRLSQuery).Scan(&bypass); err != nil || got != bypass {
+		t.Fatalf("BypassesRLS = %v, the role bypasses = %v, %v", got, bypass, err)
+	}
+	if !bypass {
+		return // the test role cannot create another
+	}
+	b := make([]byte, 4)
+	rand.Read(b)
+	role, password := "cardout_probe_"+hex.EncodeToString(b), hex.EncodeToString(b)+"pw"
+	if _, err := admin.Exec("CREATE ROLE " + role + " LOGIN PASSWORD '" + password + "'"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db, err := sql.Open("pgx", os.Getenv(pgDSNEnv))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec("DROP ROLE " + role); err != nil {
+			t.Errorf("drop role %s: %v", role, err)
+		}
+	})
+	u, err := url.Parse(cfg.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.User = url.UserPassword(role, password)
+	if got, err := BypassesRLS(ctx, Config{Driver: "postgres", DSN: u.String()}); err != nil || got {
+		t.Fatalf("BypassesRLS as a plain role = %v, %v", got, err)
+	}
+}
+
+// TestBypassesRLSErrors: a DSN that does not parse, a server that is not there and a context
+// already cancelled are errors, none of them showing the DSN's password.
+func TestBypassesRLSErrors(t *testing.T) {
+	const password = "hunter2-probe"
+	for name, dsn := range map[string]string{
+		"unparseable": "postgres://cardout:" + password + "@127.0.0.1:notaport/cardout",
+		"unreachable": "postgres://cardout:" + password + "@127.0.0.1:1/cardout?sslmode=disable&connect_timeout=2",
+	} {
+		got, err := BypassesRLS(context.Background(), Config{Driver: "postgres", DSN: dsn})
+		if err == nil || got {
+			t.Fatalf("%s: BypassesRLS = %v, %v, want an error", name, got, err)
+		}
+		if !strings.Contains(err.Error(), "row-level security check") || strings.Contains(err.Error(), password) {
+			t.Errorf("%s: error = %v", name, err)
+		}
+	}
+	if backend != "postgres" {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got, err := BypassesRLS(ctx, testDB(t)); err == nil || got {
+		t.Fatalf("BypassesRLS on a cancelled context = %v, %v, want an error", got, err)
+	}
+}
+
+// TestBypassesRLSDeadline: a server that accepts the connection and then says nothing is given
+// up on after probeTimeout, whatever the DSN's own connect_timeout allows.
+func TestBypassesRLSDeadline(t *testing.T) {
+	old := probeTimeout
+	probeTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { probeTimeout = old })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := make(chan net.Conn, 4)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				close(held)
+				return
+			}
+			held <- c // kept open and never answered
+		}
+	}()
+	t.Cleanup(func() {
+		ln.Close()
+		for c := range held {
+			c.Close()
+		}
+	})
+	dsn := "postgres://cardout:hunter2-stall@" + ln.Addr().String() + "/cardout?sslmode=disable&connect_timeout=60"
+	start := time.Now()
+	got, err := BypassesRLS(context.Background(), Config{Driver: "postgres", DSN: dsn})
+	if err == nil || got || !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("BypassesRLS on a silent server = %v, %v, want the deadline", got, err)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("BypassesRLS took %s on a silent server", took)
 	}
 }

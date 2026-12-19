@@ -51,9 +51,15 @@ const (
 type ReadError struct {
 	Reason string
 	Until  time.Time // a rate limit: when GitHub takes the token again; zero when unknown
+	Detail string    // what the operator can change to make it readable; "" when nothing
 }
 
-func (e *ReadError) Error() string { return "repository unreadable: " + e.Reason }
+func (e *ReadError) Error() string {
+	if e.Detail != "" {
+		return "repository unreadable: " + e.Reason + ": " + e.Detail
+	}
+	return "repository unreadable: " + e.Reason
+}
 
 func readErr(reason string) error { return &ReadError{Reason: reason} }
 
@@ -88,15 +94,17 @@ func orDefaultClient(hc *http.Client) *http.Client {
 
 // New returns a Reader that dispatches on src.GitHub. cacheDir holds the git CLI's bare caches,
 // swept of what an interrupted cache creation left behind. hc reaches the GitHub API at base
-// (nil is a client with a 60 s timeout, "" api.github.com). logger receives the causes behind
-// read errors (debug) and rate-limit backoffs (warn).
-func New(cacheDir string, hc *http.Client, base string, logger zerolog.Logger) Reader {
+// (nil is a client with a 60 s timeout, "" api.github.com). private lets the git CLI read a
+// host on a private network (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7); this machine,
+// link-local and metadata addresses are refused either way. logger receives the causes behind
+// read errors (debug) and rate-limit backoffs and refused private hosts (warn).
+func New(cacheDir string, hc *http.Client, base string, private bool, logger zerolog.Logger) Reader {
 	hc = orDefaultClient(hc)
 	if base == "" {
 		base = defaultAPI
 	}
 	sweepInits(cacheDir, logger)
-	return &dispatch{gh: newGitHub(hc, base, logger), git: newGitCLI(cacheDir, logger)}
+	return &dispatch{gh: newGitHub(hc, base, logger), git: newGitCLI(cacheDir, private, logger)}
 }
 
 // sweepInits removes the <dir>/.init-* directories of interrupted cache creations.

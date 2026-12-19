@@ -98,3 +98,29 @@ func TestRateLimitLocalByGate(t *testing.T) {
 		t.Fatalf("proxied = %d %d", a, b)
 	}
 }
+
+// TestRateLimitNoLocalOwner: with the loopback owner off, a loopback peer is limited by its
+// address like any peer, also without a public URL.
+func TestRateLimitNoLocalOwner(t *testing.T) {
+	for _, public := range []string{uitest.SvcPublic, ""} {
+		for _, trust := range []bool{true, false} {
+			st := apptest.OpenStoreAt(t, t.TempDir()+"/cardout.db")
+			h := uitest.NewServer(zerolog.Nop(), st, server.WithPublicURL(public), server.WithRateLimits(ops.RateLimits{IP: 1}), server.WithLocalOwner(trust))
+			get := func() int {
+				req := httptest.NewRequest("GET", "/robots.txt", nil)
+				req.RemoteAddr = "127.0.0.1:5000"
+				req.Host = "127.0.0.1:8080"
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				return rec.Code
+			}
+			want := http.StatusOK
+			if !trust {
+				want = http.StatusTooManyRequests
+			}
+			if a, b := get(), get(); a != http.StatusOK || b != want {
+				t.Errorf("public %q trust %v = %d %d, want 200 %d", public, trust, a, b, want)
+			}
+		}
+	}
+}

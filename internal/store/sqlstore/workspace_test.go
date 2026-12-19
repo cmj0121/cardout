@@ -163,6 +163,35 @@ func TestCreateWorkspaceSQLite(t *testing.T) {
 	wantCode(t, err, core.Conflict)
 }
 
+// TestCreateWorkspaceAdmin: while creating is turned off a listed CardOut admin still creates
+// workspaces, as many as they like, and nobody else does; with a limit the admin is capped by it
+// like anyone.
+func TestCreateWorkspaceAdmin(t *testing.T) {
+	s := shared(t)
+	ctx := context.Background()
+	for _, limit := range []int{0, -1} {
+		_, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "acme", OwnerID: 102, Owner: "bob", Limit: limit})
+		wantCode(t, err, core.Quota)
+	}
+	for _, slug := range []string{"first", "second", "third"} {
+		w, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: slug, OwnerID: 101, Owner: "alice", Admin: true})
+		if err != nil || w.Role != core.RoleOwner {
+			t.Fatalf("an admin's %s at limit 0 = %+v, %v", slug, w, err)
+		}
+	}
+	if got, err := s.ListWorkspaces(ctx, 101); err != nil || len(got) != 4 { // with the default one
+		t.Fatalf("the admin's workspaces = %+v, %v", got, err)
+	}
+	_, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "anon", Owner: "alice", Admin: true})
+	wantCode(t, err, core.Forbidden)
+
+	_, err = s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "fourth", OwnerID: 101, Owner: "alice", Limit: 3, Admin: true})
+	wantCode(t, err, core.Quota)
+	if _, err := s.CreateWorkspace(ctx, core.NewWorkspace{Slug: "fourth", OwnerID: 101, Owner: "alice", Limit: 4, Admin: true}); err != nil {
+		t.Fatalf("an admin under the limit: %v", err)
+	}
+}
+
 func TestCreateWorkspace(t *testing.T) {
 	s := shared(t)
 	ctx := context.Background()

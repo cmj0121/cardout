@@ -47,7 +47,9 @@ type gitCLI struct {
 	dir       string
 	bin       string
 	protocols []string
-	logger    zerolog.Logger
+	// private lets a repository URL resolve to a private-network address.
+	private bool
+	logger  zerolog.Logger
 	// resolve looks a host's addresses up before git reaches it (the system resolver; tests stub it).
 	resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 	// Range fetches deepenStep commits, then deepens by deepenStep up to deepenTries times to reach base.
@@ -60,12 +62,12 @@ type gitCLI struct {
 
 // newGitCLI keeps its caches in cacheDir, made absolute here: git runs inside it, so a relative
 // path would name another directory from there.
-func newGitCLI(cacheDir string, logger zerolog.Logger) *gitCLI {
+func newGitCLI(cacheDir string, private bool, logger zerolog.Logger) *gitCLI {
 	if abs, err := filepath.Abs(cacheDir); err == nil {
 		cacheDir = abs
 	}
 	return &gitCLI{
-		dir: cacheDir, bin: "git", protocols: []string{"https"}, logger: logger,
+		dir: cacheDir, bin: "git", protocols: []string{"https"}, private: private, logger: logger,
 		resolve: systemResolve, deepenStep: 200, deepenTries: 3,
 		locks: map[string]*sync.Mutex{},
 	}
@@ -364,15 +366,91 @@ var metadataAddrs = []netip.Addr{netip.MustParseAddr("fd00:ec2::254")}
 
 // forbiddenAddr reports an address git must not reach for a repository URL: this machine
 // (loopback, unspecified, 0.0.0.0/8), link-local (the cloud metadata service at
-// 169.254.169.254 among them) or a metadata address. Private ranges stay readable.
+// 169.254.169.254 among them) or a metadata address, whatever the reader allows; an IPv6
+// address carrying an IPv4 (embeddedV4) is that IPv4.
 func forbiddenAddr(a netip.Addr) bool {
 	a = a.Unmap()
+	if slices.ContainsFunc(embeddedV4(a), forbiddenAddr) {
+		return true
+	}
 	return a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() ||
 		a.IsInterfaceLocalMulticast() || (a.Is4() && a.As4()[0] == 0) || slices.Contains(metadataAddrs, a)
 }
 
+// PrivateRefused is what a read refused for a private address says, in its error and in the log.
+const PrivateRefused = "private address; set CARDOUT_GIT_PRIVATE=1 to read repositories on a private network"
+
+// privateRanges are, beside RFC 1918 and fc00::/7, the ranges that are not the public internet:
+// a network's own or reserved for a special purpose.
+var privateRanges = prefixes(
+	"100.64.0.0/10",   // carrier-grade NAT (RFC 6598)
+	"192.0.0.0/24",    // IETF protocol assignments (RFC 6890)
+	"192.0.2.0/24",    // documentation (RFC 5737)
+	"198.18.0.0/15",   // benchmarking (RFC 2544)
+	"198.51.100.0/24", // documentation (RFC 5737)
+	"203.0.113.0/24",  // documentation (RFC 5737)
+	"240.0.0.0/4",     // reserved (RFC 1112) and the limited broadcast address
+	"fec0::/10",       // deprecated site-local (RFC 3879), still routed inside a site
+	"2001::/32",       // Teredo (RFC 4380): the IPv4 it carries is obfuscated, so the whole range
+	"2001:db8::/32",   // documentation (RFC 3849)
+)
+
+func prefixes(cidrs ...string) []netip.Prefix {
+	out := make([]netip.Prefix, len(cidrs))
+	for i, c := range cidrs {
+		out[i] = netip.MustParsePrefix(c)
+	}
+	return out
+}
+
+// embeddedV4Start maps the IPv6 ranges that carry an IPv4 address a translator or tunnel
+// forwards to, to the byte that IPv4 starts at: NAT64 (RFC 6052) and its local-use prefix
+// (RFC 8215), IPv4-compatible (::a.b.c.d) and IPv4-translated (::ffff:0:a.b.c.d, RFC 2765) in
+// the last four bytes, 6to4 (RFC 3056) in bytes 2 to 5.
+var embeddedV4Start = map[netip.Prefix]int{
+	netip.MustParsePrefix("64:ff9b::/96"):    12,
+	netip.MustParsePrefix("64:ff9b:1::/48"):  12,
+	netip.MustParsePrefix("::/96"):           12,
+	netip.MustParsePrefix("::ffff:0:0:0/96"): 12,
+	netip.MustParsePrefix("2002::/16"):       2,
+}
+
+// isatapIDs are the ISATAP interface identifiers' first four bytes (RFC 5214): under any
+// prefix, 0:5efe or 200:5efe followed by the IPv4 address the tunnel ends at.
+var isatapIDs = [][4]byte{{0x00, 0x00, 0x5e, 0xfe}, {0x02, 0x00, 0x5e, 0xfe}}
+
+// embeddedV4 returns the IPv4 addresses an IPv6 address carries, by its range or as an ISATAP
+// interface identifier, so the address is judged as each of them would be.
+func embeddedV4(a netip.Addr) []netip.Addr {
+	if !a.Is6() {
+		return nil
+	}
+	b := a.As16()
+	var out []netip.Addr
+	for p, at := range embeddedV4Start {
+		if p.Contains(a) {
+			out = append(out, netip.AddrFrom4([4]byte(b[at:at+4])))
+		}
+	}
+	if slices.Contains(isatapIDs, [4]byte(b[8:12])) {
+		out = append(out, netip.AddrFrom4([4]byte(b[12:16])))
+	}
+	return out
+}
+
+// privateAddr reports an address that is not on the public internet: RFC 1918, fc00::/7 or one
+// of privateRanges, or an IPv6 address carrying such an IPv4.
+func privateAddr(a netip.Addr) bool {
+	a = a.Unmap()
+	if slices.ContainsFunc(embeddedV4(a), privateAddr) {
+		return true
+	}
+	return a.IsPrivate() || slices.ContainsFunc(privateRanges, func(p netip.Prefix) bool { return p.Contains(a) })
+}
+
 // check is checkURL, then resolves the URL's host and refuses it (unsupported) when any of its
-// addresses is forbiddenAddr, or (network) when it does not resolve: core.ParseRepoURL stays
+// addresses is forbiddenAddr or, unless the reader allows them, privateAddr, or (network) when
+// it does not resolve: core.ParseRepoURL stays
 // offline and only rejects literal local hosts, so a name such as 127.0.0.1.nip.io is caught
 // here. The returned context pins the host to the checked addresses for every git it runs.
 //
@@ -399,6 +477,10 @@ func (g *gitCLI) check(ctx context.Context, raw string) (context.Context, error)
 		if forbiddenAddr(a) {
 			g.logger.Debug().Str("host", host).Str("addr", a.String()).Msg("git host resolves to a local address")
 			return ctx, readErr(ReasonUnsupported)
+		}
+		if !g.private && privateAddr(a) {
+			g.logger.Warn().Str("host", host).Str("addr", a.String()).Msg("git host refused: " + PrivateRefused)
+			return ctx, &ReadError{Reason: ReasonUnsupported, Detail: PrivateRefused}
 		}
 		pinned[i] = a.Unmap().String()
 		if a.Unmap().Is6() {

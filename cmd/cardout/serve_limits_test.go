@@ -10,14 +10,21 @@ import (
 
 func TestWorkspacesPerUser(t *testing.T) {
 	for _, tc := range []struct {
-		env  string
-		want int
-		bad  bool
-	}{{"", 3, false}, {" 5 ", 5, false}, {"0", 0, false}, {"-1", 0, true}, {"many", 0, true}} {
+		env     string
+		service bool
+		want    int
+		bad     bool
+	}{
+		{"", false, 3, false}, {" 5 ", false, 5, false}, {"0", false, 0, false}, {"-1", false, 0, true}, {"many", false, 0, true},
+		{"", true, 0, false}, {"3", true, 3, false}, {"0", true, 0, false}, {"-1", true, 0, true},
+	} {
 		t.Setenv(workspacesEnv, tc.env)
-		got, err := workspacesPerUser()
+		got, err := workspacesPerUser(tc.service)
 		if (err != nil) != tc.bad || got != tc.want {
-			t.Errorf("%q = %d, %v; want %d, bad %v", tc.env, got, err, tc.want, tc.bad)
+			t.Errorf("%q service=%v = %d, %v; want %d, bad %v", tc.env, tc.service, got, err, tc.want, tc.bad)
+		}
+		if err != nil && !strings.Contains(err.Error(), workspacesEnv) {
+			t.Errorf("%q: error %v does not name %s", tc.env, err, workspacesEnv)
 		}
 	}
 }

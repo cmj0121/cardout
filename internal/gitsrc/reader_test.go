@@ -63,7 +63,7 @@ func TestNewReadsAtBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if b, err := New(t.TempDir(), srv.Client(), base, zerolog.Nop()).Probe(ctx, ghSrc); err != nil || b != "trunk" {
+	if b, err := New(t.TempDir(), srv.Client(), base, false, zerolog.Nop()).Probe(ctx, ghSrc); err != nil || b != "trunk" {
 		t.Fatalf("Reader Probe = %q, %v", b, err)
 	}
 	if u, err := NewGitHubAPI(srv.Client(), base, zerolog.Nop()).User(ctx, testToken); err != nil || u.Login != "octo" {
@@ -88,7 +88,7 @@ func TestNewSweepsStaleInitDirs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	New(dir, nil, "", zerolog.Nop())
+	New(dir, nil, "", false, zerolog.Nop())
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Fatalf("stale init dir: %v", err)
 	}

@@ -107,6 +107,11 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
+	local, err := localOwner(logger, service, publicURL)
+	if err != nil {
+		return err
+	}
+	opts = append(opts, server.WithLocalOwner(local))
 	mustSession, err := requireSession(service, authCfg != nil)
 	if err != nil {
 		return err
@@ -115,10 +120,11 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		return errors.New("GitHub sign-in on an https:// --public-url needs --trusted-proxy (or " + trustedProxyEnv +
 			"): cardout serves no TLS, so the TLS proxy in front must be trusted for Secure cookies and the sign-in origin")
 	}
-	perUser, err := workspacesPerUser()
+	perUser, err := workspacesPerUser(service)
 	if err != nil {
 		return err
 	}
+	logRegistration(logger, perUser, review)
 	limits, err := rateLimits()
 	if err != nil {
 		return err
@@ -161,10 +167,14 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		ev.Int64("app_id", app.id).Bool("sign_in", authCfg != nil).
 			Msg("GitHub App enabled; workspaces link an installation from the board, which needs GitHub sign-in")
 	}
+	scope, err := githubScope()
+	if err != nil {
+		return err
+	}
 	if authCfg != nil {
-		authCfg.Endpoint = signIn
+		authCfg.Endpoint, authCfg.RepoScope = signIn, scope
 		opts = append(opts, server.WithAuth(*authCfg))
-		logger.Info().Str("callback", authCfg.CallbackURL).Bool("require_session", mustSession).Msg("GitHub sign-in enabled")
+		logger.Info().Str("callback", authCfg.CallbackURL).Str("scope", scope).Bool("require_session", mustSession).Msg("GitHub sign-in enabled")
 	}
 	if review {
 		opts = append(opts, server.WithRepoReview())
@@ -189,7 +199,11 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err := os.MkdirAll(c.DataDir, 0o700); err != nil {
 		return err
 	}
-	opts = append(opts, server.WithReader(gitsrc.New(c.DataDir, nil, api, logger)))
+	private, err := gitPrivate()
+	if err != nil {
+		return err
+	}
+	opts = append(opts, server.WithReader(gitsrc.New(c.DataDir, nil, api, private, logger)))
 	ctx := lc.drain
 	cfg, err := dbConfig()
 	if err != nil {
@@ -202,6 +216,9 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 			return err
 		}
 		defer standby.shutdown()
+	}
+	if err := checkRLS(ctx, cfg, service, rlsProbe, logger); err != nil {
+		return err
 	}
 	var alerts *adminalert.Notifier
 	if alertCfg != nil {

@@ -22,19 +22,36 @@ func codeID(code string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// addCode keeps g as the grant of code, after dropping the expired ones. A member holding
+// oauthCodesPerUser codes loses their own oldest; past oauthCodeCap codes the member holding the
+// most loses their oldest, so nobody's flood drops the code of a member holding fewer.
 func (o *oauthServer) addCode(code string, g oauthGrant) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	var oldest string
+	held := map[int64]int{}
+	oldest := map[int64]string{} // member -> their oldest code
 	for id, q := range o.codes {
 		if g.at.Sub(q.at) >= oauthCodeTTL {
 			delete(o.codes, id)
-		} else if oldest == "" || q.at.Before(o.codes[oldest].at) {
-			oldest = id
+			continue
+		}
+		held[q.user]++
+		if cur, ok := oldest[q.user]; !ok || q.at.Before(o.codes[cur].at) {
+			oldest[q.user] = id
 		}
 	}
-	if len(o.codes) >= oauthCodeCap {
-		delete(o.codes, oldest)
+	switch {
+	case held[g.user] >= oauthCodesPerUser:
+		delete(o.codes, oldest[g.user])
+	case len(o.codes) >= oauthCodeCap:
+		var most int64
+		found := false
+		for u, n := range held {
+			if !found || n > held[most] || n == held[most] && o.codes[oldest[u]].at.Before(o.codes[oldest[most]].at) {
+				most, found = u, true
+			}
+		}
+		delete(o.codes, oldest[most])
 	}
 	o.codes[codeID(code)] = g
 }

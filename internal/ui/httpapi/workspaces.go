@@ -163,7 +163,8 @@ func (a *api) listWorkspaces(c *gin.Context) {
 	respond(a, c, http.StatusOK, list, err)
 }
 
-// createWorkspace creates {"slug", "name"?} owned by the signed-in caller.
+// createWorkspace creates {"slug", "name"?} owned by the signed-in caller. A login CARDOUT_ADMINS
+// lists creates one while the per-user limit is 0; the owner, when not listed, does not.
 func (a *api) createWorkspace(c *gin.Context) {
 	var in struct {
 		Slug string `json:"slug"`
@@ -180,6 +181,7 @@ func (a *api) createWorkspace(c *gin.Context) {
 	}
 	w, err := a.st.CreateWorkspace(c.Request.Context(), core.NewWorkspace{
 		Slug: in.Slug, Name: in.Name, OwnerID: who.ID, Owner: who.Login, Limit: a.perUser,
+		Admin: a.admins.Lists() && a.admins.Is(who),
 	})
 	respond(a, c, http.StatusCreated, w, err)
 }

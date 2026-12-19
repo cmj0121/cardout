@@ -23,6 +23,7 @@ type NewWorkspace struct {
 	OwnerID int64  // the creating GitHub user id, who becomes its owner
 	Owner   string // OwnerID's login, for display
 	Limit   int    // how many workspaces OwnerID may own; 0 or less turns creating off
+	Admin   bool   // OwnerID is a listed CardOut admin: creates, uncapped, while Limit turns creating off
 }
 
 // Roles of a workspace member.

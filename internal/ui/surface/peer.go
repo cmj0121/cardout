@@ -41,9 +41,13 @@ func PublicHostSet(publicURL string) (map[string]bool, error) {
 }
 
 // LocalRequest reports whether r is local by the remote gate's rule: a loopback peer, not for a
-// public host and, in public mode, without a forwarding header. public is PublicHostSet's.
-func LocalRequest(r *http.Request, public map[string]bool) bool {
-	return isLoopbackPeer(r.RemoteAddr) && !public[strings.ToLower(r.Host)] && (len(public) == 0 || !forwarded(r))
+// public host and without a forwarding header, whether or not a public URL is set (a same-host
+// proxy makes every peer loopback). public is PublicHostSet's. A same-host proxy that adds no
+// forwarding header, with no public URL set or with a Host it rewrote to a loopback one, cannot
+// be told apart from this host's own browser and is local; trust false closes that: no request
+// is local then.
+func LocalRequest(r *http.Request, public map[string]bool, trust bool) bool {
+	return trust && isLoopbackPeer(r.RemoteAddr) && !public[strings.ToLower(r.Host)] && !forwarded(r)
 }
 
 // forwarded reports whether r carries any forwarding header; values are never trusted.

@@ -155,13 +155,11 @@ func (s *SQL) signIn(ctx context.Context, a core.GitHubAccount, ttl time.Duratio
 // upserted, and returns the login user had before when it differs (a rename), else "". When
 // another user id held login (renamed away, then taken), that account's sessions end and its
 // repository links are cleared, and its members keep their user id, so none of it passes to
-// user. A renamed user's old row lets go of the id until renamedAccount removes it. Member
-// rows kept from before user ids get user's id only when login's account has no id yet, or
-// user has no account at all: the person who signed in as login before ids were kept.
+// user. A renamed user's old row lets go of the id until renamedAccount removes it. A member
+// row without a user id is nobody's: no sign-in takes it by its login.
 func (s *SQL) reconcileAccount(ctx context.Context, tx *sql.Tx, user int64, login string) (string, error) {
 	var held sql.NullInt64
 	err := tx.QueryRowContext(ctx, s.q("SELECT user_id FROM github_accounts WHERE login = ?"), login).Scan(&held)
-	found := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
@@ -180,15 +178,6 @@ func (s *SQL) reconcileAccount(ctx context.Context, tx *sql.Tx, user int64, logi
 	}
 	if old != "" {
 		if _, err := tx.ExecContext(ctx, s.q("UPDATE github_accounts SET user_id = NULL WHERE login = ?"), old); err != nil {
-			return "", err
-		}
-	}
-	if (found && !held.Valid) || (!found && old == "") {
-		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM members WHERE user_id IS NULL AND login = ? AND workspace_id IN "+
-			"(SELECT workspace_id FROM members WHERE user_id = ?)"), login, user); err != nil {
-			return "", err
-		}
-		if _, err := tx.ExecContext(ctx, s.q("UPDATE members SET user_id = ? WHERE user_id IS NULL AND login = ?"), user, login); err != nil {
 			return "", err
 		}
 	}

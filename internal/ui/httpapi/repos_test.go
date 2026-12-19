@@ -262,6 +262,12 @@ func TestProbeFailureStatus(t *testing.T) {
 			}
 		})
 	}
+	// what the operator can change reaches the caller: a private host names CARDOUT_GIT_PRIVATE
+	const private = "https://example.invalid/probe/private"
+	e.Rd.SetErr(private, &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported, Detail: gitsrc.PrivateRefused})
+	if msg := uitest.AssertError(t, e.Do(t, "POST", "/api/v1/repos", `{"url":"`+private+`"}`), "invalid"); msg != "unreadable: unsupported: "+gitsrc.PrivateRefused || !strings.Contains(msg, "CARDOUT_GIT_PRIVATE=1") {
+		t.Errorf("private message = %q", msg)
+	}
 	e.Rd.SetErr("https://example.invalid/probe/slow", context.DeadlineExceeded)
 	if msg := uitest.AssertError(t, e.Do(t, "POST", "/api/v1/repos", `{"url":"https://example.invalid/probe/slow"}`), "unavailable"); msg != "unreadable: timed out" {
 		t.Errorf("timeout message = %q", msg)

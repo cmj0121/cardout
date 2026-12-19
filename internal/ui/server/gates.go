@@ -32,7 +32,7 @@ func (o options) guard(h http.Handler, listenAddr string, logger zerolog.Logger)
 	var err error
 	if o.service != nil {
 		gate = serviceGate(h)
-	} else if gate, err = remoteGate(h, o.publicURL, o.webhookSecret != "", logger); err != nil {
+	} else if gate, err = remoteGate(h, o.publicURL, o.webhookSecret != "", !o.noLocalOwner, logger); err != nil {
 		return nil, err
 	}
 	guard, err := hostGuard(gate, listenAddr, o.publicURL, logger)
@@ -112,19 +112,21 @@ func hostGuard(next http.Handler, listenAddr, publicURL string, logger zerolog.L
 }
 
 // remoteGate serves only GET/HEAD of the SEO surface and the probes, and with hooks the GitHub
-// App's POST /webhooks/github, to non-loopback peers and,
-// in public mode, to any request whose Host is publicURL's or that carries a
-// forwarding header (a same-host proxy makes every peer loopback); everything
+// App's POST /webhooks/github, to non-loopback peers, to any request that carries a
+// forwarding header, with or without a public URL (a same-host proxy makes every peer
+// loopback), and to any request whose Host is publicURL's; everything
 // else gets a plain 404. Requests it lets through get a
 // gateWriteTimeout write deadline. RemoteAddr is the TCP peer: forwarding
-// headers are not trusted, and an unparseable address counts as remote.
-func remoteGate(next http.Handler, publicURL string, hooks bool, logger zerolog.Logger) (http.Handler, error) {
+// headers are not trusted, and an unparseable address counts as remote. A same-host proxy
+// that adds no forwarding header and keeps a loopback Host looks like a local browser and
+// passes; with localOwner false (WithLocalOwner) a loopback peer is remote as well.
+func remoteGate(next http.Handler, publicURL string, hooks, localOwner bool, logger zerolog.Logger) (http.Handler, error) {
 	public, err := surface.PublicHostSet(publicURL)
 	if err != nil {
 		return nil, err
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if surface.LocalRequest(r, public) {
+		if surface.LocalRequest(r, public, localOwner) {
 			next.ServeHTTP(w, r)
 			return
 		}

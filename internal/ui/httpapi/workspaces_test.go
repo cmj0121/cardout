@@ -61,6 +61,47 @@ func TestWorkspaceCreate(t *testing.T) {
 	uitest.WantError(t, neg.As(t, neg.Owner, "POST", "/api/v1/workspaces", `{"slug":"acme"}`), http.StatusConflict, "quota_exceeded")
 }
 
+// TestWorkspaceCreateClosed: a service-mode server lets nobody create a workspace unless told to,
+// but the logins CARDOUT_ADMINS lists: one of them, a member of nothing, gets past the quota (to
+// SQLite's own refusal), while a member, and the owner when not listed, do not; with no login
+// listed nobody does, the owner included.
+func TestWorkspaceCreateClosed(t *testing.T) {
+	create := func(e *uitest.Auth, login, ownerEmail string) *httptest.ResponseRecorder {
+		s := uitest.SecureCookie(uitest.Session(t, e.St, login, ownerEmail))
+		return e.Do(t, uitest.Req{Method: "POST", Path: "/api/v1/workspaces", Body: `{"slug":"acme"}`, Origin: uitest.SvcPublic, Cookies: []*http.Cookie{s}})
+	}
+	off := "creating workspaces is turned off on this server"
+
+	e := uitest.NewServiceAuth(t, memberAPI, server.WithAdmins(uitest.Admins(t, memberAPI, "monalisa")))
+	uitest.AddWorkspace(t, e.DBPath, "team", map[string]string{"hubot": "owner"})
+	rec := create(e, "monalisa", "")
+	uitest.WantError(t, rec, http.StatusConflict, "conflict")
+	if !strings.Contains(rec.Body.String(), "PostgreSQL") {
+		t.Errorf("a listed admin = %s, want SQLite's refusal past the quota", rec.Body)
+	}
+	for _, who := range [][2]string{{"hubot", ""}, {"octocat", uitest.SvcOwner}} {
+		rec := create(e, who[0], who[1])
+		uitest.WantError(t, rec, http.StatusConflict, "quota_exceeded")
+		if !strings.Contains(rec.Body.String(), off) {
+			t.Errorf("%s = %s, want %q", who[0], rec.Body, off)
+		}
+	}
+
+	none := uitest.NewServiceAuth(t, memberAPI)
+	rec = create(none, "octocat", uitest.SvcOwner)
+	uitest.WantError(t, rec, http.StatusConflict, "quota_exceeded")
+	if !strings.Contains(rec.Body.String(), off) {
+		t.Errorf("the owner with no admin listed = %s, want %q", rec.Body, off)
+	}
+
+	// told to, it follows the quota for an admin as for anyone: here SQLite's refusal, for both
+	open := uitest.NewServiceAuth(t, memberAPI, server.WithWorkspaces(3), server.WithAdmins(uitest.Admins(t, memberAPI, "monalisa")))
+	uitest.AddWorkspace(t, open.DBPath, "team", map[string]string{"hubot": "owner"})
+	for _, login := range []string{"monalisa", "hubot"} {
+		uitest.WantError(t, create(open, login, ""), http.StatusConflict, "conflict")
+	}
+}
+
 func TestWorkspaceDelete(t *testing.T) {
 	e := uitest.NewWS(t)
 	e.AddWorkspace(t, "acme", map[string]string{"octocat": "owner", "hubot": "admin"})

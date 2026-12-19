@@ -126,6 +126,10 @@ func serviceEnv(t *testing.T, token, owner, id, callback string) {
 	t.Setenv(tokenEnv, token)
 	t.Setenv(ownerEnv, owner)
 	t.Setenv(trustedProxyEnv, "")
+	// service mode reviews new repositories unless told not to, which takes a CardOut admin
+	t.Setenv(adminsEnv, "octocat")
+	t.Setenv(repoReviewEnv, "")
+	t.Setenv(workspacesEnv, "")
 	t.Setenv(dbDriverEnv, "")
 	t.Setenv(dbDSNEnv, filepath.Join(t.TempDir(), "cardout.db"))
 }

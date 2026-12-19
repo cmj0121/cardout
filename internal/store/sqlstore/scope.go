@@ -5,8 +5,12 @@ package sqlstore
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/store"
@@ -66,6 +70,42 @@ func (s *SQL) RowSecurity(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	var bypass bool
-	err := s.db.QueryRowContext(ctx, "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user").Scan(&bypass)
+	err := s.db.QueryRowContext(ctx, bypassesRLSQuery).Scan(&bypass)
 	return !bypass, err
+}
+
+// bypassesRLSQuery is true when the connection's role skips row-level security.
+const bypassesRLSQuery = "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user"
+
+// probeTimeout bounds the whole of BypassesRLS; a test shortens it.
+var probeTimeout = defaultConnectTimeout
+
+// BypassesRLS reports whether the role cfg connects as skips PostgreSQL's row-level security: a
+// superuser or a role with BYPASSRLS. It asks on a connection of its own, closed before it
+// returns, within probeTimeout, and migrates nothing, so it can run before Open. SQLite has no row-level security
+// to skip, so it is false there.
+func BypassesRLS(ctx context.Context, cfg Config) (bool, error) {
+	if cfg.Driver != "postgres" {
+		return false, nil
+	}
+	pc, err := pgConfig(cfg.DSN)
+	if err != nil {
+		return false, errors.New("row-level security check: the PostgreSQL DSN does not parse") // pgx's error may quote the password
+	}
+	// One deadline for the connection, the question and the close: a server that accepts the
+	// connection and then says nothing must not hold the start up.
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, pc)
+	if err != nil {
+		return false, fmt.Errorf("row-level security check: %w", err)
+	}
+	var bypass bool
+	err = conn.QueryRow(ctx, bypassesRLSQuery).Scan(&bypass)
+	// the answer is already read, or err says why not; a failed close adds nothing to either
+	_ = conn.Close(ctx)
+	if err != nil {
+		return false, fmt.Errorf("row-level security check: read the role: %w", err)
+	}
+	return bypass, nil
 }

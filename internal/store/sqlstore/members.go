@@ -13,10 +13,9 @@ import (
 
 func (s *SQL) MultiWorkspace() bool { return !s.single }
 
-func (s *SQL) MemberOf(ctx context.Context, user int64, login string) (int, error) {
+func (s *SQL) MemberOf(ctx context.Context, user int64, _ string) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM members WHERE (user_id = ? AND user_id > 0) OR (user_id IS NULL AND login = ? AND login <> '')"),
-		user, login).Scan(&n)
+	err := s.db.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM members WHERE user_id = ? AND user_id > 0"), user).Scan(&n)
 	return n, err
 }
 
@@ -104,12 +103,13 @@ func (s *SQL) memberRow(ctx context.Context, tx *sql.Tx, workspace, user int64) 
 }
 
 // keepsOwner fails with Conflict when taking the owner role from m would leave workspace with none.
+// An owner row without a user id is nobody's, so it does not count.
 func (s *SQL) keepsOwner(ctx context.Context, tx *sql.Tx, workspace int64, m core.Member) error {
 	if m.Role != core.RoleOwner {
 		return nil
 	}
 	var owners int
-	if err := tx.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM members WHERE workspace_id = ? AND role = ?"),
+	if err := tx.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM members WHERE workspace_id = ? AND role = ? AND user_id > 0"),
 		workspace, core.RoleOwner).Scan(&owners); err != nil {
 		return err
 	}

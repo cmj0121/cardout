@@ -38,7 +38,8 @@ func (s *SQL) CreateWorkspace(ctx context.Context, in core.NewWorkspace) (core.W
 	if in.OwnerID <= 0 {
 		return core.Workspace{}, core.Errorf(core.Forbidden, "sign in with GitHub to create a workspace")
 	}
-	if in.Limit <= 0 {
+	uncapped := in.Admin && in.Limit <= 0
+	if in.Limit <= 0 && !uncapped {
 		return core.Workspace{}, core.Errorf(core.Quota, "creating workspaces is turned off on this server")
 	}
 	if !core.ValidSlug(in.Slug) {
@@ -69,7 +70,7 @@ func (s *SQL) CreateWorkspace(ctx context.Context, in core.NewWorkspace) (core.W
 			in.OwnerID, core.RoleOwner, core.DefaultWorkspace).Scan(&owned); err != nil {
 			return err
 		}
-		if owned >= in.Limit {
+		if !uncapped && owned >= in.Limit {
 			return core.Errorf(core.Quota, "you already own %d workspaces, the most this server allows", owned)
 		}
 		var id int64

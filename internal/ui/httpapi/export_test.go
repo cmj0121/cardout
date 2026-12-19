@@ -6,6 +6,7 @@ import "time"
 
 const (
 	AppSetupPath    = appSetupPath
+	InstallsPerUser = installsPerUser
 	CloseMergedText = closeMergedText
 	MaxImportBody   = maxImportBody
 )

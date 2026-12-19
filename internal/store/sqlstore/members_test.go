@@ -72,6 +72,16 @@ func TestMemberRoles(t *testing.T) {
 	if _, err := s.SetMemberRole(ctx, core.DefaultWorkspace, core.RoleOwner, 1, core.RoleOwner); err != nil {
 		t.Fatalf("an owner stays owner: %v", err)
 	}
+	// an owner row without a user id is held by nobody: it does not make the last owner spare
+	if _, err := s.db.Exec(s.q("INSERT INTO members (workspace_id, login, role) VALUES (?, 'ghost', 'owner')"), core.DefaultWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.SetMemberRole(ctx, core.DefaultWorkspace, core.RoleOwner, 1, core.RoleAdmin)
+	wantCode(t, err, core.Conflict)
+	wantCode(t, s.RemoveMember(ctx, core.DefaultWorkspace, core.RoleOwner, 1), core.Conflict)
+	if _, err := s.db.Exec(s.q("DELETE FROM members WHERE workspace_id = ? AND user_id IS NULL"), core.DefaultWorkspace); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.SetMemberRole(ctx, core.DefaultWorkspace, core.RoleOwner, 2, core.RoleOwner); err != nil {
 		t.Fatal(err)
 	}
@@ -197,44 +207,59 @@ func TestMembersFollowUserIDNotLogin(t *testing.T) {
 	}
 }
 
-// Member rows from before user ids get one when their login next signs in, unless the login's
-// account already has another id.
-func TestLegacyMembersGetUserIDAtSignIn(t *testing.T) {
+// CWE-287: a member row without a user id is matched by nothing. Whoever signs in under its
+// login gains no membership, role, member count or token loan, and the row stays as it was.
+func TestLoginOnlyMemberRowIsNeverAdopted(t *testing.T) {
 	ctx := context.Background()
 	s, _ := openAuth(t)
-	legacy := func(login string) {
+	loginOnly := func(login string) {
 		t.Helper()
-		if _, err := s.db.Exec(s.q("INSERT INTO members (workspace_id, login, role) VALUES (?, ?, 'member')"), core.DefaultWorkspace, login); err != nil {
+		if _, err := s.db.Exec(s.q("INSERT INTO members (workspace_id, login, role) VALUES (?, ?, 'owner')"), core.DefaultWorkspace, login); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// carol signed in before user ids: her account row has none
+	// carol's account has no user id, dave never signed in, erin's login is held by another id
 	signInAs(t, s, 401, "carol")
 	if _, err := s.db.Exec("UPDATE github_accounts SET user_id = NULL"); err != nil {
 		t.Fatal(err)
 	}
-	legacy("carol")
-	// dave never signed in; erin's login already belongs to an account with an id
-	legacy("dave")
 	signInAs(t, s, 601, "erin")
-	legacy("erin")
 	for _, login := range []string{"carol", "dave", "erin"} {
-		if n, err := s.MemberOf(ctx, 0, login); err != nil || n != 1 {
-			t.Fatalf("MemberOf legacy %s = %d, %v", login, n, err)
-		}
+		loginOnly(login)
+	}
+	signInAs(t, s, 701, "alice")
+	if _, err := s.AddMember(ctx, core.DefaultWorkspace, core.RoleOwner, core.Member{UserID: 701, Login: "alice", Role: core.RoleMember}); err != nil {
+		t.Fatal(err)
 	}
 
 	signInAs(t, s, 401, "carol")
 	signInAs(t, s, 501, "dave")
 	signInAs(t, s, 602, "erin")
-	if roleOf(t, s, 401) != core.RoleMember || roleOf(t, s, 501) != core.RoleMember {
-		t.Fatal("a legacy member did not get their user id at sign-in")
+	for id, login := range map[int64]string{401: "carol", 501: "dave", 601: "erin", 602: "erin", 0: "dave"} {
+		if n, err := s.MemberOf(ctx, id, login); err != nil || n != 0 {
+			t.Errorf("MemberOf(%d, %q) = %d, %v; want 0", id, login, n, err)
+		}
+		if role := roleOf(t, s, id); role != "" {
+			t.Errorf("user %d (%s) has role %q by a row without a user id", id, login, role)
+		}
 	}
-	if roleOf(t, s, 602) != "" || roleOf(t, s, 601) != "" {
-		t.Fatal("a legacy row went to an account other than the login's known one")
-	}
-	if got := dumpRows(t, s.db, "SELECT login, user_id FROM members ORDER BY login"); !slices.Equal(got, []string{"[carol 401]", "[dave 501]", "[erin <nil>]"}) {
+	want := []string{"[alice 701]", "[carol <nil>]", "[dave <nil>]", "[erin <nil>]"}
+	if got := dumpRows(t, s.db, "SELECT login, user_id FROM members ORDER BY login"); !slices.Equal(got, want) {
 		t.Fatalf("members = %v", got)
+	}
+
+	// a repository linked to such a login reads with no token of theirs; a member by id lends
+	for login, want := range map[string]string{"carol": "", "dave": "", "alice": "tok_alice"} {
+		repo, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/o/" + login, TokenLogin: &login})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tok, err := s.RepoToken(ctx, repo.Hash); err != nil || tok != want {
+			t.Errorf("RepoToken linked to %s = %q, %v; want %q", login, tok, err, want)
+		}
+	}
+	if n, err := s.MemberOf(ctx, 701, "alice"); err != nil || n != 1 {
+		t.Errorf("MemberOf a member by id = %d, %v", n, err)
 	}
 }
 

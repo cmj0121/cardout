@@ -54,7 +54,13 @@ func TestLocalRequest(t *testing.T) {
 		{"loopback, local mode", "127.0.0.1:5000", "127.0.0.1:8080", "", nil, true},
 		{"ipv6 loopback", "[::1]:5000", "localhost:8080", "", nil, true},
 		{"another loopback address", "127.0.0.2:5000", "127.0.0.1:8080", "", nil, true},
-		{"forwarded, local mode", "127.0.0.1:5000", "127.0.0.1:8080", "X-Forwarded-For", nil, true},
+		{"X-Forwarded-For, local mode", "127.0.0.1:5000", "127.0.0.1:8080", "X-Forwarded-For", nil, false},
+		{"X-Forwarded-Host, local mode", "127.0.0.1:5000", "127.0.0.1:8080", "X-Forwarded-Host", nil, false},
+		{"X-Forwarded-Proto, local mode", "127.0.0.1:5000", "127.0.0.1:8080", "X-Forwarded-Proto", nil, false},
+		{"Forwarded, local mode", "127.0.0.1:5000", "127.0.0.1:8080", "Forwarded", nil, false},
+		{"X-Real-IP, local mode", "127.0.0.1:5000", "127.0.0.1:8080", "X-Real-IP", nil, false},
+		{"another header, local mode", "127.0.0.1:5000", "127.0.0.1:8080", "X-Request-Id", nil, true},
+		{"forwarded with an empty host set", "127.0.0.1:5000", "localhost:8080", "X-Forwarded-For", map[string]bool{}, false},
 		{"remote peer", "203.0.113.9:4321", "127.0.0.1:8080", "", nil, false},
 		{"no port", "127.0.0.1", "127.0.0.1:8080", "", nil, false},
 		{"a name, not an address", "localhost:1234", "127.0.0.1:8080", "", nil, false},
@@ -74,8 +80,11 @@ func TestLocalRequest(t *testing.T) {
 		if tt.header != "" {
 			r.Header.Set(tt.header, "127.0.0.1")
 		}
-		if got := LocalRequest(r, tt.public); got != tt.want {
+		if got := LocalRequest(r, tt.public, true); got != tt.want {
 			t.Errorf("%s: LocalRequest = %v, want %v", tt.name, got, tt.want)
+		}
+		if LocalRequest(r, tt.public, false) {
+			t.Errorf("%s: LocalRequest without trust = true, want false", tt.name)
 		}
 	}
 }
