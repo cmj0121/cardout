@@ -79,6 +79,7 @@ func (c checkout) write(t *testing.T, name, text string) {
 func (c checkout) run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir, cmd.Env = c.dir, c.env
+	cmd.WaitDelay = 5 * time.Second // docker outlives a script cut short and keeps its output open
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
@@ -311,6 +312,33 @@ func TestComposeRestore(t *testing.T) {
 	c.must(ctx, t, script, "backup", "planted.dump")
 	psql("DROP EVENT TRIGGER planted; DROP FUNCTION planted()")
 
+	// A migration would wait for the dump, so the dump does not wait long for a locked table. The
+	// shim shortens the wait.
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// with returns the checkout with a docker that runs the script first.
+	with := func(fake string) checkout {
+		t.Helper()
+		shim := t.TempDir()
+		if err := os.WriteFile(filepath.Join(shim, "docker"), []byte("#!/bin/bash\n"+fake), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return checkout{dir: c.dir, env: append(slices.Clone(c.env), "PATH="+shim+":"+os.Getenv("PATH"))}
+	}
+	locker := connect(appDSN())
+	if _, err := locker.Exec(ctx, "BEGIN; LOCK TABLE repos IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	short, stop := context.WithTimeout(ctx, 30*time.Second)
+	_, err = with(`exec "`+docker+`" "${@/--lock-wait-timeout=60s/--lock-wait-timeout=1s}"`+"\n").run(short, script, "backup", "locked.dump")
+	if err == nil || short.Err() != nil || !strings.Contains(err.Error(), "could not dump the database") {
+		t.Errorf("a dump of a locked table: %v", err)
+	}
+	stop()
+	_ = locker.Close(ctx)
+
 	// Counting the objects runs no code of cardout_app's as the superuser, whatever it left in the
 	// database it owns.
 	app := connect(appDSN())
@@ -398,23 +426,13 @@ func TestComposeRestore(t *testing.T) {
 	}
 	c.write(t, "cardout-data/snapshots/cardout-20260101T000000Z-schema5.dump", string(dump))
 	c.write(t, "cardout-data/deploy/rollback", "current_image=cardout:bbb2222\ncurrent_schema=6\nprevious_image=cardout:abc1234\nprevious_schema=5\n")
-	docker, err := exec.LookPath("docker")
-	if err != nil {
-		t.Fatal(err)
-	}
-	shim := t.TempDir()
-	fake := `#!/bin/bash
-case "$*" in
+	faked := with(`case "$*" in
 "image inspect "*) exit 0 ;;
 *" migrate version") echo 6 ;;
 *" migrate down-to 5") exit 1 ;;
 *) exec "` + docker + `" "$@" ;;
 esac
-`
-	if err := os.WriteFile(filepath.Join(shim, "docker"), []byte(fake), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	faked := checkout{dir: c.dir, env: append(slices.Clone(c.env), "PATH="+shim+":"+os.Getenv("PATH"))}
+`)
 	_, err = faked.run(ctx, "make", "rollback", "CONFIRM=cardout:abc1234")
 	if err == nil || !strings.Contains(err.Error(), "migrate down-to 5 failed") {
 		t.Fatalf("a failed down migration: %v", err)

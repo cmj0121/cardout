@@ -1606,7 +1606,7 @@ pg_external=(CARDOUT_DB_DRIVER=postgres "CARDOUT_DB_DSN=postgres://cardout:pw@db
 setup backup-pg postgres proxy cardout-blue
 mkdir -p "$FAKE/backup"
 run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/cardout.dump" || fail "exit $?: $(cat "$FAKE/out")"
-logged "exec -T postgres pg_dump -U cardout -d cardout -Fc sum=" || fail "no pg_dump: $(cat "$FAKE/log")"
+logged "exec -T postgres pg_dump -U cardout -d cardout -Fc --lock-wait-timeout=60s sum=" || fail "no pg_dump: $(cat "$FAKE/log")"
 [ "$(ls -A "$FAKE/backup")" = "cardout.dump" ] || fail "backup left: $(ls -A "$FAKE/backup")"
 [ "$(cat "$FAKE/backup/cardout.dump")" = "PGDMP" ] || fail "backup content: $(cat "$FAKE/backup/cardout.dump")"
 [ "$(mode "$FAKE/backup/cardout.dump")" = "-rw-------" ] || fail "backup mode: $(mode "$FAKE/backup/cardout.dump")"

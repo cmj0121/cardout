@@ -764,9 +764,10 @@ start_pg() {
 }
 
 # dump_pg writes an archive of the compose PostgreSQL to the file $1, and fails when pg_dump
-# does or when what it wrote could not be restored, as a dump of an empty database.
+# does or when what it wrote could not be restored, as a dump of an empty database. pg_dump gives
+# up when a table stays locked: what waits for pg_dump in turn would stop the board.
 dump_pg() {
-	compose exec -T postgres pg_dump -U cardout -d cardout -Fc >"$1" && [ -s "$1" ] || return 1
+	compose exec -T postgres pg_dump -U cardout -d cardout -Fc --lock-wait-timeout=60s >"$1" && [ -s "$1" ] || return 1
 	if ! check_dump "$1"; then
 		echo "the dump is not a complete archive of a CardOut database" >&2
 		return 1
