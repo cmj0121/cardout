@@ -86,7 +86,11 @@ func openDB(ctx context.Context, cfg sqlstore.Config, box *secret.Box, logger ze
 	if err != nil {
 		return nil, err
 	}
-	opts = append([]sqlstore.Option{sqlstore.WithSecret(box), sqlstore.WithGitHosts(envList(gitHostsEnv)), sqlstore.WithGraceDays(grace), sqlstore.WithLogger(logger)}, opts...)
+	pool, err := dbPool(cfg.Driver, logger)
+	if err != nil {
+		return nil, err
+	}
+	opts = append([]sqlstore.Option{pool, sqlstore.WithSecret(box), sqlstore.WithGitHosts(envList(gitHostsEnv)), sqlstore.WithGraceDays(grace), sqlstore.WithLogger(logger)}, opts...)
 	st, err := sqlstore.Open(ctx, cfg, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("open %s database %s: %w", cfg.Driver, where, err)

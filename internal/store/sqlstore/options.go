@@ -55,6 +55,35 @@ func WithLogger(logger zerolog.Logger) Option {
 	return func(s *SQL) { s.logger = logger }
 }
 
+// The PostgreSQL connection pool a store opens with unless WithPool says otherwise.
+const (
+	DefaultMaxOpen      = 10
+	DefaultMaxIdle      = 5
+	DefaultConnLifetime = 30 * time.Minute
+)
+
+// poolConfig sizes the connection pool; see WithPool.
+type poolConfig struct {
+	maxOpen, maxIdle int
+	lifetime         time.Duration
+}
+
+// WithPool sets the PostgreSQL connection pool: at most maxOpen connections, maxIdle of them
+// kept idle, each closed once it is lifetime old (0 = never). A maxOpen below 1 is
+// DefaultMaxOpen, maxIdle is held between 0 and maxOpen, and a negative lifetime is
+// DefaultConnLifetime, so the pool is never left unlimited by a bad value. SQLite ignores it
+// and keeps its single connection.
+func WithPool(maxOpen, maxIdle int, lifetime time.Duration) Option {
+	if maxOpen < 1 {
+		maxOpen = DefaultMaxOpen
+	}
+	maxIdle = min(max(maxIdle, 0), maxOpen)
+	if lifetime < 0 {
+		lifetime = DefaultConnLifetime
+	}
+	return func(s *SQL) { s.pool = poolConfig{maxOpen: maxOpen, maxIdle: maxIdle, lifetime: lifetime} }
+}
+
 // WithRand replaces the random source of generated repo hashes.
 func WithRand(r io.Reader) Option {
 	return func(s *SQL) { s.rand = r }

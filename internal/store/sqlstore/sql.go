@@ -31,6 +31,7 @@ type SQL struct {
 	logger     zerolog.Logger // warnings the store survives, such as a token use it could not note
 	noMigrate  bool           // Open checks the schema version instead of migrating; see WithoutMigrate
 	fence      bool           // Open takes a new leader epoch and every write checks it; see WithLeaderFence
+	pool       poolConfig     // the PostgreSQL connection pool; see WithPool
 	epoch      int64          // the leader epoch Open took; 0 when writes are not fenced
 
 	readOnlyHook func(slug string)    // see WithReadOnlyHook; nil for none
