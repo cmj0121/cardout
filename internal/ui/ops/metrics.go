@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/cmj0121/cardout/internal/app/mergecheck"
 	"github.com/cmj0121/cardout/internal/app/notify"
+	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/safego"
 	"github.com/cmj0121/cardout/internal/ui/reqctx"
 	"github.com/cmj0121/cardout/internal/ui/surface"
@@ -138,8 +140,57 @@ func (m *Metrics) database(db Database, logger zerolog.Logger, now func() time.T
 	c.tableRows()
 }
 
-// sizedTables are the tables whose sizes are served, the only values of the table label.
-var sizedTables = []string{"audit_log", "activity"}
+// Count registers c's counters.
+func (m *Metrics) Count(c *Counters) {
+	m.reg.MustRegister(c.githubErrors, c.githubPauses)
+}
+
+// The labels the failure counters and the table sizes take, each a closed set.
+var (
+	githubClasses = []string{
+		gitsrc.ClassRateLimited, gitsrc.ClassUnauthorized, gitsrc.ClassNotFound,
+		gitsrc.ClassServer, gitsrc.ClassNetwork, gitsrc.ClassOther,
+	}
+	sizedTables = []string{"audit_log", "activity"}
+)
+
+// Counters count the failures of what the server calls out to: the GitHub API. They are built
+// before the clients they count for, which are handed their methods as plain callbacks, and
+// before the Metrics that serve them; see Metrics.Count.
+type Counters struct {
+	githubErrors *prometheus.CounterVec
+	githubPauses prometheus.Counter
+}
+
+// NewCounters returns the failure counters, every series of them at 0.
+func NewCounters() *Counters {
+	c := &Counters{
+		githubErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "cardout_github_api_errors_total",
+			Help: "GitHub API requests that failed their caller, by class (rate_limited, unauthorized, not_found, server, network, other).",
+		}, []string{"class"}),
+		githubPauses: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "cardout_github_rate_limit_pauses_total",
+			Help: "Back-offs begun on a GitHub rate limit, during which no request is made with the limited token.",
+		}),
+	}
+	for _, class := range githubClasses {
+		c.githubErrors.WithLabelValues(class)
+	}
+	return c
+}
+
+// GitHubError counts one failed GitHub API request of class, a gitsrc.Class value; any other
+// word counts as gitsrc.ClassOther.
+func (c *Counters) GitHubError(class string) {
+	if !slices.Contains(githubClasses, class) {
+		class = gitsrc.ClassOther
+	}
+	c.githubErrors.WithLabelValues(class).Inc()
+}
+
+// GitHubRateLimitPause counts one back-off begun on a GitHub rate limit.
+func (c *Counters) GitHubRateLimitPause() { c.githubPauses.Inc() }
 
 // How the table sizes are read: in the background, again tableRowsTTL after the last read ended,
 // whether it succeeded or not, and never for longer than tableRowsTimeout.

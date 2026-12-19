@@ -31,11 +31,11 @@ func ParseAppKey(pem []byte) (*rsa.PrivateKey, error) {
 
 // NewApp returns GitHub App id, signing with key, on the API at base ("" for api.github.com)
 // through hc (nil uses a client with a 60 s timeout).
-func NewApp(hc *http.Client, base string, id int64, key *rsa.PrivateKey, logger zerolog.Logger) *App {
+func NewApp(hc *http.Client, base string, id int64, key *rsa.PrivateKey, logger zerolog.Logger, opts ...Option) *App {
 	if base == "" {
 		base = defaultAPI
 	}
-	return &App{gh: newGitHub(orDefaultClient(hc), base, logger), id: id, key: key}
+	return &App{gh: newGitHub(orDefaultClient(hc), base, logger, opts...), id: id, key: key}
 }
 
 // appJWTLife is how long one App JWT lives; GitHub accepts at most ten minutes.
@@ -121,9 +121,13 @@ func (a *App) InstallationToken(ctx context.Context, id int64) (InstallationToke
 	resp, err := a.gh.hc.Do(req)
 	if err != nil {
 		a.gh.logger.Debug().Err(err).Int64("installation", id).Msg("github installation token request failed")
+		a.gh.obs.APIError(ClassNetwork)
 		return InstallationToken{}, readErr(ReasonNetwork)
 	}
 	defer closeBody(resp.Body)
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		a.gh.failed(resp)
+	}
 	switch {
 	case resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusOK:
 	case resp.StatusCode == http.StatusNotFound:

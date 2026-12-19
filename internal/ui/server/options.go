@@ -59,6 +59,8 @@ type options struct {
 	webhookSecret string
 	appClientOK   bool // the start-up check found sign-in on the App's own client ID
 	workerShare   int  // background jobs of a kind one workspace runs at a time; 0 = fairpool.DefaultShare
+
+	counters *ops.Counters // nil = counters of the server's own, which nothing moves
 }
 
 // WithDrain makes the server report and honour d.
@@ -161,6 +163,12 @@ func WithLocalOwner(trust bool) Option {
 // WithRateLimits sets the request rate limits.
 func WithRateLimits(l ops.RateLimits) Option {
 	return func(o *options) { o.limits = l }
+}
+
+// WithCounters makes /metrics serve c, the failure counters the caller has handed the GitHub
+// clients and the admin alerts it built; without it they are served at 0.
+func WithCounters(c *ops.Counters) Option {
+	return func(o *options) { o.counters = c }
 }
 
 // trustedProxies returns the check for o's trusted proxies, nil outside service mode.

@@ -98,13 +98,13 @@ func orDefaultClient(hc *http.Client) *http.Client {
 // host on a private network (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7); this machine,
 // link-local and metadata addresses are refused either way. logger receives the causes behind
 // read errors (debug) and rate-limit backoffs and refused private hosts (warn).
-func New(cacheDir string, hc *http.Client, base string, private bool, logger zerolog.Logger) Reader {
+func New(cacheDir string, hc *http.Client, base string, private bool, logger zerolog.Logger, opts ...Option) Reader {
 	hc = orDefaultClient(hc)
 	if base == "" {
 		base = defaultAPI
 	}
 	sweepInits(cacheDir, logger)
-	return &dispatch{gh: newGitHub(hc, base, logger), git: newGitCLI(cacheDir, private, logger)}
+	return &dispatch{gh: newGitHub(hc, base, logger, opts...), git: newGitCLI(cacheDir, private, logger)}
 }
 
 // sweepInits removes the <dir>/.init-* directories of interrupted cache creations.

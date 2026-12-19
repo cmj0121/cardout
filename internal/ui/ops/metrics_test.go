@@ -450,3 +450,45 @@ func TestMetricsOfTheStore(t *testing.T) {
 	metricValue(t, body, "cardout_db_wait_count_total")
 	metricValue(t, body, "cardout_db_wait_duration_seconds_total")
 }
+
+// TestMetricsFailureCounters: every series of the failure counters is served at 0 with or
+// without counters of the caller's, and the caller's move them; a word outside a label's set
+// never becomes a label.
+func TestMetricsFailureCounters(t *testing.T) {
+	classes := []string{"rate_limited", "unauthorized", "not_found", "server", "network", "other"}
+	zero := func(body string) {
+		t.Helper()
+		for _, class := range classes {
+			wantLine(t, body, `cardout_github_api_errors_total{class="`+class+`"} 0`)
+		}
+		wantLine(t, body, "cardout_github_rate_limit_pauses_total 0")
+	}
+	zero(scrape(t, uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t))))
+
+	c := ops.NewCounters()
+	h := uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t), server.WithCounters(c))
+	zero(scrape(t, h))
+	for i, class := range []string{
+		gitsrc.ClassRateLimited, gitsrc.ClassUnauthorized, gitsrc.ClassNotFound,
+		gitsrc.ClassServer, gitsrc.ClassNetwork, gitsrc.ClassOther,
+	} {
+		if class != classes[i] {
+			t.Fatalf("class %d = %q, want %q", i, class, classes[i])
+		}
+		for range i + 1 {
+			c.GitHubError(class)
+		}
+	}
+	c.GitHubError("https://example.invalid/secret")
+	c.GitHubRateLimitPause()
+	c.GitHubRateLimitPause()
+	body := scrape(t, h)
+	for i, class := range classes[:5] {
+		wantLine(t, body, `cardout_github_api_errors_total{class="`+class+`"} `+strconv.Itoa(i+1))
+	}
+	wantLine(t, body, `cardout_github_api_errors_total{class="other"} 7`)
+	wantLine(t, body, "cardout_github_rate_limit_pauses_total 2")
+	if strings.Contains(body, "example.invalid") {
+		t.Fatalf("metrics carry a word outside a label's set:\n%s", body)
+	}
+}

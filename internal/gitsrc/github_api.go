@@ -50,12 +50,12 @@ type GitHubAPI interface {
 
 // NewGitHubAPI returns a GitHubAPI on the API at base ("" for api.github.com) through hc
 // (nil uses a client with a 60 s timeout).
-func NewGitHubAPI(hc *http.Client, base string, logger zerolog.Logger) GitHubAPI {
+func NewGitHubAPI(hc *http.Client, base string, logger zerolog.Logger, opts ...Option) GitHubAPI {
 	hc = orDefaultClient(hc)
 	if base == "" {
 		base = defaultAPI
 	}
-	return newGitHub(hc, base, logger)
+	return newGitHub(hc, base, logger, opts...)
 }
 
 // GitHubUser is a GitHub profile; Name is empty when the user set none.

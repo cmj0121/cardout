@@ -55,10 +55,11 @@ type github struct {
 	etags   *etagCache           // cacheKey(request URL, token) -> last 200 response
 	backoff map[string]time.Time // tokenKey(token) -> no requests before this time
 	now     func() time.Time
+	obs     Observer // never holds a nil func
 }
 
 // newGitHub reads through a copy of hc that follows redirects only to the API host.
-func newGitHub(hc *http.Client, api string, logger zerolog.Logger) *github {
+func newGitHub(hc *http.Client, api string, logger zerolog.Logger, opts ...Option) *github {
 	api = strings.TrimRight(api, "/")
 	c := *hc
 	if u, err := url.Parse(api); err == nil {
@@ -72,7 +73,12 @@ func newGitHub(hc *http.Client, api string, logger zerolog.Logger) *github {
 			return nil
 		}
 	}
-	return &github{hc: &c, api: api, logger: logger, etags: newETagCache(), backoff: map[string]time.Time{}, now: time.Now}
+	g := &github{hc: &c, api: api, logger: logger, etags: newETagCache(), backoff: map[string]time.Time{}, now: time.Now,
+		obs: Observer{APIError: func(string) {}, RateLimitPause: func() {}}}
+	for _, opt := range opts {
+		opt(g)
+	}
+	return g
 }
 
 var errRedirect = errors.New("redirect to another host refused")

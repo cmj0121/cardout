@@ -58,6 +58,10 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	waiters := new(atomic.Int64)
 	met := ops.NewMetrics(b, o.drain, waiters)
 	met.Database(st, logger)
+	if o.counters == nil {
+		o.counters = ops.NewCounters()
+	}
+	met.Count(o.counters)
 	r.Use(ops.RequestID(logger, trusted), ops.RequestLog(logger), met.Middleware(), gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, err any) {
 		reqctx.Log(c.Request.Context(), &logger).Error().
 			Interface("panic", err).
