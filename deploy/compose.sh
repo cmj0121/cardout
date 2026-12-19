@@ -409,6 +409,22 @@ host_dir() {
 	printf '%s' "$dir"
 }
 
+# valid_image passes when $1 is a tag make up builds: cardout:<commit>, cardout:<commit>-dirty
+# or cardout:dev. Nothing else read from the rollback record reaches a docker command.
+valid_image() {
+	local tag
+	case "$1" in
+	cardout:dev) return 0 ;;
+	cardout:*) tag=${1#cardout:} ;;
+	*) return 1 ;;
+	esac
+	tag=${tag%-dirty}
+	case "$tag" in
+	"" | *[!0-9a-f]*) return 1 ;;
+	esac
+	return 0
+}
+
 # build_version and build_commit name the build: the git description and the short commit,
 # each marked -dirty on uncommitted changes, or dev where git cannot tell.
 build_version() {
@@ -675,7 +691,8 @@ record_value() {
 # write_record notes the image now serving and its schema version for make rollback, and the
 # image and schema it replaced. A rebuild under the same tag keeps the previous pair, so a
 # rollback never points at the build it would leave. Only the current and the previous
-# image keep their tag. The new version already serves when this runs, so a record that
+# image keep their tag: the one before them loses it, unless its name in the record is not
+# one make up builds. The new version already serves when this runs, so a record that
 # cannot be written is a warning, and the stale one is removed.
 write_record() {
 	local image=$1 dir file schema current previous_image previous_schema stale="" tmp
@@ -709,8 +726,8 @@ write_record() {
 		"written=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$tmp"
 	mv "$tmp" "$file"
 	cleanup_tmp=""
-	if [ -n "$stale" ] && [ "$stale" != "$image" ] && [ "$stale" != "$previous_image" ]; then
-		docker rmi "$stale" >/dev/null 2>&1 || true
+	if [ "$stale" != "$image" ] && [ "$stale" != "$previous_image" ] && valid_image "$stale"; then
+		docker rmi -- "$stale" >/dev/null 2>&1 || true
 	fi
 }
 
@@ -836,6 +853,10 @@ cmd_rollback() {
 		echo "make rollback: $file names no previous version, so there is nothing to roll back to" >&2
 		exit 1
 	fi
+	if ! valid_image "$previous_image"; then
+		echo "make rollback: $file names a previous version that is not an image make up builds; nothing was changed" >&2
+		exit 1
+	fi
 	case "$previous_schema" in
 	"" | *[!0-9]*)
 		echo "make rollback: $file names no schema version for $previous_image; nothing was changed" >&2
@@ -850,7 +871,7 @@ cmd_rollback() {
 		exit 1
 	fi
 	ready_wait=$(ready_tries rollback) || exit 1
-	if ! docker image inspect "$previous_image" >/dev/null 2>&1; then
+	if ! docker image inspect -- "$previous_image" >/dev/null 2>&1; then
 		echo "make rollback: the image $previous_image is gone; nothing was changed" >&2
 		exit 1
 	fi
@@ -875,7 +896,7 @@ cmd_rollback() {
 			exit 1
 		fi
 	fi
-	if ! docker tag "$previous_image" cardout:local; then
+	if ! docker tag -- "$previous_image" cardout:local; then
 		cleanup_rollback=""
 		echo "make rollback: could not tag $previous_image as cardout:local; CardOut stays stopped, run make rollback CONFIRM=$previous_image again" >&2
 		exit 1

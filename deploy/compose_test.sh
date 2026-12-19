@@ -421,7 +421,7 @@ logged "docker rmi" && fail "the previous image lost its tag: $(grep rmi "$FAKE/
 touch "$FAKE/dirty"
 run_up || fail "dirty: exit $?: $(cat "$FAKE/out")"
 record_is "current_image=cardout:bbb2222-dirty current_schema=6 previous_image=cardout:bbb2222 previous_schema=6"
-logged "docker rmi cardout:abc1234 " || fail "the image before the previous one kept its tag"
+logged "docker rmi -- cardout:abc1234 " || fail "the image before the previous one kept its tag"
 echo 7 >"$FAKE/migrates/cardout-green"
 run_up || fail "dirty again: exit $?: $(cat "$FAKE/out")"
 record_is "current_image=cardout:bbb2222-dirty current_schema=7 previous_image=cardout:bbb2222 previous_schema=6"
@@ -440,7 +440,7 @@ record_is "current_image=cardout:aaa1111 current_schema=5 previous_image=cardout
 logged "docker rmi" && fail "an image still in the record lost its tag: $(grep rmi "$FAKE/log")"
 echo ccc3333 >"$FAKE/commit"
 run_up CARDOUT_STATE_DIR="$FAKE/state" || fail "a failing docker rmi failed make up: $(cat "$FAKE/out")"
-logged "docker rmi cardout:bbb2222 " || fail "the oldest image kept its tag"
+logged "docker rmi -- cardout:bbb2222 " || fail "the oldest image kept its tag"
 
 # Once the new version serves, a record that cannot be written is a warning, not a failure,
 # and the record of the version before is not left to mislead make rollback.
@@ -699,10 +699,10 @@ put_record
 echo 5 >"$FAKE/binary/cardout-blue"
 run_cmd rollback cardout:abc1234 || fail "exit $?: $(cat "$FAKE/out")"
 before "stop -t 20 cardout-blue cardout-green" "$down_call" || fail "migrated down with the server up: $(cat "$FAKE/log")"
-before "$down_call" "docker tag cardout:abc1234 cardout:local " || fail "tagged before the schema went down: $(cat "$FAKE/log")"
-before "docker tag cardout:abc1234 cardout:local " "up -d --no-build --no-deps --force-recreate cardout-blue" ||
+before "$down_call" "docker tag -- cardout:abc1234 cardout:local " || fail "tagged before the schema went down: $(cat "$FAKE/log")"
+before "docker tag -- cardout:abc1234 cardout:local " "up -d --no-build --no-deps --force-recreate cardout-blue" ||
 	fail "blue started before the previous image was tagged: $(cat "$FAKE/log")"
-before "docker image inspect cardout:abc1234 " "stop -t 20" || fail "stopped before the image was looked up"
+before "docker image inspect -- cardout:abc1234 " "stop -t 20" || fail "stopped before the image was looked up"
 [ "$(cat "$FAKE/schema")" = 5 ] || fail "schema left at $(cat "$FAKE/schema")"
 running cardout-blue || fail "cardout-blue is not running"
 running cardout-green && fail "cardout-green still running"
@@ -726,7 +726,7 @@ grep -q "names no previous version" "$FAKE/out" || fail "no message: $(cat "$FAK
 setup rollback-make-blue proxy cardout-blue
 put_record
 run_cmd rollback cardout:abc1234 || fail "exit $?: $(cat "$FAKE/out")"
-before "docker tag cardout:abc1234 cardout:local " "force-recreate cardout-blue" || fail "blue not recreated on the previous image"
+before "docker tag -- cardout:abc1234 cardout:local " "force-recreate cardout-blue" || fail "blue not recreated on the previous image"
 running cardout-blue || fail "cardout-blue is not running"
 logged "start id-cardout-blue" && fail "the replaced container was started again"
 
@@ -735,7 +735,7 @@ put_record
 cp "$src/Makefile" "$repo/deploy/Makefile"
 env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" \
 	make -C "$repo/deploy" rollback CONFIRM=cardout:abc1234 >"$FAKE/out" 2>&1 || fail "exit $?: $(cat "$FAKE/out")"
-logged "docker tag cardout:abc1234 cardout:local " || fail "CONFIRM not passed on"
+logged "docker tag -- cardout:abc1234 cardout:local " || fail "CONFIRM not passed on"
 : >"$FAKE/log"
 env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" \
 	make -C "$repo/deploy" rollback >"$FAKE/out" 2>&1 && fail "make rollback ran without CONFIRM"
@@ -745,7 +745,7 @@ setup rollback-make-same-schema proxy cardout-green
 put_record cardout:abc1234 6
 run_cmd rollback cardout:abc1234 || fail "exit $?: $(cat "$FAKE/out")"
 logged "migrate down-to" && fail "migrated down an unchanged schema"
-before "stop -t 20 cardout-blue cardout-green" "docker tag cardout:abc1234 cardout:local " || fail "tagged with the server up"
+before "stop -t 20 cardout-blue cardout-green" "docker tag -- cardout:abc1234 cardout:local " || fail "tagged with the server up"
 running cardout-blue || fail "cardout-blue is not running"
 record_is "current_image=cardout:abc1234 current_schema=6 previous_image= previous_schema="
 
@@ -943,6 +943,41 @@ run_cmd rollback cardout:abc1234 && fail "rollback succeeded"
 running cardout-green || fail "cardout-green was not started again"
 logged "docker tag" && fail "tagged after an interrupt"
 grep -q "stopped part-way" "$FAKE/out" && fail "an untouched rollback called part-way: $(cat "$FAKE/out")"
+
+# Only an image name make up builds leaves the rollback record for a docker command: anything
+# else, such as one docker would read as an option, refuses the rollback.
+bad_case=0
+for image in --help -f "cardout:abc1234 --force" "cardout:abc1234;id" evil/cardout:abc1234 cardout:ABC1234 \
+	cardout: cardout:-dirty cardout:local cardout:abc1234-dirty-dirty; do
+	bad_case=$((bad_case + 1))
+	setup "rollback-make-bad-image-$bad_case" proxy cardout-green
+	put_record "$image"
+	run_cmd rollback "$image" && fail "rolled back to $image"
+	grep -q "names a previous version that is not an image make up builds; nothing was changed" "$FAKE/out" ||
+		fail "no message for $image: $(cat "$FAKE/out")"
+	unchanged
+done
+
+for image in cardout:abc1234-dirty cardout:dev cardout:0123456789abcdef; do
+	setup "rollback-make-image-${image#cardout:}" proxy cardout-green
+	put_record "$image"
+	run_cmd rollback "$image" || fail "exit $?: $(cat "$FAKE/out")"
+	before "docker image inspect -- $image " "docker tag -- $image cardout:local " || fail "not tagged: $(cat "$FAKE/log")"
+done
+
+# make up removes the tag of the image before the previous one only when its name is one it builds.
+bad_case=0
+for image in --force -a "cardout:aaa1111 cardout:local" busybox; do
+	bad_case=$((bad_case + 1))
+	setup "record-bad-stale-$bad_case" proxy cardout-blue
+	record="$FAKE/state/rollback"
+	mkdir -p "$FAKE/state"
+	printf '%s\n' current_image=cardout:aaa1111 current_schema=5 "previous_image=$image" previous_schema=5 >"$record"
+	echo bbb2222 >"$FAKE/commit"
+	run_up CARDOUT_STATE_DIR="$FAKE/state" || fail "exit $?: $(cat "$FAKE/out")"
+	logged "docker rmi" && fail "docker rmi ran on $image: $(grep rmi "$FAKE/log")"
+	record_is "current_image=cardout:bbb2222 current_schema=5 previous_image=cardout:aaa1111 previous_schema=5"
+done
 
 # make hands CONFIRM to compose.sh through the environment, from the root Makefile as from
 # deploy's: a quote, $(...) or backticks in it reach compose.sh as typed and run nothing.
