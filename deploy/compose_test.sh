@@ -1366,6 +1366,9 @@ setup dc-passthrough proxy cardout-blue
 run_cmd dc ps --status running || fail "dc ps failed"
 logged "compose --project-directory . -f deploy/compose.yaml ps --status running" || fail "dc does not run compose on deploy/compose.yaml"
 
+# The hints compose.sh prints and the README run deploy/compose.sh itself, not bash compose.sh.
+[ -x "$src/compose.sh" ] || { case_name=executable; fail "deploy/compose.sh is not executable"; }
+
 root="$(cd "$src/.." && pwd)"
 
 grep -qx 'secrets/' "$root/.dockerignore" || { case_name=dockerignore; fail "secrets/ is in the build context"; }
