@@ -23,7 +23,7 @@ type dialect interface {
 	publicReposSQL() string
 	collate() string // appended to repo-name sort keys so they sort in byte order
 	lock(ctx context.Context, tx *sql.Tx, key string) error
-	pool(db *sql.DB)
+	pool(db *sql.DB, p poolConfig)
 	gooseOptions() ([]goose.ProviderOption, error)
 }
 
@@ -41,9 +41,9 @@ func (sqliteDialect) publicReposSQL() string {
 // lock is a no-op: one connection and _txlock=immediate already serialize every write.
 func (sqliteDialect) lock(context.Context, *sql.Tx, string) error { return nil }
 
-// pool keeps a single connection so every write() is serialized, which is what
-// keeps the no-op lock() valid.
-func (sqliteDialect) pool(db *sql.DB) { db.SetMaxOpenConns(1) }
+// pool keeps a single connection whatever p asks for, so every write() is serialized,
+// which is what keeps the no-op lock() valid.
+func (sqliteDialect) pool(db *sql.DB, _ poolConfig) { db.SetMaxOpenConns(1) }
 
 // gooseOptions registers the migrations SQLite runs in Go.
 func (sqliteDialect) gooseOptions() ([]goose.ProviderOption, error) {
@@ -84,9 +84,12 @@ func (postgresDialect) lock(ctx context.Context, tx *sql.Tx, key string) error {
 	return err
 }
 
-func (postgresDialect) pool(db *sql.DB) {
-	db.SetMaxOpenConns(10)
-	db.SetMaxIdleConns(5)
+// pool sizes the pool as p says; a connection idle for five minutes is closed whatever
+// its lifetime allows.
+func (postgresDialect) pool(db *sql.DB, p poolConfig) {
+	db.SetMaxOpenConns(p.maxOpen)
+	db.SetMaxIdleConns(p.maxIdle)
+	db.SetConnMaxLifetime(p.lifetime)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 }
 

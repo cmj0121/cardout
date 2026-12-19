@@ -26,7 +26,8 @@ const pragmas = "_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_
 
 // Open connects to the database cfg names and migrates it.
 func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
-	s := &SQL{now: time.Now, rand: rand.Reader, grace: core.DefaultGraceDays * 24 * time.Hour, logger: zerolog.Nop()}
+	s := &SQL{now: time.Now, rand: rand.Reader, grace: core.DefaultGraceDays * 24 * time.Hour, logger: zerolog.Nop(),
+		pool: poolConfig{maxOpen: DefaultMaxOpen, maxIdle: DefaultMaxIdle, lifetime: DefaultConnLifetime}}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -62,7 +63,7 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*SQL, error) {
 	}
 	// The pool is set after migrating: goose holds a connection for the whole run, and a
 	// SQLite Go migration takes a second one.
-	d.pool(db)
+	d.pool(db, s.pool)
 	return s, nil
 }
 

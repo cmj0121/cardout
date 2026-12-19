@@ -4,6 +4,7 @@ package apptest
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"reflect"
 	"time"
@@ -248,6 +249,10 @@ func (f FakeStore) SignOut(context.Context, string, bool) error { return f.Err }
 func (f FakeStore) Ready(context.Context) error { return f.Err }
 
 func (f FakeStore) Close() error { return f.Err }
+
+func (f FakeStore) Stats() sql.DBStats { return sql.DBStats{} }
+
+func (f FakeStore) TableRows(context.Context) (map[string]int64, error) { return nil, f.Err }
 
 func (f FakeStore) CreateRepo(context.Context, core.NewRepo) (core.Repo, error) {
 	return core.Repo{Hash: RepoA}, f.Err

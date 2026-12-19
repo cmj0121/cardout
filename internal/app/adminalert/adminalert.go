@@ -80,6 +80,16 @@ type Config struct {
 	TelegramAPI   string // the Bot API's base; "" = https://api.telegram.org
 }
 
+// Option sets up a Notifier as it is built.
+type Option func(*Notifier)
+
+// OnFailure makes the Notifier call fn with the channel's name, ChannelSlack or ChannelTelegram,
+// each time it gives a message up on that channel: refused, or still failing after the last
+// try. The metrics count it.
+func OnFailure(fn func(channel string)) Option {
+	return func(n *Notifier) { n.failed = fn }
+}
+
 // Result is one channel's answer to Test.
 type Result struct {
 	Channel string `json:"channel"`
@@ -111,6 +121,7 @@ type Notifier struct {
 	server   string
 	channels []channel
 	logger   zerolog.Logger
+	failed   func(channel string) // see OnFailure; never nil
 	t        timing
 	ctx      context.Context // the sends'; cancelled once Close gives up
 	cancel   context.CancelFunc
@@ -156,11 +167,11 @@ func (p *pending) add(items []string, limit int) {
 }
 
 // New starts the sender for cfg's channels; nil when none is set.
-func New(cfg Config, logger zerolog.Logger) *Notifier {
-	return newNotifier(cfg, logger, defaultTiming)
+func New(cfg Config, logger zerolog.Logger, opts ...Option) *Notifier {
+	return newNotifier(cfg, logger, defaultTiming, opts...)
 }
 
-func newNotifier(cfg Config, logger zerolog.Logger, t timing) *Notifier {
+func newNotifier(cfg Config, logger zerolog.Logger, t timing, opts ...Option) *Notifier {
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var chs []channel
 	if cfg.SlackWebhook != "" {
@@ -178,8 +189,11 @@ func newNotifier(cfg Config, logger zerolog.Logger, t timing) *Notifier {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	n := &Notifier{
-		server: cfg.Server, channels: chs, logger: logger.With().Str("component", "adminalert").Logger(), t: t,
+		server: cfg.Server, channels: chs, logger: logger.With().Str("component", "adminalert").Logger(), failed: func(string) {}, t: t,
 		ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}),
+	}
+	for _, opt := range opts {
+		opt(n)
 	}
 	safego.Go(n.logger, "admin alerts", n.run)
 	return n
@@ -369,6 +383,7 @@ func (n *Notifier) post(ch channel, kind Kind, text string) {
 		}
 		if !retry {
 			ev.Msg("admin alert not sent")
+			n.failed(ch.name())
 			return
 		}
 		ev.Dur("retry_in", wait).Msg("admin alert failed; retrying")

@@ -20,6 +20,7 @@ import (
 	"github.com/cmj0121/cardout/internal/store"
 	"github.com/cmj0121/cardout/internal/store/sqlstore"
 	"github.com/cmj0121/cardout/internal/ui/auth"
+	"github.com/cmj0121/cardout/internal/ui/ops"
 	"github.com/cmj0121/cardout/internal/ui/server"
 	"github.com/cmj0121/cardout/web"
 )
@@ -103,6 +104,8 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
+	counters := ops.NewCounters()
+	opts = append(opts, server.WithCounters(counters))
 	review, err := repoReview(logger, service)
 	if err != nil {
 		return err
@@ -141,7 +144,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
-	ghAPI := gitsrc.NewGitHubAPI(nil, api, logger)
+	ghAPI := gitsrc.NewGitHubAPI(nil, api, logger, countGitHub(counters))
 	opts = append(opts, server.WithWorkspaces(perUser), server.WithWorkerShare(share),
 		server.WithGitHubAPI(ghAPI), server.WithRateLimits(limits))
 	app, err := githubAppConfig(logger)
@@ -149,7 +152,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		return err
 	}
 	if app != nil {
-		ghApp := gitsrc.NewApp(nil, api, app.id, app.key, logger)
+		ghApp := gitsrc.NewApp(nil, api, app.id, app.key, logger, countGitHub(counters))
 		opts = append(opts, server.WithGitHubApp(ghApp, app.webhookSecret))
 		if authCfg != nil {
 			verified, err := checkAppClientID(ghApp, app.id, authCfg.ClientID, logger)
@@ -203,7 +206,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
-	opts = append(opts, server.WithReader(gitsrc.New(c.DataDir, nil, api, private, logger)))
+	opts = append(opts, server.WithReader(gitsrc.New(c.DataDir, nil, api, private, logger, countGitHub(counters))))
 	ctx := lc.drain
 	cfg, err := dbConfig()
 	if err != nil {
@@ -225,7 +228,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		// Drained last, once the store is closed and the leader lock released, so the next leader
 		// need not wait for it; nothing queues an alert by then, as the server and the store's
 		// read-only hook have stopped.
-		alerts = adminalert.New(*alertCfg, logger)
+		alerts = adminalert.New(*alertCfg, logger, countAlerts(counters))
 		defer drainAlerts(alerts)
 	}
 	logger.Info().Str("driver", cfg.Driver).Msg("waiting for the leader lock")

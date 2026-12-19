@@ -19,6 +19,58 @@ const maxBody = 8 << 20
 
 var linkNext = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 
+// The classes of a failed GitHub API call, the only values an Observer's APIError is given.
+const (
+	ClassRateLimited  = "rate_limited" // 429, or a 403 that names a rate limit
+	ClassUnauthorized = "unauthorized" // 401 or 403
+	ClassNotFound     = "not_found"    // 404 or 410, where the call needs what it names
+	ClassServer       = "server"       // 5xx
+	ClassNetwork      = "network"      // no answer, or one that could not be read
+	ClassOther        = "other"        // any other status, or an answer over maxBody
+)
+
+// Observer hears of the GitHub client's failed calls, for the metrics; a nil func hears nothing.
+type Observer struct {
+	// APIError is called once per request that failed its caller, with its class: GitHub did
+	// not answer, or answered a status the call returns as an error. An answer a read takes
+	// for "absent" (404, 409, 422) is no error, and a call refused during a back-off made no
+	// request.
+	APIError func(class string)
+	// RateLimitPause is called when a rate-limit answer starts a token's back-off.
+	RateLimitPause func()
+}
+
+// Option sets up a GitHub client as it is built.
+type Option func(*github)
+
+// WithObserver makes the client tell o of its failed calls.
+func WithObserver(o Observer) Option {
+	return func(g *github) {
+		if o.APIError != nil {
+			g.obs.APIError = o.APIError
+		}
+		if o.RateLimitPause != nil {
+			g.obs.RateLimitPause = o.RateLimitPause
+		}
+	}
+}
+
+// failed tells the observer of the class of resp, an answer the call returns as an error.
+func (g *github) failed(resp *http.Response) {
+	switch {
+	case rateLimited(resp):
+		g.obs.APIError(ClassRateLimited)
+	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
+		g.obs.APIError(ClassUnauthorized)
+	case resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusGone:
+		g.obs.APIError(ClassNotFound)
+	case resp.StatusCode >= 500:
+		g.obs.APIError(ClassServer)
+	default:
+		g.obs.APIError(ClassOther)
+	}
+}
+
 // newAPIRequest builds a GitHub API request accepting accept, authorised by token when set.
 func newAPIRequest(ctx context.Context, method, u, accept, token string, body io.Reader) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, method, u, body)
@@ -74,6 +126,7 @@ func (g *github) fetch(ctx context.Context, src Source, u, accept string, cache 
 	resp, err := g.hc.Do(req)
 	if err != nil {
 		g.logger.Debug().Err(err).Str("url", u).Msg("github request failed")
+		g.obs.APIError(ClassNetwork)
 		return nil, "", false, readErr(ReasonNetwork)
 	}
 	defer closeBody(resp.Body)
@@ -85,10 +138,12 @@ func (g *github) fetch(ctx context.Context, src Source, u, accept string, cache 
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 		if err != nil {
 			g.logger.Debug().Err(err).Str("url", u).Msg("github response unreadable")
+			g.obs.APIError(ClassNetwork)
 			return nil, "", false, readErr(ReasonNetwork)
 		}
 		if len(body) > maxBody {
 			g.logger.Debug().Str("url", u).Int("limit", maxBody).Msg("github response too large")
+			g.obs.APIError(ClassOther)
 			return nil, "", false, readErr(ReasonTooLarge)
 		}
 		var next string
@@ -105,12 +160,15 @@ func (g *github) fetch(ctx context.Context, src Source, u, accept string, cache 
 		resp.StatusCode == http.StatusConflict:
 		return nil, "", false, nil
 	case rateLimited(resp):
+		g.failed(resp)
 		return nil, "", false, g.limit(resp, src.Token)
 	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
 		g.logger.Debug().Int("status", resp.StatusCode).Str("url", u).Msg("github refused the request")
+		g.failed(resp)
 		return nil, "", false, readErr(ReasonAuth)
 	default:
 		g.logger.Debug().Int("status", resp.StatusCode).Str("url", u).Msg("github request failed")
+		g.failed(resp)
 		return nil, "", false, readErr(ReasonNetwork)
 	}
 }
@@ -131,8 +189,12 @@ func (g *github) limit(resp *http.Response, token string) error {
 			delete(g.backoff, k)
 		}
 	}
+	_, paused := g.backoff[tokenKey(token)]
 	g.backoff[tokenKey(token)] = until
 	g.mu.Unlock()
+	if !paused {
+		g.obs.RateLimitPause()
+	}
 	g.logger.Warn().Int("status", resp.StatusCode).Bool("token", token != "").Time("until", until).
 		Msg("github rate limit: backing off")
 	return &ReadError{Reason: ReasonRateLimited, Until: until}
@@ -173,12 +235,15 @@ func (g *github) send(ctx context.Context, token, method, u string, payload any)
 	resp, err := g.hc.Do(req)
 	if err != nil {
 		g.logger.Debug().Err(err).Str("method", method).Str("url", u).Msg("github request failed")
+		g.obs.APIError(ClassNetwork)
 		return readErr(ReasonNetwork)
 	}
 	closeBody(resp.Body)
-	switch {
-	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
+	}
+	g.failed(resp)
+	switch {
 	case rateLimited(resp):
 		return g.limit(resp, token)
 	case resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusGone:

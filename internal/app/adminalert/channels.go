@@ -33,6 +33,12 @@ type sendError struct {
 
 func (e *sendError) Error() string { return e.reason }
 
+// The channels' names, the only values Channels, a Result and OnFailure name one by.
+const (
+	ChannelSlack    = "slack"
+	ChannelTelegram = "telegram"
+)
+
 type channel interface {
 	name() string
 	send(ctx context.Context, text string) *sendError
@@ -45,7 +51,7 @@ type slack struct {
 	client *http.Client
 }
 
-func (slack) name() string { return "slack" }
+func (slack) name() string { return ChannelSlack }
 
 func (s slack) send(ctx context.Context, text string) *sendError {
 	resp, err := postJSON(ctx, s.client, s.url, map[string]any{"text": slackEscape(text), "mrkdwn": false})
@@ -71,7 +77,7 @@ type telegram struct {
 	client *http.Client
 }
 
-func (telegram) name() string { return "telegram" }
+func (telegram) name() string { return ChannelTelegram }
 
 func (t telegram) send(ctx context.Context, text string) *sendError {
 	resp, err := postJSON(ctx, t.client, t.url, map[string]any{"chat_id": t.chat, "text": text, "link_preview_options": map[string]bool{"is_disabled": true}})

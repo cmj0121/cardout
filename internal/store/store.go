@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"io"
 )
 
@@ -33,6 +34,7 @@ type Store interface {
 	Audit
 	BoardFiles
 	Health
+	Usage
 	io.Closer
 }
 
@@ -40,4 +42,13 @@ type Store interface {
 type Health interface {
 	// Ready reports whether the database answers and its schema is the one this binary embeds.
 	Ready(ctx context.Context) error
+}
+
+// Usage is what the metrics read of the database.
+type Usage interface {
+	// Stats is the state of the connection pool the store's queries run on.
+	Stats() sql.DBStats
+	// TableRows estimates how many rows the tables that only grow hold, by table name:
+	// audit_log and activity. A table it cannot size yet is left out. It never scans a table.
+	TableRows(ctx context.Context) (map[string]int64, error)
 }

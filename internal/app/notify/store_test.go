@@ -19,7 +19,7 @@ import (
 var readOnly = map[string]bool{
 	"ListRepos": true, "PublicRepos": true, "PublicRepo": true, "ListCards": true, "ListCardsPage": true, "Counts": true, "Overview": true,
 	"GetCard": true, "ResolveKey": true, "Ancestors": true, "Tree": true, "GetRules": true, "RulesSources": true, "CheckDefaults": true, "MergeDue": true, "Close": true,
-	"RepoToken": true, "ListReadable": true, "Ready": true, "IssueSyncDue": true, "ListRunReports": true,
+	"RepoToken": true, "ListReadable": true, "Ready": true, "Stats": true, "TableRows": true, "IssueSyncDue": true, "ListRunReports": true,
 	"SignIn": true, "SignInNew": true, "AgentTokenAuth": true, "ListAgentTokens": true, "Session": true, "SessionToken": true, "AccountGrant": true, "SetAccountGrant": true, "OwnerLogin": true,
 	"ListWorkspaces": true, "CheckGitHost": true, "WorkspaceID": true,
 	"MultiWorkspace": true, "MemberOf": true, "ListMembers": true,
