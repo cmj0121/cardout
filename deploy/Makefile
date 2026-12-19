@@ -2,6 +2,9 @@
 
 .PHONY: all clean test cover up down rollback export import backup restore
 
+# CONFIRM reaches compose.sh through the environment, so the shell never parses its value.
+export CONFIRM
+
 all:				# nothing to prepare
 
 clean:				# nothing to remove
@@ -18,7 +21,7 @@ down:				# stop and remove containers, keep data volumes
 	bash compose.sh down
 
 rollback:			# go back to the version before the last make up; CONFIRM=<image> to run it
-	bash compose.sh rollback "$(CONFIRM)"
+	bash compose.sh rollback "$$CONFIRM"
 
 export:				# write the board to FILE
 	bash compose.sh export "$(FILE)"

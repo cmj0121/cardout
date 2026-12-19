@@ -944,6 +944,23 @@ running cardout-green || fail "cardout-green was not started again"
 logged "docker tag" && fail "tagged after an interrupt"
 grep -q "stopped part-way" "$FAKE/out" && fail "an untouched rollback called part-way: $(cat "$FAKE/out")"
 
+# make hands CONFIRM to compose.sh through the environment, from the root Makefile as from
+# deploy's: a quote, $(...) or backticks in it reach compose.sh as typed and run nothing.
+setup rollback-make-confirm-shell proxy cardout-green
+put_record
+cp "$src/Makefile" "$repo/deploy/Makefile"
+cp "$src/../Makefile" "$repo/Makefile"
+# shellcheck disable=SC2016
+typed='x"; touch pwned1; echo "$(touch pwned2)`touch pwned3`'
+for dir in "$repo" "$repo/deploy"; do
+	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" \
+		make -C "$dir" rollback "CONFIRM=${typed//\$/\$\$}" >"$FAKE/out" 2>&1 && fail "make rollback succeeded in $dir"
+	grep -qxF "make rollback: CONFIRM=$typed is not the previous image; nothing was changed" "$FAKE/out" ||
+		fail "CONFIRM did not arrive as typed from $dir: $(cat "$FAKE/out")"
+	[ -z "$(find "$repo" -name 'pwned*')" ] || fail "CONFIRM ran as shell from $dir: $(find "$repo" -name 'pwned*')"
+	unchanged
+done
+
 # Docker refuses a container with more CPUs than the host has: make up says which setting to
 # lower before it builds. Fractions count, and an unknown CPU count skips the check.
 cpus_case=0
