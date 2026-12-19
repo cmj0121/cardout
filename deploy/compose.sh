@@ -199,6 +199,16 @@ ready_tries() {
 }
 ready_wait=""
 
+# wait_tries prints the larger of $1 probes and the CARDOUT_READY_WAIT probes, for a wait
+# with a fixed floor.
+wait_tries() {
+	if [ "${ready_wait:-0}" -gt "$1" ]; then
+		printf '%s' "$ready_wait"
+	else
+		printf '%s' "$1"
+	fi
+}
+
 # Work an interrupted or failed run must undo: a temp file to remove, a color to drop,
 # the schema version to migrate back to, a stopped container to start again and the color
 # it is, whose /readyz is then awaited; and the image a make rollback that has begun to
@@ -242,7 +252,7 @@ on_exit() {
 			rc=1
 		fi
 	elif [ -n "$cleanup_old" ]; then
-		if wait_exec "$cleanup_old" 8080 /readyz '"status":"ready"' 120; then
+		if wait_exec "$cleanup_old" 8080 /readyz '"status":"ready"' "$(wait_tries 120)"; then
 			echo "make up: rollback: the previous version ($cleanup_old) is ready again" >&2
 		else
 			echo "make up: rollback: the previous version ($cleanup_old) did not become ready; see Rollback in docs/modes.md" >&2
@@ -497,7 +507,7 @@ switch_to() {
 		echo "make up: $new did not start" >&2
 		exit 1
 	fi
-	if ! wait_exec "$new" 8081 /healthz '"status":"ok"' 60; then
+	if ! wait_exec "$new" 8081 /healthz '"status":"ok"' "$(wait_tries 60)"; then
 		fail_health "$new"
 	fi
 	cleanup_drop=$new

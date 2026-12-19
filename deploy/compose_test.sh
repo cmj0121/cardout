@@ -938,6 +938,29 @@ running cardout-green || fail "cardout-green was not started again"
 logged "docker tag" && fail "tagged after an interrupt"
 grep -q "stopped part-way" "$FAKE/out" && fail "an untouched rollback called part-way: $(cat "$FAKE/out")"
 
+# The fixed waits grow with CARDOUT_READY_WAIT, and never shrink below their own length: the
+# new color's /healthz, and the previous version coming back after a failed switch.
+health_probe="exec -T cardout-green wget -qO- http://127.0.0.1:8081/healthz"
+back_probe="exec -T cardout-blue wget -qO- http://127.0.0.1:8080/readyz"
+while read -r wait health back; do
+	setup "health-wait-$wait" proxy cardout-blue
+	touch "$FAKE/health-fail/cardout-green"
+	run_up CARDOUT_READY_WAIT="$wait" && fail "make up succeeded"
+	[ "$(grep -c "$health_probe" "$FAKE/log")" = "$health" ] ||
+		fail "want $health /healthz probes, got $(grep -c "$health_probe" "$FAKE/log")"
+
+	setup "back-wait-$wait" proxy cardout-blue
+	touch "$FAKE/never-ready/cardout-green" "$FAKE/never-ready/cardout-blue"
+	run_up CARDOUT_READY_WAIT="$wait" && fail "make up succeeded"
+	grep -q "the previous version (cardout-blue) did not become ready" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	[ "$(grep -c "$back_probe" "$FAKE/log")" = "$back" ] ||
+		fail "want $back /readyz probes of the previous version, got $(grep -c "$back_probe" "$FAKE/log")"
+done <<'CASES'
+3 60 120
+40 80 120
+70 140 140
+CASES
+
 setup down proxy cardout-blue
 env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" bash "$repo/deploy/compose.sh" down >/dev/null 2>&1 ||
 	fail "exit $?"
