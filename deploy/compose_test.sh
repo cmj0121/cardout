@@ -28,7 +28,8 @@ cat >"$work/stub/docker" <<'EOF'
 # fails counting them, restore-fail and interrupt-restore stop pg_restore, and restored holds
 # what it read. role-missing is a server without the role, aside names the database set aside,
 # aside-objects holds its objects, and no-db says there is no database cardout. plant names a path
-# that becomes a symlink to the directory elsewhere during a dump. docker-root holds the directory docker info names.
+# that becomes a symlink to the directory elsewhere during a dump, and probe-lock has a dump note
+# in lock-held whether the checkout is locked. docker-root holds the directory docker info names.
 set -u
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
 # interrupt sends TERM to compose.sh, past the command substitution that may run docker.
@@ -142,6 +143,10 @@ exec)
 			[ -e "$FAKE/dump-fail" ] && exit 1
 			[ -e "$FAKE/dump-empty" ] && exit 0
 			[ -e "$FAKE/plant" ] && ln -s "$FAKE/elsewhere" "$(cat "$FAKE/plant")"
+			if [ -e "$FAKE/probe-lock" ]; then
+				exec 8<"$(cat "$FAKE/probe-lock")"
+				perl -MFcntl=:flock -e 'open(my $f, "<&=", 8) or die; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)' || touch "$FAKE/lock-held"
+			fi
 			printf 'PGDMP'
 			;;
 		*"pg_restore --list")
@@ -1697,6 +1702,70 @@ run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" && fail "make up succee
 rm "$FAKE/dump-fail"
 run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" || fail "exit $?: $(cat "$FAKE/out")"
 [ "$(ls -A "$FAKE/snaps" | grep -vE "^$dump_name\$" | LC_ALL=C sort | xargs)" = "$kept" ] || fail "left: $(ls -A "$FAKE/snaps")"
+
+# One lock keeps a backup and make up, rollback or restore apart. hold takes it from outside, as a
+# running command does.
+hold() {
+	# shellcheck disable=SC2016
+	perl -MFcntl=:flock -e 'open(my $d, "<&=", 0) or die; flock($d, LOCK_EX) or die; open(my $f, ">", $ARGV[0]); close $f; sleep 600' \
+		"$FAKE/held" <"$repo" &
+	holder=$!
+	disown "$holder" # no word from bash when it is killed
+	while [ ! -e "$FAKE/held" ]; do
+		kill -0 "$holder" 2>/dev/null || { fail "the lock was not taken"; return; }
+		/bin/sleep 0.05
+	done
+}
+# release kills the holder outright, so a lock that outlived it would show.
+release() {
+	while kill -9 "$holder" 2>/dev/null; do /bin/sleep 0.05; done
+}
+for what in up rollback restore put-back; do
+	setup "lock-$what" postgres proxy cardout-blue
+	put_record
+	echo PGDMP-archive >"$FAKE/in.dump"
+	case "$what" in
+	rollback) arg=cardout:abc1234 ;;
+	restore) arg="$FAKE/in.dump" ;;
+	*) arg=cardout_aside_20260101_000000 ;;
+	esac
+	hold
+	run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" "$what" "$arg" && fail "$what ran beside a backup"
+	grep -q "$what: a backup is running" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	run_cmd down || fail "make down waits for the lock: $(cat "$FAKE/out")"
+	release
+	run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" "$what" "$arg" || true
+	grep -q "a backup is running" "$FAKE/out" && fail "the lock outlived its holder"
+done
+
+# A backup waits, first in vain and then until the holder is gone, and locks for its dump; the
+# scheduled job, which runs it, does not lock itself out.
+setup lock-backup postgres proxy cardout-blue
+mkdir -p "$FAKE/backup" "$FAKE/bin"
+hold
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/a.dump" && fail "a backup ran beside make up"
+[ "$(grep -c "waiting for a running make up" "$FAKE/out")" = 1 ] && grep -q "make backup: a backup is running, or another make up" "$FAKE/out" ||
+	fail "no message: $(cat "$FAKE/out")"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+printf '#!/bin/sh\nkill -9 %s 2>/dev/null\nexit 0\n' "$holder" >"$FAKE/bin/sleep"
+chmod +x "$FAKE/bin/sleep"
+echo "$repo" >"$FAKE/probe-lock"
+run_env "${pg_app[@]}" PATH="$FAKE/bin:$work/stub:/usr/bin:/bin" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/a.dump" ||
+	fail "exit $?: $(cat "$FAKE/out")"
+release
+[ -e "$FAKE/backup/a.dump" ] || fail "no backup after the wait"
+[ -e "$FAKE/lock-held" ] || fail "the dump ran without the lock"
+
+# Where nothing can lock, make up says so and goes on.
+setup lock-unavailable proxy cardout-blue
+mkdir -p "$FAKE/bin"
+for tool in flock perl; do
+	printf '#!/bin/sh\nexit 2\n' >"$FAKE/bin/$tool"
+	chmod +x "$FAKE/bin/$tool"
+done
+run_up PATH="$FAKE/bin:$work/stub:/usr/bin:/bin" || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "make up: warning: could not lock" "$FAKE/out" || fail "no warning: $(cat "$FAKE/out")"
 
 echo PGDMP-archive >"$work/in.dump"
 for what in backup restore; do

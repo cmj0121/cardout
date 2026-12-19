@@ -30,6 +30,48 @@ if ! command -v curl >/dev/null 2>&1; then
 	exit 1
 fi
 
+# try_lock takes the lock on descriptor 9, and fails with 1 when another process holds it and
+# with another status when it cannot lock here. macOS has perl but no flock.
+try_lock() {
+	if command -v flock >/dev/null 2>&1; then
+		flock -n 9
+	else
+		perl -MFcntl=:flock -MErrno=EWOULDBLOCK -e \
+			'open(my $f, "<&=", 9) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit($! == EWOULDBLOCK ? 1 : 2)'
+	fi 2>/dev/null
+}
+
+# take_lock keeps a backup and make up, rollback, restore or put-back from running together: the
+# dump holds locks that a migration would wait for with CardOut stopped. $1 is the command, for
+# the message, and $2 how many times to ask again, 5 seconds apart, while another holds it. The
+# lock is the kernel's, on the open repository root: it leaves no file, and ends with this
+# process and the docker commands it started, however they end.
+take_lock() {
+	local tries=${2:-0} rc
+	exec 9<.
+	while :; do
+		rc=0
+		try_lock || rc=$?
+		case "$rc" in
+		0) return 0 ;;
+		1) ;;
+		*)
+			echo "$1: warning: could not lock $PWD, so a backup running at the same time is not noticed" >&2
+			return 0
+			;;
+		esac
+		if [ "$tries" -le 0 ]; then
+			echo "$1: a backup is running, or another make up, rollback or restore; nothing was changed, run this again once it is done" >&2
+			exit 1
+		fi
+		if [ "$tries" -eq "${2:-0}" ]; then
+			echo "$1: waiting for a running make up, rollback, restore or backup to finish" >&2
+		fi
+		tries=$((tries - 1))
+		sleep 5
+	done
+}
+
 host_port() {
 	local port
 	port=$(env_file_value CARDOUT_HOST_PORT)
@@ -921,6 +963,7 @@ write_record() {
 }
 
 cmd_up() {
+	take_lock "make up"
 	check_pg_password up
 	check_pg_role up
 	check_pg_name
@@ -1058,6 +1101,9 @@ rollback_restore() {
 # starts it as blue. Rows written since the switch stay.
 cmd_rollback() {
 	local confirm=$1 file current_image current_schema previous_image previous_schema
+	if [ -n "$confirm" ]; then # without it this only prints the plan
+		take_lock "make rollback"
+	fi
 	file=$(record_file)
 	if [ ! -f "$file" ]; then
 		echo "make rollback: there is no rollback record at $file; make up writes it" >&2
@@ -1241,6 +1287,7 @@ cmd_backup() {
 		echo "make backup: $dir is writable by other users, so no backup was written there; chmod go-w it, or name a FILE in another directory" >&2
 		exit 1
 	fi
+	take_lock "make backup" 180
 	local tmp
 	tmp=$(new_tmp "$dir")
 	cleanup_tmp=$tmp
@@ -1412,6 +1459,7 @@ cmd_put_back() {
 		echo "put-back: CARDOUT_DB_DSN does not name the compose PostgreSQL" >&2
 		exit 1
 	fi
+	take_lock put-back
 	if ! running_service postgres; then
 		echo "put-back: PostgreSQL is not running; start it with: deploy/compose.sh dc --profile pg up -d --wait postgres" >&2
 		exit 1
@@ -1459,9 +1507,11 @@ cmd_restore() {
 		# A volume PostgreSQL sets up without CARDOUT_APP_DB_PASSWORD never gets cardout_app.
 		check_pg_password restore
 		check_pg_role restore
+		take_lock "make restore"
 		restore_pg "$file"
 		return
 	fi
+	take_lock "make restore"
 	stop_colors
 	if [ -n "$damaged" ]; then
 		if [ -n "$stop_failed" ]; then
