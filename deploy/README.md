@@ -177,6 +177,7 @@ add the token, and for the board GitHub sign-in, to `/etc/cardout/cardout.env`:
 echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" | sudo tee -a /etc/cardout/cardout.env >/dev/null
 sudo tee -a /etc/cardout/cardout.env >/dev/null <<'ENV'
 CARDOUT_OWNER=<your email, verified on your GitHub account>
+CARDOUT_ADMINS=<your GitHub login>
 CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
 CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
 ENV
@@ -184,8 +185,11 @@ ENV
 
 Register the OAuth App with the callback `https://cards.example.com/auth/github/callback`, on your public URL.
 `CARDOUT_OWNER` is an email, not a login: only the GitHub account that lists it as verified can sign in.
+`CARDOUT_ADMINS` approves new repositories; the server refuses to start without it unless `CARDOUT_REPO_REVIEW=0`.
 The token is optional with GitHub sign-in on: agents then sign in to `/mcp` with OAuth. Without the GitHub variables
-the API and MCP work only with the token, and the board cannot sign in.
+the API and MCP work only with the token, the board cannot sign in, and nobody can approve a repository, so set
+`CARDOUT_REPO_REVIEW=0`. On PostgreSQL, connect as
+[a non-superuser role](../docs/modes.md#a-non-superuser-role).
 
 Then override `ExecStart` with `sudo systemctl edit cardout`:
 

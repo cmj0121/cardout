@@ -51,16 +51,19 @@ CardOut 中的每一項工作都是一張 **card**：一個被追蹤的項目（
 
    ```sh
    git clone https://github.com/cmj0121/cardout.git && cd cardout
+   install -m 600 /dev/null .env
    cat > .env <<EOF
    CARDOUT_MODE=service
    CARDOUT_SECRET=$(openssl rand -hex 32)
    CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
    CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
    CARDOUT_OWNER=<你在 GitHub 上已驗證的 email>
+   CARDOUT_ADMINS=<你的 GitHub login>
    EOF
    ```
 
 3. 啟動它。`make up` 會建置映像檔、啟動 CardOut，等到就緒後才印出看板網址。
+   預設只在 `127.0.0.1` 上發佈（以 `CARDOUT_HOST_BIND` 更改）。
    開啟該網址（未設定 `CARDOUT_PUBLIC_URL` 時為 `http://localhost:8080`）並 **Sign in with GitHub**：
 
    ```sh
@@ -89,7 +92,8 @@ Host 的 8080 port 必須未被占用。`make down` 會停止並移除容器，�
 `make import FILE=board.json ON_CONFLICT=replace` 才會取代那些 repository。若想改在自己的電腦上直接執行執行檔、
 不需登入也不需 token，`make build && bin/cardout serve` 會在 `http://127.0.0.1:8080` 提供看板
 （見[從原始碼建置](docs/build.zh-TW.md)）。`docker run`、PostgreSQL、TLS proxy 與發行，請見
-[Docker](docs/modes.zh-TW.md#docker)。
+[Docker](docs/modes.zh-TW.md#docker)。把伺服器開放給其他人之前，請逐項確認
+[上線 production 前檢查清單](docs/modes.zh-TW.md#上線-production-前檢查清單)。
 
 要在本機執行端到端測試，請安裝 Chrome 或 Chromium（不在常見位置時，以 `CARDOUT_E2E_CHROME` 指定執行檔），再執行
 `make e2e`：它會建置 `cardout`、以 SQLite 啟動真實的 `cardout serve`，並用 headless 瀏覽器操作看板、經 `/mcp` 扮演 agent。

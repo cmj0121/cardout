@@ -173,6 +173,7 @@ sudo userdel cardout
 echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" | sudo tee -a /etc/cardout/cardout.env >/dev/null
 sudo tee -a /etc/cardout/cardout.env >/dev/null <<'ENV'
 CARDOUT_OWNER=<你在 GitHub 帳號上已驗證的 email>
+CARDOUT_ADMINS=<你的 GitHub login>
 CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
 CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
 ENV
@@ -180,8 +181,10 @@ ENV
 
 在公開 URL 上以 callback `https://cards.example.com/auth/github/callback` 註冊 OAuth App。
 `CARDOUT_OWNER` 是 email 而不是 login：只有把它列為已驗證 email 的 GitHub 帳號才能登入。
+`CARDOUT_ADMINS` 負責核准新的儲存庫；沒有它時伺服器拒絕啟動，除非設定 `CARDOUT_REPO_REVIEW=0`。
 開啟 GitHub 登入時 token 可省略：agent 會以 OAuth 登入 `/mcp`。沒有 GitHub 變數時，API 與 MCP 只能憑 token 使用，
-且看板無法登入。
+看板無法登入，也沒有人能核准儲存庫，所以請設定 `CARDOUT_REPO_REVIEW=0`。使用 PostgreSQL 時，請以
+[非 superuser 的 role](../docs/modes.zh-TW.md#非-superuser-的-role) 連線。
 
 接著以 `sudo systemctl edit cardout` 覆寫 `ExecStart`：
 

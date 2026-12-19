@@ -50,16 +50,19 @@ the `.env` below puts it in service mode.
 
    ```sh
    git clone https://github.com/cmj0121/cardout.git && cd cardout
+   install -m 600 /dev/null .env
    cat > .env <<EOF
    CARDOUT_MODE=service
    CARDOUT_SECRET=$(openssl rand -hex 32)
    CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
    CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
    CARDOUT_OWNER=<your email, verified on GitHub>
+   CARDOUT_ADMINS=<your GitHub login>
    EOF
    ```
 
 3. Start it. `make up` builds the image, starts CardOut and waits until it is ready, then prints the board URL.
+   The port is published on `127.0.0.1` only (`CARDOUT_HOST_BIND` changes that).
    Open that URL (`http://localhost:8080` unless `CARDOUT_PUBLIC_URL` is set) and **Sign in with GitHub**:
 
    ```sh
@@ -88,7 +91,8 @@ or secrets, and `make import FILE=board.json` loads that file. Import refuses wh
 `make import FILE=board.json ON_CONFLICT=replace` replaces those repositories. To run the binary on your own machine
 instead, with no sign-in or token, `make build && bin/cardout serve` serves the board on `http://127.0.0.1:8080`
 (see [Build from source](docs/build.md)). [Docker](docs/modes.md#docker) covers `docker run`, PostgreSQL, a TLS proxy
-and releases.
+and releases. Before you open a server to others, go through the
+[Production checklist](docs/modes.md#production-checklist).
 
 To run the end-to-end tests on your machine, install Chrome or Chromium (set `CARDOUT_E2E_CHROME` to its executable
 when it is not in a usual place) and run `make e2e`: it builds `cardout`, starts a real `cardout serve` on SQLite and

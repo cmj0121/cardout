@@ -71,6 +71,7 @@ address. With GitHub sign-in on, agents such as Claude Code sign in with OAuth (
 
 ```sh
 echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env   # optional with GitHub sign-in on
+echo "CARDOUT_ADMINS=<your GitHub login>" >> .env       # or CARDOUT_REPO_REVIEW=0, without sign-in
 cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
   --trusted-proxy 127.0.0.1/32
 ```
@@ -253,12 +254,11 @@ its [workspaces](#workspaces):
   admits it as the owner when one of them equals `CARDOUT_OWNER`, compared case-insensitively, and is verified. The
   owner always owns the `default` workspace, and their sign-in lists them among its members.
 - Any other account signs in when it is a member of at least one workspace, when it may create one (PostgreSQL,
-  and `CARDOUT_WORKSPACES_PER_USER` above `0`), or when it is listed in `CARDOUT_ADMINS` (see
+  and `CARDOUT_WORKSPACES_PER_USER` above its service-mode default of `0`), or when it is listed in `CARDOUT_ADMINS` (see
   [CardOut admins](#cardout-admins)); else it gets
   `403 forbidden: this account is not a member of any workspace on this server`, before any token or session is
   stored. This is checked again on every request, so removing a member from their last workspace signs them out.
-  On SQLite, or with `CARDOUT_WORKSPACES_PER_USER=0`, a server whose owner added no members signs in only its owner,
-  as before.
+  By default, a server whose owner added no members signs in only its owner and the listed admins.
 - Signing in starts only on the callback's origin. Behind a TLS proxy the server sees plain HTTP, so it believes
   the origin is `https` only when a [trusted proxy](#behind-a-tls-proxy) sends `X-Forwarded-Proto: https`. An
   `https` public URL with sign-in on and no `--trusted-proxy` therefore stops the server at start; for a proxy on
@@ -1095,12 +1095,15 @@ that never creates a second workspace keeps working as it did for its one owner 
 1. Run service mode with [GitHub sign-in](#sign-in-in-service-mode) on PostgreSQL (see [Storage](#storage)), under a
    role that owns its tables and is no superuser, so row-level security applies (see
    [A non-superuser role](#a-non-superuser-role) and the [Production checklist](#production-checklist)).
-2. Decide who may create workspaces: `CARDOUT_WORKSPACES_PER_USER` (default `3`). While it is above `0`, any GitHub
-   account may sign in to create one, on the `free` plan; set it to `0` to admit only the owner and members you add.
-   Add a self-hosted git host to `CARDOUT_GIT_HOSTS` first, and name the CardOut admins in `CARDOUT_ADMINS` (see
-   [Workspaces](#workspaces) and [Plans and rate limits](#plans-and-rate-limits)).
-3. A signed-in account creates a workspace from the board's workspace switcher, or with `POST /api/v1/workspaces`
-   (see [API](api.md#workspaces)), and owns it. A CardOut admin moves it to a larger plan when it needs one.
+2. Name the CardOut admins in `CARDOUT_ADMINS`, and decide who may create workspaces with
+   `CARDOUT_WORKSPACES_PER_USER`. At `0`, the default in service mode, only the listed admins may, and only the owner,
+   the admins and the members you add may sign in. Above `0`, any GitHub account may sign in to create one, on the
+   `free` plan. Add a self-hosted git host to `CARDOUT_GIT_HOSTS` first (see [Workspaces](#workspaces) and
+   [Plans and rate limits](#plans-and-rate-limits)).
+3. A signed-in account creates a workspace with `POST /api/v1/workspaces` (see [API](api.md#workspaces)), and owns it;
+   the board has no control for it. A CardOut admin moves it to a larger plan when it needs one. Its new repositories
+   wait for a CardOut admin unless `CARDOUT_REPO_REVIEW=0` (see
+   [Reviewing new repositories](#reviewing-new-repositories)).
 4. Its owners and admins register repositories, add members by GitHub login in **Repo setup → Members**, and give
    members and viewers repositories in **Repo setup → Access** (see [Web board](board.md)). With a GitHub App
    configured, they link its installation in **Repo setup → Members → GitHub App**, so the workspace reads its
@@ -1117,8 +1120,8 @@ that never creates a second workspace keeps working as it did for its one owner 
 ### Upgrading from a single-owner server
 
 Upgrade as for any release (see [Storage](#storage)): back up the database, stop the old server, start the new
-binary or image; `cardout serve` runs the migrations up to the current table version on start. Nothing has to be
-moved or set by hand, and the board works as before while `default` is the only workspace:
+binary or image; `cardout serve` runs the migrations up to the current table version on start. The board works as before
+while `default` is the only workspace:
 
 - Every repository and card moves into the `default` workspace. Card keys, repository hashes, branches, commit
   trailers and pull requests stay as they were, and so does the merge check.
@@ -1160,7 +1163,8 @@ environment or `.env` like the others:
 
 | Setting                       | Value                                                                               |
 | ----------------------------- | ----------------------------------------------------------------------------------- |
-| `CARDOUT_WORKSPACES_PER_USER` | How many workspaces one account may own; default `3`. `0` turns creating them off.  |
+| `CARDOUT_WORKSPACES_PER_USER` | How many workspaces one account may own; default `0` in service mode, `3`           |
+|                               | elsewhere. `0` leaves creating them to the logins listed in `CARDOUT_ADMINS`.       |
 | `CARDOUT_GIT_HOSTS`           | Comma-separated hosts a repository URL may name once workspaces are shared; default |
 |                               | `github.com`.                                                                       |
 
@@ -1241,7 +1245,8 @@ Each setting is read from the environment or `.env`:
 | Setting                        | Value                                                                          |
 | ------------------------------ | ------------------------------------------------------------------------------ |
 | `CARDOUT_ADMINS`               | Comma-separated GitHub logins of the [CardOut admins](#cardout-admins); unset, |
-|                                | the server's owner in service mode and nobody in local mode.                   |
+|                                | the server's owner in service mode and nobody in local mode. Service mode      |
+|                                | needs it while new repositories are reviewed, the default there.               |
 | `CARDOUT_GRACE_DAYS`           | Days a workspace over its plan stays writable before it turns read only;       |
 |                                | default `14`, `0` for none.                                                    |
 | `CARDOUT_RATE_LIMIT_TOKEN`     | Requests per minute of one credential (agent token, bearer token or session's  |
@@ -1269,7 +1274,8 @@ repositories and workspaces, which they read, whose users they deactivate and wh
 GitHub logins in `CARDOUT_ADMINS`, or the server's owner while that
 is unset; with it set, the owner is an admin only when listed.
 
-In service mode a listed admin may always sign in, as a member of no workspace too. Being an admin gives no access to
+In service mode a listed admin may always sign in, as a member of no workspace too, and may create workspaces while
+`CARDOUT_WORKSPACES_PER_USER` is `0`; the owner may then only when listed. Being an admin gives no access to
 a workspace: its repositories and cards stay its members'.
 
 A login can be renamed and then taken by someone else, so each listed login is pinned to one GitHub user id, kept in
@@ -1315,9 +1321,22 @@ Version 40 adds the users and the pinned ids, and lists everyone with an account
 
 #### Reviewing new repositories
 
-`CARDOUT_REPO_REVIEW=1` makes each new repository wait for a CardOut admin's approval before the server works with
-it. It is read from the environment or `.env`, in service mode only: elsewhere it is off, with a warning, as there is
-no admin panel to approve from. Unset or `0` is off, the default, and any other value stops the server at start.
+In service mode each new repository waits for a CardOut admin's approval before the server works with it.
+`CARDOUT_REPO_REVIEW`, read from the environment or `.env`, is `1` there unless you set it to `0`; any other value stops
+the server at start. Outside service mode the review is off, and a `1` logs a warning, as there is no admin panel to
+approve from.
+
+Someone must be able to approve, so with the review on and `CARDOUT_ADMINS` empty the server does not start, and
+`make up` stops before it builds:
+
+```text
+repository review is on but CARDOUT_ADMINS is empty: no one could approve a repository; set CARDOUT_ADMINS=<login> or CARDOUT_REPO_REVIEW=0
+```
+
+An admin approves after signing in with GitHub. A server with only `CARDOUT_TOKEN` and no GitHub sign-in starts with a
+warning, but nobody can approve there: set `CARDOUT_REPO_REVIEW=0`.
+
+At start the server logs both settings as `registration: …`, with `workspaces_per_user`, `repo_review` and `admins`.
 
 Every repository has one of three states, its `review`:
 
@@ -1681,10 +1700,12 @@ docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data cardout:dev \
   serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
 ```
 
-In service mode, pass the token from the host's environment:
+In service mode, pass the token from the host's environment. Without GitHub sign-in no admin can approve a
+repository, so turn the [review](#reviewing-new-repositories) off:
 
 ```sh
-docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data -e CARDOUT_TOKEN cardout:dev \
+docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data -e CARDOUT_TOKEN -e CARDOUT_REPO_REVIEW=0 \
+  cardout:dev \
   serve --mode service --listen 0.0.0.0:8080 --public-url http://localhost:8080
 curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://localhost:8080/api/v1/repos
 ```
@@ -1822,7 +1843,11 @@ CARDOUT_SECRET=<64 hex characters>
 CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
 CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
 CARDOUT_OWNER=<your email, verified on GitHub>
+CARDOUT_ADMINS=<your GitHub login>
 ```
+
+`CARDOUT_ADMINS`, or `CARDOUT_REPO_REVIEW=0`, is required (see
+[Reviewing new repositories](#reviewing-new-repositories)).
 
 Behind a TLS proxy, `CARDOUT_TRUSTED_PROXY` takes the comma-separated ranges the proxy connects from, such as the
 Docker network's; compose cannot add `--trusted-proxy` only when it is set, so the server reads the variable in

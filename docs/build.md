@@ -82,7 +82,8 @@ A plain `go build` skips the version injection and reports `dev (unknown)`.
 
 `make up` builds and starts CardOut in Docker, or switches to that new build when one is already running, and
 prints the board URL once `/readyz` passes. `make down` stops and removes the containers and keeps the data
-volumes. `make export FILE=board.json` and `make import FILE=board.json` copy the board.
+volumes. `make rollback` goes back to the version before the last `make up`, and `make backup` and `make restore` copy
+the whole database. `make export FILE=board.json` and `make import FILE=board.json` copy the board.
 `ON_CONFLICT=replace` replaces a repository that is already on the server. See [Docker](modes.md#docker).
 
 `cardout serve` takes a leader lock before it opens the database, so two processes never write one file. SQLite
@@ -272,7 +273,8 @@ CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
 Outside service mode, sign-in is identity, not access control: reads, scripts that send no `Origin` header and the
 agent tools stay open to the local machine, and a `--listen` that is not loopback skips sign-in with a warning. In
 service mode it lets in only the GitHub account with the email `CARDOUT_OWNER` verified, and the callback is on the
-public URL. Sign-in asks for the `repo`, `read:user` and `user:email` scopes. See
+public URL. Sign-in asks for the `repo`, `read:user` and `user:email` scopes (`CARDOUT_GITHUB_SCOPE=public_repo`
+narrows the first). See
 [GitHub sign-in](modes.md#github-sign-in) for the app, the `repo` scope and how to forget or revoke the token.
 
 ## Beyond loopback
@@ -281,7 +283,8 @@ public URL. Sign-in asks for the `repo`, `read:user` and `user:email` scopes. Se
 `/healthz`, `/readyz`, `/robots.txt`, `/sitemap.xml`, `/sitemap.txt` and `/w/<slug>/r/<HASH>`, the entry pages
 of repositories whose `.cardout.yaml` sets `seo.visibility: public` (the old `/r/<HASH>` redirects there). There
 is no TLS built in; a proxy in front must set `Host` to the public host and add a forwarding header such as
-`X-Forwarded-For`. See [Public mode](modes.md#public-mode) before you use it.
+`X-Forwarded-For`. With a public URL that is not loopback, this machine is limited to those paths too, unless
+`CARDOUT_LOCAL_OWNER=1`. See [Public mode](modes.md#public-mode) before you use it.
 
 [Service mode](modes.md#service-mode) puts CardOut on a server for its one owner. The board, the API and the agent
 tools answer any machine that sends the bearer token `CARDOUT_TOKEN` or holds a GitHub sign-in of the account that
@@ -290,6 +293,7 @@ everything else answers `401` or `404`, loopback included:
 
 ```sh
 echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env
+echo "CARDOUT_REPO_REVIEW=0" >> .env   # or CARDOUT_ADMINS=<login> with GitHub sign-in
 cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
   --trusted-proxy 127.0.0.1/32   # behind a TLS proxy on the same host
 ```

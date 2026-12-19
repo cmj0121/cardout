@@ -266,7 +266,7 @@ merge checker 最後一次讀取的時間，`nextCheckAt` 是該時間加上規�
 為 `none`，儲存庫不帶 token 讀取，且這個連結可以被取代。`review` 表示 CardOut 管理員是否已核准這個儲存庫：`pending`、
 `approved` 或 `rejected`；從未審核過的儲存庫為 `approved`。
 
-在審核新儲存庫的伺服器上（`CARDOUT_REPO_REVIEW=1`，見[審核新的儲存庫](modes.zh-TW.md#審核新的儲存庫)），`POST /repos`
+在審核新儲存庫的伺服器上（`CARDOUT_REPO_REVIEW=1`，service 模式的預設值，見[審核新的儲存庫](modes.zh-TW.md#審核新的儲存庫)），`POST /repos`
 回 `201`，`review` 為 `pending`、`readStatus` 為 `unknown`：儲存庫未經讀取就儲存，所以伺服器讀不到的 URL 要到核准之後
 才看得出來。帶 CardOut 管理員的看板 session 或伺服器自己的 bearer token 的 request 不必審核；帶 agent token 的一律要。
 為儲存庫加上第一個 `url` 的 `PATCH /repos/:hash` 也以同樣方式回傳 `pending`。`pending` 或 `rejected` 的儲存庫是關閉的：
@@ -324,7 +324,8 @@ Workspace 收納儲存庫；每台伺服器都有 `default`，未指定 workspac
 每個人都是 `default` 的 owner，在 service 模式下則只有它的成員與擁有者看得到它（見[成員](#成員)）。
 `slug` 為 3 到 40 個 `a-z`、`0-9` 與 `-`，以字母開頭、全站唯一且不可更改；`name` 預設為 slug。建立需要
 GitHub 登入（沒有時回 `forbidden`）；slug 不合法回 `invalid`、已被使用回 `conflict`；呼叫者已擁有
-`CARDOUT_WORKSPACES_PER_USER` 個或該值為 `0` 時回 `quota_exceeded`（409）；在 SQLite 上回 `conflict`：多個 workspace
+`CARDOUT_WORKSPACES_PER_USER` 個，或該值為 `0`（service 模式的預設值）時回 `quota_exceeded`（409），但列在
+`CARDOUT_ADMINS` 中的 login 在 `0` 時仍可建立；在 SQLite 上回 `conflict`：多個 workspace
 需要 PostgreSQL（見 [Workspace](modes.zh-TW.md#workspace)）。`DELETE /w/:slug` 需要等於 slug 的 `confirm`，放在 body
 （`{"confirm": "acme"}`）或 query（`?confirm=acme`）；它在同一個交易中移除該 workspace 的儲存庫及其 card、活動紀錄、
 規則與執行報告，其他 workspace 不受影響。呼叫者不屬於該 workspace 時回 `not_found`，非 owner 或不是看板上的人回

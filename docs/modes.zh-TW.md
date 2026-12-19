@@ -65,6 +65,7 @@ Service 模式把 CardOut 放到伺服器上，供擁有者（owner），以及�
 
 ```sh
 echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env   # 開啟 GitHub 登入時可省略
+echo "CARDOUT_ADMINS=<你的 GitHub login>" >> .env        # 沒有登入時改為 CARDOUT_REPO_REVIEW=0
 cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
   --trusted-proxy 127.0.0.1/32
 ```
@@ -233,10 +234,10 @@ Service 模式下的 [GitHub 登入](#github-登入)在公開 origin 上進行�
   已驗證的 email 則不行。Callback 會向 GitHub 讀取該帳號的 email，其中一個等於 `CARDOUT_OWNER`
   （比對時不分大小寫）且已驗證時，以擁有者身分准許登入。擁有者永遠是 `default` workspace 的 owner，登入時會把他列入成員。
 - 其他帳號只要至少屬於一個 workspace、可以自行建立 workspace（PostgreSQL，且 `CARDOUT_WORKSPACES_PER_USER` 大於
-  `0`），或列在 `CARDOUT_ADMINS` 中（見 [CardOut 管理員](#cardout-管理員)）就能登入；否則得到
+  service 模式的預設值 `0`），或列在 `CARDOUT_ADMINS` 中（見 [CardOut 管理員](#cardout-管理員)）就能登入；否則得到
   `403 forbidden: this account is not a member of any workspace on this server`，此時尚未儲存任何 token 或 session。
-  每個請求都會重新檢查，因此把成員從他最後一個 workspace 移除，他就會被登出。在 SQLite 上，或
-  `CARDOUT_WORKSPACES_PER_USER=0` 時，擁有者沒有加入任何成員的伺服器仍然只讓擁有者登入，與先前相同。
+  每個請求都會重新檢查，因此把成員從他最後一個 workspace 移除，他就會被登出。預設情況下，
+  擁有者沒有加入任何成員的伺服器只讓擁有者與列出的管理員登入。
 - 登入只會在 callback 的 origin 上開始。在 TLS proxy 後方，伺服器看到的是純 HTTP，因此只有在
   [受信任的 proxy](#在-tls-proxy-後方) 送來 `X-Forwarded-Proto: https` 時，它才認定 origin 是 `https`。
   因此公開 URL 為 `https`、開啟登入卻沒有 `--trusted-proxy` 時，伺服器會在啟動時停止；proxy 在同一台 host 上時，
@@ -989,11 +990,13 @@ pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 1. 以 [GitHub 登入](#service-模式下的登入)在 PostgreSQL 上執行 service 模式（見[儲存](#儲存)），並使用擁有自身資料表、
    不是 superuser 的 role，row-level security 才會生效（見[非 superuser 的 role](#非-superuser-的-role) 與
    [上線 production 前檢查清單](#上線-production-前檢查清單)）。
-2. 決定誰可以建立 workspace：`CARDOUT_WORKSPACES_PER_USER`（預設 `3`）。大於 `0` 時，任何 GitHub 帳號都可以登入並建立
-   一個 `free` 方案的 workspace；設為 `0` 則只放行擁有者與你加入的成員。先把自架 git 的 host 加入 `CARDOUT_GIT_HOSTS`，
-   並在 `CARDOUT_ADMINS` 指定 CardOut 管理員（見 [Workspace](#workspace) 與[方案與 rate limit](#方案與-rate-limit)）。
-3. 已登入的帳號從看板的 workspace 切換器，或以 `POST /api/v1/workspaces`（見 [API](api.zh-TW.md#workspace)）建立
-   workspace，並成為它的 owner。需要時由 CardOut 管理員把它換到更大的方案。
+2. 在 `CARDOUT_ADMINS` 指定 CardOut 管理員，並以 `CARDOUT_WORKSPACES_PER_USER` 決定誰可以建立 workspace。為 `0`（service
+   模式的預設值）時，只有列出的管理員可以建立，也只有擁有者、管理員與你加入的成員可以登入。大於 `0` 時，任何 GitHub
+   帳號都可以登入並建立一個 `free` 方案的 workspace。先把自架 git 的 host 加入 `CARDOUT_GIT_HOSTS`（見
+   [Workspace](#workspace) 與[方案與 rate limit](#方案與-rate-limit)）。
+3. 已登入的帳號以 `POST /api/v1/workspaces`（見 [API](api.zh-TW.md#workspace)）建立 workspace，並成為它的 owner；看板沒有
+   這個功能。需要時由 CardOut 管理員把它換到更大的方案。它的新儲存庫會等待 CardOut 管理員，除非設定
+   `CARDOUT_REPO_REVIEW=0`（見[審核新的儲存庫](#審核新的儲存庫)）。
 4. 它的 owner 與 admin 註冊儲存庫，在 **Repo setup → Members** 以 GitHub login 加入成員，並在 **Repo setup → Access**
    把儲存庫授權給 member 與 viewer（見[網頁看板](board.zh-TW.md)）。設定了 GitHub App 時，他們在
    **Repo setup → Members → GitHub App** 連結它的 installation，workspace 便不需任何人的個人 token 就能讀取儲存庫（見
@@ -1007,7 +1010,7 @@ pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 ### 從單一擁有者的伺服器升級
 
 升級方式與任何版本相同（見[儲存](#儲存)）：備份資料庫、停止舊伺服器、啟動新的執行檔或映像檔；`cardout serve` 啟動時
-會把 migration 執行到目前的資料表版本。不需要手動搬移或設定任何東西，只要 `default` 是唯一的 workspace，看板就照舊運作：
+會把 migration 執行到目前的資料表版本。只要 `default` 是唯一的 workspace，看板就照舊運作：
 
 - 每個儲存庫與 card 都移入 `default` workspace。Card key、儲存庫 hash、分支、commit trailer 與 pull request 都維持
   原樣，merge check 也是。
@@ -1044,7 +1047,8 @@ workspace（`#/w/<slug>/board`）。只有 `default` 的伺服器不顯示切換
 
 | 設定                          | 值                                                                      |
 | ----------------------------- | ----------------------------------------------------------------------- |
-| `CARDOUT_WORKSPACES_PER_USER` | 每個帳號最多擁有幾個 workspace，預設 `3`；`0` 關閉建立。                |
+| `CARDOUT_WORKSPACES_PER_USER` | 每個帳號最多擁有幾個 workspace；service 模式預設 `0`，其他模式 `3`。    |
+|                               | `0` 時只有列在 `CARDOUT_ADMINS` 的 login 可以建立。                     |
 | `CARDOUT_GIT_HOSTS`           | 以逗號分隔、workspace 共用時儲存庫 URL 可用的 host；預設 `github.com`。 |
 
 伺服器有多個 workspace 時，以及在 `default` 以外註冊儲存庫時，儲存庫 URL（來自看板、API 或 `repo_register`）必須是
@@ -1114,7 +1118,7 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 | 設定                           | 值                                                                                  |
 | ------------------------------ | ----------------------------------------------------------------------------------- |
 | `CARDOUT_ADMINS`               | 以逗號分隔的 [CardOut 管理員](#cardout-管理員) GitHub login；未設定時，服務模式為   |
-|                                | 伺服器的擁有者，本機模式則沒有管理員。                                              |
+|                                | 伺服器的擁有者，本機模式則沒有管理員。審核新儲存庫時（service 模式預設）必填。      |
 | `CARDOUT_GRACE_DAYS`           | 超出方案的 workspace 在變成唯讀前仍可寫入的天數；預設 `14`，`0` 表示沒有寬限期。    |
 | `CARDOUT_RATE_LIMIT_TOKEN`     | 每個憑證（agent token、bearer token 或 session 的帳號）每分鐘的請求數；預設 `600`。 |
 | `CARDOUT_RATE_LIMIT_WORKSPACE` | service 模式下每個 workspace 每分鐘的請求數；預設 `3000`。                          |
@@ -1134,7 +1138,8 @@ CardOut 管理員照管整個伺服器：它的[方案](#方案與-rate-limit)�
 透過管理員 API 讀取這些資料、停用使用者並[審核新的儲存庫](#審核新的儲存庫)（見 [API](api.zh-TW.md#cardout-管理員)）。管理員是 `CARDOUT_ADMINS` 中的
 GitHub login，未設定時為伺服器的擁有者；設定後，擁有者只有列在其中才是管理員。
 
-在 service 模式下，列出的管理員一律可以登入，不屬於任何 workspace 也行。管理員身分不給予任何 workspace 的存取權：
+在 service 模式下，列出的管理員一律可以登入，不屬於任何 workspace 也行；`CARDOUT_WORKSPACES_PER_USER` 為 `0` 時他們仍可
+建立 workspace，擁有者則只有列在其中才可以。管理員身分不給予任何 workspace 的存取權：
 它的儲存庫與 card 仍只屬於它的成員。
 
 login 可以改名後被他人取走，所以每個列出的 login 會釘選到一個 GitHub user id，存在資料庫中；只有那位使用者是管理員，
@@ -1173,9 +1178,20 @@ workspace，那個 workspace 便暫時沒有可用的 owner；停用前，單一
 
 #### 審核新的儲存庫
 
-`CARDOUT_REPO_REVIEW=1` 讓每個新的儲存庫先等 CardOut 管理員核准，伺服器才會開始處理它。這個設定從環境變數或 `.env`
-讀取，且只在 service 模式生效：其他模式沒有可以核准的管理面板，所以不會生效，並記錄警告。未設定或 `0` 為關閉（預設），
-其他的值會讓伺服器在啟動時停止。
+在 service 模式下，每個新的儲存庫先等 CardOut 管理員核准，伺服器才會開始處理它。`CARDOUT_REPO_REVIEW` 從環境變數或 `.env`
+讀取，在該模式下為 `1`，除非你設為 `0`；其他的值會讓伺服器在啟動時停止。在 service 模式以外審核是關閉的，設為 `1` 會記錄
+警告，因為那裡沒有可以核准的管理面板。
+
+必須有人能核准，所以開啟審核而 `CARDOUT_ADMINS` 為空時伺服器不會啟動，`make up` 也會在建置之前停止：
+
+```text
+repository review is on but CARDOUT_ADMINS is empty: no one could approve a repository; set CARDOUT_ADMINS=<login> or CARDOUT_REPO_REVIEW=0
+```
+
+管理員以 GitHub 登入後才能核准。只有 `CARDOUT_TOKEN`、沒有 GitHub 登入的伺服器會記錄警告後啟動，但沒有人能在那裡核准：請設定
+`CARDOUT_REPO_REVIEW=0`。
+
+伺服器啟動時以 `registration: …` 記錄這兩項設定，欄位為 `workspaces_per_user`、`repo_review` 與 `admins`。
 
 每個儲存庫都有三種狀態之一，也就是它的 `review`：
 
@@ -1495,10 +1511,12 @@ docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data cardout:dev \
   serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
 ```
 
-在 service 模式下，從 host 的環境變數傳入 token：
+在 service 模式下，從 host 的環境變數傳入 token。沒有 GitHub 登入就沒有管理員能核准儲存庫，所以請關閉
+[審核](#審核新的儲存庫)：
 
 ```sh
-docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data -e CARDOUT_TOKEN cardout:dev \
+docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data -e CARDOUT_TOKEN -e CARDOUT_REPO_REVIEW=0 \
+  cardout:dev \
   serve --mode service --listen 0.0.0.0:8080 --public-url http://localhost:8080
 curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://localhost:8080/api/v1/repos
 ```
@@ -1620,7 +1638,10 @@ CARDOUT_SECRET=<64 個十六進位字元>
 CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
 CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
 CARDOUT_OWNER=<你在 GitHub 上已驗證的 email>
+CARDOUT_ADMINS=<你的 GitHub login>
 ```
+
+`CARDOUT_ADMINS` 或 `CARDOUT_REPO_REVIEW=0` 必須設定其一（見[審核新的儲存庫](#審核新的儲存庫)）。
 
 在 TLS proxy 後方時，`CARDOUT_TRUSTED_PROXY` 填入 proxy 連線來源的範圍（以逗號分隔），例如 Docker 網路的範圍；
 compose 無法只在設定時才加上 `--trusted-proxy`，因此伺服器在 service 模式下讀取這個變數，在公開模式下則忽略它。
