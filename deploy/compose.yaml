@@ -84,6 +84,11 @@ x-cardout: &cardout
   cap_drop: [ALL]
   security_opt:
     - no-new-privileges:true
+  # Per color, and both colors run while make up switches, so the host needs twice these.
+  # pids_limit leaves room for the git processes the server forks.
+  mem_limit: ${CARDOUT_MEM_LIMIT:-1g}
+  cpus: ${CARDOUT_CPUS:-2}
+  pids_limit: ${CARDOUT_PIDS_LIMIT:-512}
   depends_on:
     postgres:
       condition: service_healthy
@@ -125,6 +130,9 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - "cp /usr/bin/caddy /opt/caddy/caddy && exec /opt/caddy/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 128
     restart: unless-stopped
     logging: *logging
 
@@ -150,6 +158,9 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    mem_limit: ${CARDOUT_PG_MEM_LIMIT:-1g}
+    cpus: ${CARDOUT_PG_CPUS:-2}
+    pids_limit: 256
     restart: unless-stopped
     logging: *logging
 

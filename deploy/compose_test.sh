@@ -799,6 +799,30 @@ if docker compose version >/dev/null 2>&1; then
 	[ "$got" = '[{"mode": "ingress", "host_ip": "127.0.0.1", "target": 8080, "published": "18080", "protocol": "tcp"}]' ] ||
 		fail "bind not applied: $got"
 
+	# Every service is capped in memory, CPU and processes; the colors and postgres from .env.
+	limits() {
+		python3 -c '
+import json, sys
+for name, svc in sorted(json.load(sys.stdin)["services"].items()):
+    print(name, svc.get("mem_limit"), svc.get("cpus"), svc.get("pids_limit"))'
+	}
+	case_name=limits-default
+	got=$(compose_config | limits) || fail "compose config failed"
+	want="cardout-blue 1073741824 2 512
+cardout-green 1073741824 2 512
+postgres 1073741824 2 256
+proxy 268435456 1 128"
+	[ "$got" = "$want" ] || fail "default limits: $got"
+
+	case_name=limits-set
+	got=$(compose_config CARDOUT_MEM_LIMIT=2g CARDOUT_CPUS=1.5 CARDOUT_PIDS_LIMIT=300 \
+		CARDOUT_PG_MEM_LIMIT=512m CARDOUT_PG_CPUS=0.5 | limits) || fail "compose config failed"
+	want="cardout-blue 2147483648 1.5 300
+cardout-green 2147483648 1.5 300
+postgres 536870912 0.5 256
+proxy 268435456 1 128"
+	[ "$got" = "$want" ] || fail "limits from the environment: $got"
+
 	case_name=proxy-trusted-env
 	got=$(compose_config CARDOUT_PROXY_TRUSTED=10.0.0.0/8 |
 		python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["proxy"]["environment"]["CARDOUT_PROXY_TRUSTED"])') ||
