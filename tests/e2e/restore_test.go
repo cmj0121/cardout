@@ -1,7 +1,7 @@
 //go:build e2e
 
 // The scheduled backup and make restore on the compose PostgreSQL: a dump comes back on a new
-// volume with its owners, row-level security and audit log protection, and a database in use is
+// volume with its owner, row-level security and audit log protection, and a database in use is
 // replaced only by the commands make restore and make rollback print.
 
 package e2e
@@ -297,27 +297,54 @@ func TestComposeRestore(t *testing.T) {
 	}
 	check("first", "second")
 
-	// The first three printed commands leave an empty database; a restore that fails half way,
-	// on an owner this server does not have, leaves it empty too, as does a dump that stops
-	// coming, which is what an interrupted client leaves pg_restore with.
-	commands := printed(err)
 	psql := func(sql string) {
 		t.Helper()
 		c.must(ctx, t, script, "dc", "exec", "-T", "postgres", "psql", "-U", "cardout", "-d", "cardout", "-v", "ON_ERROR_STOP=1", "-c", sql)
 	}
-	psql("CREATE ROLE ghost; ALTER TABLE repos OWNER TO ghost")
-	c.must(ctx, t, script, "backup", "ghost.dump")
-	psql("ALTER TABLE repos OWNER TO cardout_app; DROP ROLE ghost")
+	// The first three printed commands set the database aside and make an empty one.
+	commands := printed(err)
+
+	// A dump with a statement only a superuser may run, which restoring as one would run.
+	psql("CREATE FUNCTION planted() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END'")
+	psql("CREATE EVENT TRIGGER planted ON ddl_command_end EXECUTE FUNCTION planted()")
+	c.must(ctx, t, script, "backup", "planted.dump")
+	psql("DROP EVENT TRIGGER planted; DROP FUNCTION planted()")
+
+	// Counting the objects runs no code of cardout_app's as the superuser, whatever it left in the
+	// database it owns.
+	app := connect(appDSN())
+	if _, err := app.Exec(ctx, `CREATE SCHEMA trap;
+		CREATE TABLE trap.ran (who text);
+		CREATE FUNCTION trap.spring() RETURNS oid LANGUAGE sql AS 'INSERT INTO trap.ran SELECT current_user; SELECT 0::oid';
+		CREATE VIEW trap.pg_namespace AS SELECT trap.spring() AS oid, 'x'::name AS nspname;
+		ALTER DATABASE cardout SET search_path = trap, pg_catalog`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.run(ctx, "make", "restore", "FILE="+dumps[0])
+	if err == nil || !strings.Contains(err.Error(), "the database is not empty") {
+		t.Errorf("a restore over a database with a trap: %v", err)
+	}
+	if got := query(superDSN(), "SELECT who FROM trap.ran"); len(got) > 0 {
+		t.Errorf("counting the objects ran cardout_app's code as %v", got)
+	}
+	if _, err := app.Exec(ctx, "ALTER DATABASE cardout RESET search_path; DROP SCHEMA trap CASCADE"); err != nil {
+		t.Fatal(err)
+	}
+	_ = app.Close(ctx)
+
+	// A restore that fails half way leaves the database empty, as does a dump that stops coming,
+	// which is what an interrupted client leaves pg_restore with.
 	paste(commands[:3]...)
-	_, err = c.run(ctx, "make", "restore", "FILE=ghost.dump")
-	if err == nil || !strings.Contains(err.Error(), "rolled back and the database is still empty") {
-		t.Fatalf("a restore that fails half way: %v", err)
+	_, err = c.run(ctx, "make", "restore", "FILE=planted.dump")
+	if err == nil || !strings.Contains(err.Error(), "rolled back and the database is still empty") ||
+		!strings.Contains(err.Error(), "event trigger") {
+		t.Fatalf("a restore of a superuser's statement: %v", err)
 	}
 	if got := query(superDSN(), relationsSQL); len(got) > 0 {
 		t.Errorf("a failed restore left %v", got)
 	}
 	half := "head -c $(($(wc -c <'" + dumps[0] + "') * 3 / 4)) '" + dumps[0] + "' | " +
-		"deploy/compose.sh dc exec -T postgres pg_restore -U cardout -d cardout --single-transaction --exit-on-error"
+		"deploy/compose.sh dc exec -T postgres pg_restore -U cardout_app --no-owner -d cardout --single-transaction --exit-on-error"
 	if _, err := c.run(ctx, "bash", "-c", half); err == nil {
 		t.Error("pg_restore passed on a dump cut short")
 	}
@@ -385,4 +412,5 @@ esac
 	}
 	paste(printed(err)...)
 	check("first")
+
 }

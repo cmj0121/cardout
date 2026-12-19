@@ -165,7 +165,7 @@ exec)
 			cat >/dev/null
 			[ ! -e "$FAKE/objects" ]
 			;;
-		*"psql -U cardout -d cardout "*)
+		*"psql -X -U "*" -d dbname=cardout options=-csearch_path=pg_catalog "*)
 			cat >/dev/null
 			[ -e "$FAKE/objects-fail" ] && exit 1
 			cat "$FAKE/objects" 2>/dev/null || echo 0
@@ -1583,7 +1583,7 @@ echo keep >"$FAKE/backup/cardout.db"
 run_cmd backup "$FAKE/backup/cardout.db" && fail "backup overwrote a file"
 [ "$(cat "$FAKE/backup/cardout.db")" = "keep" ] || fail "existing file changed"
 
-# The compose PostgreSQL is dumped with its owners, and restored with them into an empty database.
+# The compose PostgreSQL is dumped whole, and restored into an empty database as the DSN's role.
 pg_app=("${pg_env[@]}" "CARDOUT_DB_DSN=postgres://cardout_app:app-pass@postgres:5432/cardout?sslmode=disable")
 pg_external=(CARDOUT_DB_DRIVER=postgres "CARDOUT_DB_DSN=postgres://cardout:pw@db.example.com:5432/cardout")
 setup backup-pg postgres proxy cardout-blue
@@ -1617,11 +1617,22 @@ done
 
 setup restore-pg postgres proxy
 run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" || fail "exit $?: $(cat "$FAKE/out")"
-before "pg_restore -f /dev/null" "pg_restore -U cardout -d cardout --single-transaction --exit-on-error sum=" ||
+before "pg_restore -f /dev/null" "pg_restore -U cardout_app --no-owner -d cardout --single-transaction --exit-on-error sum=" ||
 	fail "not checked and then restored in one transaction: $(cat "$FAKE/log")"
 cmp -s "$work/in.dump" "$FAKE/restored" || fail "pg_restore did not read the file"
+logged "psql -X -U cardout_app -d dbname=cardout options=-csearch_path=pg_catalog " || fail "objects not counted as the role: $(cat "$FAKE/log")"
+grep -q "superuser" "$FAKE/out" && fail "cardout_app called a superuser"
 grep -q "^restored $work/in.dump; run make up to start CardOut" "$FAKE/out" || fail "no make up hint: $(cat "$FAKE/out")"
 logged "docker start" && fail "a color was started"
+
+# On the superuser the dump's SQL cannot be held back, so make restore says so.
+setup restore-pg-superuser postgres proxy
+run_env "${pg_env[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "warning: CARDOUT_DB_DSN connects as the superuser cardout" "$FAKE/out" || fail "no warning: $(cat "$FAKE/out")"
+
+setup restore-pg-no-user postgres proxy
+run_env "${pg_env[@]}" CARDOUT_DB_DSN=postgres://postgres/cardout bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restored as no one"
+grep -q "CARDOUT_DB_DSN names no user" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
 
 setup restore-pg-down
 run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" || fail "exit $?: $(cat "$FAKE/out")"
@@ -1693,9 +1704,9 @@ while read -r want dsn; do
 		case "$what" in
 		up) hint="name cardout in CARDOUT_DB_DSN" ;;
 		backup) hint="pg_dump -U cardout -d $want " ;;
-		restore) hint="pg_restore -U cardout -d $want " ;;
+		restore) hint="pg_restore -U cardout(_app)? --no-owner -d $want " ;;
 		esac
-		grep -qF -- "$hint" "$FAKE/out" || fail "no way out named: $(cat "$FAKE/out")"
+		grep -qE -- "$hint" "$FAKE/out" || fail "no way out named: $(cat "$FAKE/out")"
 		grep -q "s3cret" "$FAKE/out" && fail "the DSN's password was printed"
 		[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
 		[ -e "$FAKE/out.dump" ] && fail "a file was written"

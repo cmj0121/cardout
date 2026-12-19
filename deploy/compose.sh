@@ -419,8 +419,8 @@ db_name() {
 }
 
 # check_db_name stops make $1 when CardOut runs on another database of the compose PostgreSQL
-# than cardout, the one these scripts dump and restore: they would work on the wrong one. $2 is
-# what the operator can do instead, with %s for the database's name.
+# than cardout, the one these scripts dump and restore: they would work on the wrong one. $2 and $3
+# are what the operator can do instead, up to the database's name and after it.
 check_db_name() {
 	local name
 	name=$(db_name)
@@ -428,8 +428,7 @@ check_db_name() {
 		return 0
 	fi
 	echo "make $1: CARDOUT_DB_DSN connects to the database \"$name\", and only cardout is dumped and restored here; nothing was changed" >&2
-	# shellcheck disable=SC2059
-	printf "make $1: $2\n" "$(printf '%q' "$name")" >&2
+	echo "make $1: $2$(printf '%q' "$name")$3" >&2
 	exit 1
 }
 
@@ -475,7 +474,7 @@ MSG
 # would be of another database than the one CardOut runs on.
 check_pg_name() {
 	if [ "$(db_driver)" = "postgres" ] && [ "$(db_host)" = "postgres" ]; then
-		check_db_name up "name cardout in CARDOUT_DB_DSN; data already in %s must be moved there first with pg_dump and pg_restore"
+		check_db_name up "name cardout in CARDOUT_DB_DSN; data already in " " must be moved there first with pg_dump and pg_restore"
 	fi
 }
 
@@ -560,9 +559,9 @@ require_own_db() {
 	postgres)
 		if [ "$(db_host)" = "postgres" ]; then
 			if [ "$1" = "backup" ]; then
-				check_db_name backup "dump it with: deploy/compose.sh dc --profile pg exec -T postgres pg_dump -U cardout -d %s -Fc >FILE"
+				check_db_name backup "dump it with: deploy/compose.sh dc --profile pg exec -T postgres pg_dump -U cardout -d " " -Fc >FILE"
 			else
-				check_db_name restore "restore into it with: deploy/compose.sh dc --profile pg exec -T postgres pg_restore -U cardout -d %s --single-transaction <FILE"
+				check_db_name restore "restore into it with: deploy/compose.sh dc --profile pg exec -T postgres pg_restore -U $(printf '%q' "$(db_user)") --no-owner -d " " --single-transaction <FILE"
 			fi
 			return 0
 		fi
@@ -972,17 +971,21 @@ rollback_plan() {
 }
 
 # set_aside prints, for make $1, the commands that keep the current PostgreSQL database under
-# another name and restore the dump $2, quoted for the shell, into a new one. The owner is the
-# one deploy/postgres gives the database. docker compose exec reads its input, so without
+# another name and restore the dump $2, quoted for the shell, into a new one. The owner is the role that restores: the DSN's, or for the superuser the one
+# deploy/postgres gives the database. docker compose exec reads its input, so without
 # </dev/null it would swallow the lines pasted after it.
 set_aside() {
-	local aside
+	local aside owner
 	aside=cardout_aside_$(date -u +%Y%m%d_%H%M%S)
+	owner=$(db_user)
+	if [ "$owner" = "cardout" ]; then
+		owner=cardout_app
+	fi
 	cat >&2 <<MSG
 make $1: to set the current database aside as $aside and restore into a new one, run here, in $PWD:
   deploy/compose.sh dc --profile green stop cardout-blue cardout-green
   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE cardout RENAME TO $aside' </dev/null
-  deploy/compose.sh dc --profile pg exec -T postgres createdb -U cardout -O cardout_app cardout </dev/null
+  deploy/compose.sh dc --profile pg exec -T postgres createdb -U cardout -O $(printf '%q' "$owner") cardout </dev/null
   make restore FILE=$2
 MSG
 }
@@ -1227,22 +1230,31 @@ check_dump() {
 }
 
 # count_objects prints how many relations, functions and schemas of its own the compose
-# PostgreSQL database holds; 0 is a new volume's. PostgreSQL reserves the names pg_*.
+# PostgreSQL database holds; 0 is a new volume's. PostgreSQL reserves the names pg_*. It runs as
+# the role $1, and the search_path it connects with wins over one set in the database.
 count_objects() {
-	compose exec -T postgres psql -U cardout -d cardout -v ON_ERROR_STOP=1 -At <<'SQL'
-WITH own AS (SELECT oid, nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema')
-SELECT (SELECT count(*) FROM pg_class WHERE relnamespace IN (SELECT oid FROM own))
-	+ (SELECT count(*) FROM pg_proc WHERE pronamespace IN (SELECT oid FROM own))
-	+ (SELECT count(*) FROM own WHERE nspname <> 'public');
+	compose exec -T postgres psql -X -U "$1" -d "dbname=cardout options=-csearch_path=pg_catalog" -v ON_ERROR_STOP=1 -At <<'SQL'
+WITH own AS (
+	SELECT oid, nspname FROM pg_catalog.pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'
+)
+SELECT (SELECT pg_catalog.count(*) FROM pg_catalog.pg_class WHERE relnamespace IN (SELECT oid FROM own))
+	+ (SELECT pg_catalog.count(*) FROM pg_catalog.pg_proc WHERE pronamespace IN (SELECT oid FROM own))
+	+ (SELECT pg_catalog.count(*) FROM own WHERE nspname <> 'public');
 SQL
 }
 
-# restore_pg restores the dump $1, made by make backup or make up, into the compose PostgreSQL
-# with the owners and grants it holds. It takes only an empty database, such as a new volume
-# has, and drops nothing: a database in use is the operator's to set aside. One transaction
-# restores all of the dump or none of it.
+# restore_pg restores the dump $1, made by make backup or make up, into the compose PostgreSQL. It
+# connects as the role CARDOUT_DB_DSN names, which then owns all of it: the SQL in a dump runs
+# with that role's rights, so for cardout_app a dump someone changed gains no superuser. It takes
+# only an empty database, such as a new volume has, and drops nothing: a database in use is the
+# operator's to set aside. One transaction restores all of the dump or none of it.
 restore_pg() {
-	local file=$1 objects
+	local file=$1 objects role
+	role=$(db_user)
+	if [ -z "$role" ]; then
+		echo "make restore: CARDOUT_DB_DSN names no user to restore as; nothing was changed" >&2
+		exit 1
+	fi
 	if ! running_service postgres; then
 		ready_wait=$(ready_tries restore) || exit 1
 		start_pg restore "nothing was restored"
@@ -1251,7 +1263,7 @@ restore_pg() {
 		echo "make restore: $file is not a complete pg_dump -Fc archive of a CardOut database; nothing was changed" >&2
 		exit 1
 	fi
-	objects=$(count_objects) || objects=""
+	objects=$(count_objects "$role") || objects=""
 	case "$objects" in
 	0) ;;
 	"" | *[!0-9]*)
@@ -1270,8 +1282,11 @@ restore_pg() {
 		echo "make restore: stop it with: deploy/compose.sh dc --profile green stop cardout-blue cardout-green" >&2
 		exit 1
 	fi
+	if [ "$role" = "cardout" ]; then
+		echo "make restore: warning: CARDOUT_DB_DSN connects as the superuser cardout, so the SQL in $file runs as a superuser" >&2
+	fi
 	cleanup_restore=1
-	if ! compose exec -T postgres pg_restore -U cardout -d cardout --single-transaction --exit-on-error <"$file"; then
+	if ! compose exec -T postgres pg_restore -U "$role" --no-owner -d cardout --single-transaction --exit-on-error <"$file"; then
 		cleanup_restore=""
 		echo "make restore: could not restore $file; it was rolled back and the database is still empty" >&2
 		exit 1
