@@ -881,6 +881,13 @@ else
 	echo "compose_test: docker compose not found, skipping the rendered compose checks" >&2
 fi
 
+# The active check tolerates a slow probe: the four values are the ones the switch is timed on.
+case_name=caddy-health
+for line in "health_interval 500ms" "health_timeout 2s" "health_fails 3" "health_passes 1" \
+	"max_fails 1" "fail_duration 1s"; do
+	grep -qE "^[[:space:]]*$line\$" "$root/deploy/caddy/Caddyfile" || fail "Caddyfile lacks: $line"
+done
+
 caddy_image=$(sed -n 's/^ *image: \(caddy:.*\)$/\1/p' "$root/deploy/compose.yaml")
 caddy_adapt() {
 	if command -v caddy >/dev/null 2>&1; then
