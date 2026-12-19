@@ -1,5 +1,6 @@
 #!/bin/bash
-# make up / make down / make rollback / make export / make import / make backup / make restore.
+# make up / make down / make rollback / make export / make import / make backup / make restore,
+# and put-back, which undoes the commands make restore prints to set a database aside.
 # The idle color does not listen on 8080 until it holds the leader lock.
 # A failed new color is removed, the schema it migrated is rolled back, and the previous
 # color is started again.
@@ -993,7 +994,8 @@ rollback_plan() {
 }
 
 # set_aside prints, for make $1, the commands that keep the current PostgreSQL database under
-# another name and restore the dump $2, quoted for the shell, into a new one. The owner is the role that restores: the DSN's, or for the superuser the one
+# another name and restore the dump $2, quoted for the shell, into a new one, and the one that
+# undoes them. The owner is the role that restores: the DSN's, or for the superuser the one
 # deploy/postgres gives the database. docker compose exec reads its input, so without
 # </dev/null it would swallow the lines pasted after it.
 set_aside() {
@@ -1009,6 +1011,8 @@ make $1: to set the current database aside as $aside and restore into a new one,
   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d postgres -v ON_ERROR_STOP=1 -c 'ALTER DATABASE cardout RENAME TO $aside' </dev/null
   deploy/compose.sh dc --profile pg exec -T postgres createdb -U cardout -O $(printf '%q' "$owner") cardout </dev/null
   make restore FILE=$2
+make $1: if one of them fails, this puts the current database back; it drops only an empty one:
+  deploy/compose.sh put-back $aside
 MSG
 }
 
@@ -1319,6 +1323,32 @@ MSG
 	exit 1
 }
 
+# hint_put_back names the database set aside last, when there is one and cardout, read as the role
+# $1, is empty or missing: what failed was then the restore that was to replace it.
+hint_put_back() {
+	local aside
+	case "$(count_objects "$1" 2>/dev/null || true)" in
+	"" | 0) ;;
+	*) return 0 ;;
+	esac
+	aside=$(admin_sql 2>/dev/null <<<"SELECT datname FROM pg_catalog.pg_database WHERE datname ~ '^cardout_aside_[0-9]{8}_[0-9]{6}\$' ORDER BY 1 DESC LIMIT 1") || aside=""
+	if [ -n "$aside" ]; then
+		echo "make restore: to put the database set aside before back instead, run:" >&2
+		echo "  deploy/compose.sh put-back $aside" >&2
+	fi
+}
+
+# colors_stopped passes when no color is up: one would migrate the empty database under a restore,
+# and holds connections to it. $1 is the command, for the message.
+colors_stopped() {
+	if ! running_service cardout-blue && ! running_service cardout-green; then
+		return 0
+	fi
+	echo "$1: CardOut is running; nothing was changed" >&2
+	echo "$1: stop it with: deploy/compose.sh dc --profile green stop cardout-blue cardout-green" >&2
+	return 1
+}
+
 # restore_pg restores the dump $1, made by make backup or make up, into the compose PostgreSQL. It
 # connects as the role CARDOUT_DB_DSN names, which then owns all of it: the SQL in a dump runs
 # with that role's rights, so for cardout_app a dump someone changed gains no superuser. It takes
@@ -1338,6 +1368,7 @@ restore_pg() {
 	check_role "$role"
 	if ! check_dump "$file"; then
 		echo "make restore: $file is not a complete pg_dump -Fc archive of a CardOut database; nothing was changed" >&2
+		hint_put_back "$role"
 		exit 1
 	fi
 	objects=$(count_objects "$role") || objects=""
@@ -1345,6 +1376,7 @@ restore_pg() {
 	0) ;;
 	"" | *[!0-9]*)
 		echo "make restore: could not read the database; nothing was changed" >&2
+		hint_put_back "$role"
 		exit 1
 		;;
 	*)
@@ -1353,12 +1385,7 @@ restore_pg() {
 		exit 1
 		;;
 	esac
-	# A color that is up would migrate the empty database under the restore.
-	if running_service cardout-blue || running_service cardout-green; then
-		echo "make restore: CardOut is running; nothing was changed" >&2
-		echo "make restore: stop it with: deploy/compose.sh dc --profile green stop cardout-blue cardout-green" >&2
-		exit 1
-	fi
+	colors_stopped "make restore" || exit 1
 	if [ "$role" = "cardout" ]; then
 		echo "make restore: warning: CARDOUT_DB_DSN connects as the superuser cardout, so the SQL in $file runs as a superuser" >&2
 	fi
@@ -1366,10 +1393,48 @@ restore_pg() {
 	if ! compose exec -T postgres pg_restore -U "$role" --no-owner -d cardout --single-transaction --exit-on-error <"$file"; then
 		cleanup_restore=""
 		echo "make restore: could not restore $file; it was rolled back and the database is still empty" >&2
+		hint_put_back "$role"
 		exit 1
 	fi
 	cleanup_restore=""
 	echo "restored $file; run make up to start CardOut, or make rollback again if that sent you here" >&2
+}
+
+# cmd_put_back undoes the commands set_aside prints, however many of them ran: it drops the
+# database cardout when it is there and empty, and gives the one set aside as $1 its name back.
+cmd_put_back() {
+	local aside=$1 objects here ours='^cardout_aside_[0-9]{8}_[0-9]{6}$'
+	if ! [[ $aside =~ $ours ]]; then
+		echo "put-back: name the database to put back, cardout_aside_<date>_<time>" >&2
+		exit 1
+	fi
+	if [ "$(db_driver)" != "postgres" ] || [ "$(db_host)" != "postgres" ]; then
+		echo "put-back: CARDOUT_DB_DSN does not name the compose PostgreSQL" >&2
+		exit 1
+	fi
+	if ! running_service postgres; then
+		echo "put-back: PostgreSQL is not running; start it with: deploy/compose.sh dc --profile pg up -d --wait postgres" >&2
+		exit 1
+	fi
+	colors_stopped put-back || exit 1
+	here=$(admin_sql -v aside="$aside" <<<"SELECT datname FROM pg_catalog.pg_database WHERE datname IN ('cardout', :'aside') ORDER BY 1") || here=""
+	case "$here" in
+	cardout$'\n'"$aside")
+		objects=$(count_objects "$(db_user)") || objects=""
+		if [ "$objects" != 0 ]; then
+			echo "put-back: the database cardout is not empty, or could not be read; nothing was changed" >&2
+			exit 1
+		fi
+		compose exec -T postgres dropdb -U cardout cardout </dev/null
+		;;
+	"$aside") ;;
+	*)
+		echo "put-back: there is no database $aside; nothing was changed" >&2
+		exit 1
+		;;
+	esac
+	admin_sql -v aside="$aside" <<<"ALTER DATABASE :\"aside\" RENAME TO cardout" >/dev/null
+	echo "$aside is the database cardout again; run make up to start CardOut" >&2
 }
 
 cmd_restore() {
@@ -1431,8 +1496,9 @@ export) cmd_export "${2:-}" ;;
 import) cmd_import "${2:-}" "${3:-}" ;;
 backup) cmd_backup "${2:-}" ;;
 restore) cmd_restore "${2:-}" "${3:-}" ;;
+put-back) cmd_put_back "${2:-}" ;;
 *)
-	echo "usage: deploy/compose.sh up|down|rollback [IMAGE]|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE [1]|dc ARGS..." >&2
+	echo "usage: deploy/compose.sh up|down|rollback [IMAGE]|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE [1]|put-back DATABASE|dc ARGS..." >&2
 	exit 1
 	;;
 esac

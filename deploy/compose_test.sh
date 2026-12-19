@@ -26,7 +26,8 @@ cat >"$work/stub/docker" <<'EOF'
 # PostgreSQL: dump-bad and dump-cut fail listing and reading an archive, dump-foreign lists another
 # application's; objects holds how many objects the database has (none without it), objects-fail
 # fails counting them, restore-fail and interrupt-restore stop pg_restore, and restored holds
-# what it read. role-missing is a server without the role. plant names a path
+# what it read. role-missing is a server without the role, aside names the database set aside,
+# aside-objects holds its objects, and no-db says there is no database cardout. plant names a path
 # that becomes a symlink to the directory elsewhere during a dump. docker-root holds the directory docker info names.
 set -u
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
@@ -161,22 +162,38 @@ exec)
 		# like docker compose exec, these take whatever input they are left
 		*"ALTER DATABASE cardout RENAME TO "*)
 			cat >/dev/null
-			rm "$FAKE/objects"
+			[ ! -e "$FAKE/no-db" ] || exit 1
+			[[ $* =~ cardout_aside_[0-9_]* ]] && echo "${BASH_REMATCH[0]}" >"$FAKE/aside"
+			[ ! -e "$FAKE/objects" ] || mv "$FAKE/objects" "$FAKE/aside-objects"
+			touch "$FAKE/no-db"
 			;;
 		*"createdb "*)
 			cat >/dev/null
-			[ ! -e "$FAKE/objects" ]
+			rm "$FAKE/no-db"
+			;;
+		*"dropdb "*)
+			cat >/dev/null
+			[ ! -e "$FAKE/no-db" ] && touch "$FAKE/no-db"
 			;;
 		*"psql -X -U cardout -d postgres "*)
 			sql=$(cat)
 			case "$sql" in
 			*pg_roles*) [ -e "$FAKE/role-missing" ] && echo 0 || echo 1 ;;
+			*"LIMIT 1"*) cat "$FAKE/aside" 2>/dev/null || true ;;
+			*"IN ('cardout', :'aside')"*)
+				[ -e "$FAKE/no-db" ] || echo cardout
+				cat "$FAKE/aside" 2>/dev/null || true
+				;;
+			'ALTER DATABASE :"aside" RENAME TO cardout')
+				[ -e "$FAKE/no-db" ] && rm "$FAKE/no-db" "$FAKE/aside" || exit 1
+				[ ! -e "$FAKE/aside-objects" ] || mv "$FAKE/aside-objects" "$FAKE/objects"
+				;;
 			*) exit 1 ;;
 			esac
 			;;
 		*"psql -X -U "*" -d dbname=cardout options=-csearch_path=pg_catalog "*)
 			cat >/dev/null
-			[ -e "$FAKE/objects-fail" ] && exit 1
+			[ -e "$FAKE/objects-fail" ] || [ -e "$FAKE/no-db" ] && exit 1
 			cat "$FAKE/objects" 2>/dev/null || echo 0
 			;;
 		*) exit 1 ;;
@@ -287,10 +304,11 @@ run_env() {
 }
 
 # run_printed runs the indented commands the last run printed, pasted as one block into a shell
-# in the repository root.
+# in the repository root; put-back, which undoes the others, only when $1 is put-back.
 run_printed() {
 	local commands
-	commands=$(sed -n 's/^  //p' "$FAKE/out")
+	commands=$(sed -n 's/^  //p' "$FAKE/out" | grep -v "compose.sh put-back " || true)
+	[ "${1:-}" != put-back ] || commands=$(sed -n 's/^  //p' "$FAKE/out" | grep "compose.sh put-back ")
 	cp "$src/Makefile" "$repo/deploy/Makefile"
 	cp "$src/../Makefile" "$repo/Makefile"
 	: >"$FAKE/log"
@@ -1758,6 +1776,33 @@ running cardout-blue || fail "cardout-blue was stopped"
 run_printed || fail "exit $?: $(cat "$FAKE/out")"
 before "stop cardout-blue cardout-green" "ALTER DATABASE cardout RENAME TO " || fail "renamed with CardOut up: $(cat "$FAKE/log")"
 cmp -s "$work/in.dump" "$FAKE/restored" || fail "the printed commands did not restore the dump"
+
+# put-back undoes the printed commands, wherever they stopped, and drops only an empty database.
+for after in rename createdb; do
+	setup "put-back-$after" postgres proxy cardout-blue
+	echo 12 >"$FAKE/objects"
+	run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restored over a database in use"
+	[ "$after" = createdb ] && touch "$FAKE/restore-fail"
+	[ "$after" = rename ] && sed -i.bak '/createdb/d' "$FAKE/out"
+	run_printed && fail "the restore succeeded"
+	[ "$(grep -c '^  deploy/compose.sh put-back cardout_aside_[0-9]*_[0-9]*$' "$FAKE/out")" = 1 ] ||
+		fail "the failed restore does not say how to go back: $(cat "$FAKE/out")"
+	run_printed put-back || fail "exit $?: $(cat "$FAKE/out")"
+	[ "$(cat "$FAKE/objects")" = 12 ] && [ ! -e "$FAKE/aside" ] && [ ! -e "$FAKE/no-db" ] || fail "the database is not back: $(cat "$FAKE/log")"
+	[ "$after" = rename ] && logged "dropdb" && fail "dropped a database that is not there"
+done
+
+setup put-back-in-use postgres proxy
+echo 12 >"$FAKE/objects"
+echo cardout_aside_20260101_000000 >"$FAKE/aside"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" put-back cardout_aside_20260101_000000 && fail "put back over a database in use"
+grep -q "is not empty, or could not be read; nothing was changed" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+logged "dropdb" && fail "dropped a database in use"
+rm "$FAKE/objects" "$FAKE/aside"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" put-back cardout_aside_20260101_000000 && fail "put back a missing database"
+logged "dropdb" && fail "dropped cardout with nothing to put back"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" put-back 'x" OR' && fail "put back any name"
+grep -q "name the database to put back" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
 
 setup restore-pg-running postgres proxy cardout-blue
 run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restored under a running color"

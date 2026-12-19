@@ -303,8 +303,17 @@ func TestComposeRestore(t *testing.T) {
 		t.Helper()
 		c.must(ctx, t, script, "dc", "exec", "-T", "postgres", "psql", "-U", "cardout", "-d", "cardout", "-v", "ON_ERROR_STOP=1", "-c", sql)
 	}
-	// The first three printed commands set the database aside and make an empty one.
-	commands := printed(err, 4)
+	// The first four printed commands set the database aside and restore into a new one; the fifth
+	// undoes them, after the rename alone and after the new database is made.
+	commands := printed(err, 5)
+	for _, done := range []int{2, 3} {
+		paste(append(slices.Clone(commands[:done]), commands[4])...)
+		check("first", "second")
+	}
+	if _, err := c.run(ctx, "bash", "-c", commands[4]); err == nil || !strings.Contains(err.Error(), "there is no database cardout_aside_") {
+		t.Errorf("put back twice: %v", err)
+	}
+	check("first", "second")
 
 	// A dump with a statement only a superuser may run, which restoring as one would run.
 	psql("CREATE FUNCTION planted() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END'")
@@ -368,6 +377,9 @@ func TestComposeRestore(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "rolled back and the database is still empty") ||
 		!strings.Contains(err.Error(), "event trigger") {
 		t.Fatalf("a restore of a superuser's statement: %v", err)
+	}
+	if got := printed(err, 1); got[0] != commands[4] {
+		t.Errorf("the failed restore prints %q, want %q", got, commands[4])
 	}
 	if got := query(superDSN(), relationsSQL); len(got) > 0 {
 		t.Errorf("a failed restore left %v", got)
@@ -437,7 +449,7 @@ esac
 	if err == nil || !strings.Contains(err.Error(), "migrate down-to 5 failed") {
 		t.Fatalf("a failed down migration: %v", err)
 	}
-	paste(printed(err, 4)...)
+	paste(printed(err, 5)[:4]...)
 	check("first")
 
 	// On a server without the role make restore prints the commands that create it.
