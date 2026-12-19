@@ -548,12 +548,29 @@ build_commit() {
 	printf '%s' "$commit"
 }
 
-# require_sqlite stops a backup or restore of PostgreSQL, which pg_dump and pg_restore cover.
+# require_sqlite stops a restore of PostgreSQL, which pg_restore covers.
 require_sqlite() {
 	if [ "$(db_driver)" != "sqlite" ]; then
 		echo "make $1: works on SQLite only; back PostgreSQL up with pg_dump and pg_restore (see deploy/README.md)" >&2
 		exit 1
 	fi
+}
+
+# require_own_db stops make $1 on a database that is neither the SQLite file nor cardout in the
+# compose PostgreSQL: one on another host is its operator's to back up and restore.
+require_own_db() {
+	case "$(db_driver)" in
+	sqlite) return 0 ;;
+	postgres)
+		if [ "$(db_host)" = "postgres" ]; then
+			check_db_name backup "dump it with: deploy/compose.sh dc --profile pg exec -T postgres pg_dump -U cardout -d %s -Fc >FILE"
+			return 0
+		fi
+		echo "make $1: CARDOUT_DB_DSN names an external database; back it up with pg_dump and restore it with pg_restore" >&2
+		;;
+	*) echo "make $1: CARDOUT_DB_DRIVER must be sqlite or postgres" >&2 ;;
+	esac
+	exit 1
 }
 
 # caddyfile_sum labels the proxy, so compose recreates it when the Caddyfile changes.
@@ -746,6 +763,12 @@ start_pg() {
 	exit 1
 }
 
+# dump_pg writes an archive of the compose PostgreSQL to the file $1, and fails when pg_dump
+# does or when it wrote nothing.
+dump_pg() {
+	compose exec -T postgres pg_dump -U cardout -d cardout -Fc >"$1" && [ -s "$1" ]
+}
+
 # snapshot_pg dumps the compose PostgreSQL to the snapshot directory on the host before the
 # new build starts and migrates it, and keeps the newest CARDOUT_SNAPSHOT_KEEP dumps. With no
 # color running PostgreSQL is started alone for it; only a database without a schema yet has
@@ -788,7 +811,7 @@ snapshot_pg() {
 	tmp=$(mktemp "$dir/.dump.XXXXXX")
 	cleanup_tmp=$tmp
 	chmod 600 "$tmp"
-	if ! compose exec -T postgres pg_dump -U cardout -d cardout -Fc >"$tmp" || [ ! -s "$tmp" ]; then
+	if ! dump_pg "$tmp"; then
 		echo "make up: could not dump the database; $left" >&2
 		exit 1
 	fi
@@ -1148,7 +1171,7 @@ cmd_backup() {
 		echo "make backup: set FILE=cardout-backup.db" >&2
 		exit 1
 	fi
-	require_sqlite backup
+	require_own_db backup
 	if [ -e "$file" ]; then
 		echo "make backup: $file already exists" >&2
 		exit 1
@@ -1158,7 +1181,12 @@ cmd_backup() {
 	cleanup_tmp=$tmp
 	chmod 600 "$tmp"
 	local active
-	if active=$(active_color); then
+	if [ "$(db_driver)" = "postgres" ]; then
+		if ! dump_pg "$tmp"; then
+			echo "make backup: could not dump the database, so $file was not written; PostgreSQL must be running" >&2
+			exit 1
+		fi
+	elif active=$(active_color); then
 		compose exec -T "$active" cardout backup --file - >"$tmp"
 	else
 		compose run --rm --no-deps --pull never -T cardout-blue backup --file - >"$tmp"

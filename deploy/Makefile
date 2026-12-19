@@ -29,7 +29,7 @@ export:				# write the board to FILE
 import:				# read FILE; ON_CONFLICT=replace to replace
 	bash compose.sh import "$(FILE)" "$(ON_CONFLICT)"
 
-backup:				# copy the whole SQLite database to FILE
+backup:				# copy the whole database to FILE
 	bash compose.sh backup "$(FILE)"
 
 restore:			# restore the backup FILE; REPLACE_DAMAGED=1 over a damaged database

@@ -1491,29 +1491,58 @@ echo keep >"$FAKE/backup/cardout.db"
 run_cmd backup "$FAKE/backup/cardout.db" && fail "backup overwrote a file"
 [ "$(cat "$FAKE/backup/cardout.db")" = "keep" ] || fail "existing file changed"
 
-setup backup-pg proxy cardout-blue
+# The compose PostgreSQL is dumped with its owners.
+pg_app=("${pg_env[@]}" "CARDOUT_DB_DSN=postgres://cardout_app:app-pass@postgres:5432/cardout?sslmode=disable")
+pg_external=(CARDOUT_DB_DRIVER=postgres "CARDOUT_DB_DSN=postgres://cardout:pw@db.example.com:5432/cardout")
+setup backup-pg postgres proxy cardout-blue
 mkdir -p "$FAKE/backup"
-env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" CARDOUT_DB_DRIVER=postgres \
-	bash "$repo/deploy/compose.sh" backup "$FAKE/backup/cardout.db" >"$FAKE/out" 2>&1 && fail "backup ran on postgres"
-grep -q "pg_dump" "$FAKE/out" || fail "no pg_dump hint: $(cat "$FAKE/out")"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/cardout.dump" || fail "exit $?: $(cat "$FAKE/out")"
+logged "exec -T postgres pg_dump -U cardout -d cardout -Fc sum=" || fail "no pg_dump: $(cat "$FAKE/log")"
+[ "$(ls -A "$FAKE/backup")" = "cardout.dump" ] || fail "backup left: $(ls -A "$FAKE/backup")"
+[ "$(cat "$FAKE/backup/cardout.dump")" = "PGDMP" ] || fail "backup content: $(cat "$FAKE/backup/cardout.dump")"
+[ "$(mode "$FAKE/backup/cardout.dump")" = "-rw-------" ] || fail "backup mode: $(mode "$FAKE/backup/cardout.dump")"
+logged " stop " && fail "a backup stopped something"
 
-# make up dumps only the database cardout before an upgrade, so a DSN on another one stops it.
-# Without a name the server takes the user's.
+for how in dump-fail dump-empty; do
+	setup "backup-pg-$how" postgres proxy cardout-blue
+	mkdir -p "$FAKE/backup"
+	touch "$FAKE/$how"
+	run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/cardout.dump" && fail "backup succeeded"
+	grep -q "could not dump the database" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	[ -z "$(ls -A "$FAKE/backup")" ] || fail "backup left: $(ls -A "$FAKE/backup")"
+done
+
+setup backup-pg-external proxy cardout-blue
+run_env "${pg_external[@]}" bash "$repo/deploy/compose.sh" backup "$FAKE/out.dump" && fail "backup ran on an external database"
+grep -q "external database; back it up with pg_dump and restore it with pg_restore" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+[ -e "$FAKE/out.dump" ] && fail "a file was written"
+
+# Only the database cardout is dumped and restored, so a DSN on another one stops make up
+# and backup. Without a name the server takes the user's.
 name_case=0
 while read -r want dsn; do
 	name_case=$((name_case + 1))
-	setup "db-name-$name_case" postgres proxy
-	rc=0
-	run_env "${pg_env[@]}" CARDOUT_DB_DSN="$dsn" bash "$repo/deploy/compose.sh" up || rc=$?
-	if [ "$want" = cardout ]; then
-		[ "$rc" -eq 0 ] || fail "$dsn refused: $(cat "$FAKE/out")"
-		continue
-	fi
-	[ "$rc" -ne 0 ] || fail "$dsn accepted"
-	grep -qF "make up: CARDOUT_DB_DSN connects to the database \"$want\"" "$FAKE/out" || fail "$dsn: $(cat "$FAKE/out")"
-	grep -qF "name cardout in CARDOUT_DB_DSN" "$FAKE/out" || fail "no way out named: $(cat "$FAKE/out")"
-	grep -q "s3cret" "$FAKE/out" && fail "the DSN's password was printed"
-	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	for what in up backup; do
+		setup "db-name-$name_case-$what" postgres proxy
+		file="$FAKE/out.dump"
+		rc=0
+		run_env "${pg_env[@]}" CARDOUT_DB_DSN="$dsn" bash "$repo/deploy/compose.sh" "$what" "$file" || rc=$?
+		if [ "$want" = cardout ]; then
+			[ "$rc" -eq 0 ] || fail "$dsn refused: $(cat "$FAKE/out")"
+			continue
+		fi
+		[ "$rc" -ne 0 ] || fail "$dsn accepted"
+		grep -qF "make $what: CARDOUT_DB_DSN connects to the database \"$want\"" "$FAKE/out" || fail "$dsn: $(cat "$FAKE/out")"
+		case "$what" in
+		up) hint="name cardout in CARDOUT_DB_DSN" ;;
+		backup) hint="pg_dump -U cardout -d $want " ;;
+		esac
+		grep -qF -- "$hint" "$FAKE/out" || fail "no way out named: $(cat "$FAKE/out")"
+		grep -q "s3cret" "$FAKE/out" && fail "the DSN's password was printed"
+		[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+		[ -e "$FAKE/out.dump" ] && fail "a file was written"
+	done
 done <<'DSNS'
 board postgres://cardout_app:s3cret@postgres:5432/board
 board postgres://cardout_app:s3cret@postgres:5432/board?sslmode=disable
