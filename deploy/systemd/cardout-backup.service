@@ -1,6 +1,10 @@
 # One backup of the compose deployment into CARDOUT_BACKUP_DIR; cardout-backup.timer starts it.
 # It does not cover cardout.service, the native install. Set WorkingDirectory to the checkout, here
 # and in cardout-backup-alert.service: its .env holds the settings.
+#
+# The job runs the scripts in that checkout as root, so whoever can write to it is root: the
+# checkout, all in it and every directory above it must belong to root and be writable by no
+# group and no others (chown -R root:root /opt/cardout; chmod -R go-w /opt/cardout).
 [Unit]
 Description=Back up the CardOut compose deployment
 Documentation=https://github.com/cmj0121/cardout
@@ -20,3 +24,11 @@ ExecStart=/bin/bash deploy/backup.sh
 TimeoutStartSec=2h
 UMask=0077
 NoNewPrivileges=yes
+# The job is a docker client that writes to a directory of your choice, so more than this could
+# stop it. With PrivateTmp, CARDOUT_BACKUP_DIR cannot be under /tmp or /var/tmp.
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+RestrictRealtime=yes
