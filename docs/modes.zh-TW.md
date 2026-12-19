@@ -789,7 +789,7 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
 `serve`、`export` 與 `import` 會讀取它們。不正確的值會讓指令停止；在 SQLite 上，正確的值會被忽略並記錄警告。
 
 切換儲存方式會從空的資料庫開始：CardOut 不會把 card 從 SQLite 複製到 PostgreSQL。伺服器不會在升級資料表前備份
-資料庫：請先備份（見[備份與還原](#備份與還原)）；SQLite volume 則由 `make up` 自動留一份 snapshot。
+資料庫：請先備份（見[備份與還原](#備份與還原)）。SQLite volume 與內附的 PostgreSQL 則由 `make up` 代勞。
 
 若也想留一份看板檔，請在安裝新版之前，用舊的 binary 執行 `cardout export`。在 Compose 以外，新 binary 的
 `cardout export` 會拒絕較舊的 schema，直到它的 `cardout serve` 完成 migrate 為止（見[從原始碼建置](build.zh-TW.md)）。
@@ -843,8 +843,8 @@ bin/cardout migrate down-to 3
 目前的資料表版本為 41。版本 8 起各自加入欄位、資料表或 policy，或改寫已儲存的值；降到它之前，會連同其值刪除它加入的
 內容。要退回版本 N 之前的版本，請降到 N − 1。下表列出到 25 為止的版本（另見 [Workspace](#workspace)），以及 40 與 41；
 降到 40 之前會一併刪除停用紀錄：`down-to 39` 之後，已停用的使用者可以再次登入；`down-to 40` 則會刪除每個儲存庫的審核狀態，
-請先依照[審核新的儲存庫](#審核新的儲存庫)中的順序處理。使用 PostgreSQL 時，升級到版本 40 前請先備份
-資料庫（`pg_dump`，見[備份與還原](#備份與還原)），因為 `make up` 只為 SQLite 建立快照。
+請先依照[審核新的儲存庫](#審核新的儲存庫)中的順序處理。使用的 PostgreSQL 不是內附的那一個時，每次升級前請先備份
+資料庫（`pg_dump`，見[備份與還原](#備份與還原)），因為 `make up` 不會 dump 它。
 
 | 版本 | 加入的內容                                             |
 | ---- | ------------------------------------------------------ |
@@ -918,7 +918,11 @@ CREATE DATABASE cardout OWNER cardout_app;
 
 備份就是整個資料庫：card、activity、rules、member 與 grant，也包含 [`cardout export`](#compose) 不會匯出的 agent
 token、登入 session、加密保存的 repository token 與 workspace 金鑰。請像保管 `CARDOUT_SECRET` 一樣保管備份，也要保留
-那份 secret：備份中加密的 token 只能用寫入它的伺服器的 secret（或 `CARDOUT_SECRET_PREVIOUS` 中的前一把）打開。
+那份 secret：備份中加密的 token 只能用寫入它的伺服器的 secret（或 `CARDOUT_SECRET_PREVIOUS` 中的前一把）打開。請把 secret
+放在這台 host 之外，並與備份分開：同時擁有兩者的人就擁有那些 token，而只放在 host 上的 secret 會隨 host 一起遺失。
+
+使用 Compose 時，SQLite 與內附的 PostgreSQL 都用 `make backup` 與 `make restore`（見[使用 Compose](#使用-compose)），並
+排程執行（見[每晚備份](../deploy/README.zh-TW.md#compose-部署的每晚備份)）。
 
 **SQLite。** 映像檔裡沒有 `sqlite3`，因此由 `cardout` 執行檔處理，`CARDOUT_DB_DRIVER` 與 `CARDOUT_DB_DSN` 與伺服器相同：
 
@@ -949,28 +953,8 @@ cardout snapshot --dir snapshots --keep 5    # 帶時間戳記的備份，只保
 - `cardout snapshot` 在 `--dir`（預設為資料庫旁的 `snapshots`，以 `0700` 建立）寫入 `cardout-<UTC time>.db`，並只保留
   該目錄中最新的 `--keep` 份（預設 5）。還沒有資料庫時不做任何事。
 
-**Compose。** `make up` 在啟動會升級資料表的新顏色之前，先用新映像檔執行
-`cardout snapshot --dir /data/snapshots --keep ${CARDOUT_SNAPSHOT_KEEP:-5}`，所以每次升級都會在 `cardout-data` volume
-留下一份帶時間戳記的副本。snapshot 失敗時，`make up` 會停下並印出 `make up: could not snapshot the database; the
-running version was left in place`。PostgreSQL profile 不做 snapshot。
-
-```sh
-make backup FILE=cardout-backup.db     # 從正在服務的顏色備份；都沒在跑時改用一次性容器
-make restore FILE=cardout-backup.db    # 停止兩個顏色、還原，再啟動原本在服務的顏色
-```
-
-`make backup` 遇到已存在的 `FILE` 會拒絕，並以 `0600` 權限寫出。`make restore` 會像 `make import` 一樣停止兩個顏色，
-並把被取代的資料庫留在 volume 中，名為 `cardout.db.pre-restore-<time>`。要還原某份 snapshot，先把它從 volume 複製出來，
-例如 `deploy/compose.sh dc run --rm --no-deps -T --entrypoint cat cardout-blue /data/snapshots/<name>.db > snapshot.db`，再執行
-`make restore FILE=snapshot.db`。
-
-volume 中的資料庫已損壞時，`make restore FILE=cardout-backup.db REPLACE_DAMAGED=1` 會傳入 `--replace-damaged`，舊檔案留在
-volume 中，名為 `cardout.db.pre-restore-<time>.damaged`。若失敗或被中斷，兩個顏色都會保持停止：請先重新執行，再執行
-`make up`。若原本沒有顏色在執行（例如因資料庫損壞而不斷重啟），還原後不會啟動任何顏色；輸出會說明這一點，請執行 `make up`
-啟動。
-
-**PostgreSQL。** 請使用 PostgreSQL 本身的工具；`cardout backup`、`restore` 與 `snapshot` 會拒絕 `postgres` driver。
-`pg_dump` 在伺服器運作中也能取得一致的副本：
+**你自己的 PostgreSQL。** 請使用 PostgreSQL 本身的工具；`cardout backup`、`restore` 與 `snapshot` 會拒絕 `postgres`
+driver，`make backup` 與 `make restore` 會拒絕位於其他 host 的資料庫。`pg_dump` 在伺服器運作中也能取得一致的副本：
 
 ```sh
 (umask 077; pg_dump -Fc --enable-row-security -d "$CARDOUT_DB_DSN" -f cardout.dump)
@@ -987,12 +971,100 @@ row-level security 也繼續生效：
 pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 ```
 
-使用 Compose 時，在 `postgres` service 裡執行：
-`(umask 077; deploy/compose.sh dc --profile pg exec -T postgres pg_dump -Fc -U cardout cardout > cardout.dump)`；停止兩個顏色
-（`deploy/compose.sh dc stop cardout-blue cardout-green`）後執行
-`deploy/compose.sh dc --profile pg exec -T postgres pg_restore --clean --if-exists --no-owner -U cardout -d cardout < cardout.dump`，
-再執行 `make up`。CardOut 改以專用 role 連線後，請在這個 `pg_restore` 加上 `--role cardout_app`，還原出的資料表
-才會再次屬於該 role，而不是 superuser。
+#### 使用 Compose
+
+```sh
+make backup FILE="$HOME/cardout-backup.dump"     # CardOut 運作中即可執行；SQLite 慣用 .db
+make restore FILE="$HOME/cardout-backup.dump"
+```
+
+`make backup` 以 `0600` 權限寫出 `FILE`，而且完整之後才會出現。在 PostgreSQL 上它是 `pg_dump -Fc` 的 archive，從頭到尾讀回
+一次才算數；`postgres` service 必須在執行，空的資料庫不會產生備份。請把備份放在 repository
+之外。`.dockerignore` 會把 `cardout-data/`、所有 `*.dump` 與根目錄的 `*.db` 排除在映像建置之外，但使用其他名稱的備份，或其他
+目錄中的 `.db`，會在下一次 `make up` 時隨 build context 送給 Docker。
+
+以下情況會拒絕：
+
+- `FILE` 已經存在；
+- 目錄可由 group 或其他人寫入。以 umask `002` 建立的 checkout 就是如此：請執行 `chmod go-w .`，或把 `FILE` 指定到其他目錄；
+- `CARDOUT_DB_DSN` 位於其他 host，或在內附的 PostgreSQL 中使用 `cardout` 以外的資料庫名稱。
+
+`make backup`、`make up`、`make rollback`、`make restore` 與 `put-back`（見下文）彼此互斥。備份最多等待 15 分鐘；其他的會立刻
+停止，並說明 `nothing was changed`。
+
+**還原 SQLite。** `make restore` 會停止兩個顏色、還原，再啟動原本在服務的顏色。被取代的資料庫留在 volume 中，名為
+`cardout.db.pre-restore-<time>`。在新的 host 上請先執行一次 `make up`：還原是在它建置的映像檔中執行的。
+
+volume 中的資料庫已損壞時，`make restore FILE=cardout-backup.db REPLACE_DAMAGED=1` 會傳入 `--replace-damaged`，舊檔案留在
+volume 中，名為 `cardout.db.pre-restore-<time>.damaged`。若失敗或被中斷，兩個顏色都會保持停止：請先重新執行，再執行
+`make up`。若原本沒有顏色在執行（例如因資料庫損壞而不斷重啟），還原後不會啟動任何顏色；輸出會說明這一點，請執行 `make up`
+啟動。
+
+**還原 PostgreSQL。** `make restore` 只會填入空的資料庫 `cardout`，從不刪除或覆寫資料庫：其中有任何東西時，它不做任何變更，
+並印出把它改名保留的指令。`postgres` 沒在執行時它會啟動它，先檢查整份 dump，再於單一 transaction 中還原，身分是
+`CARDOUT_DB_DSN` 中的 role，還原後的一切都歸它所有。
+
+在新的 host 與新的 volume 上，資料庫本來就是空的。Checkout 寫出 dump 的版本或更新的版本，放回含有相同 `CARDOUT_SECRET`
+的 `.env`，再執行：
+
+```sh
+make restore FILE="$HOME/cardout-backup.dump"
+make up
+```
+
+資料庫正在使用時，先執行一次 `make restore`，再執行它印出的指令，看起來像這樣：
+
+```sh
+deploy/compose.sh dc --profile green stop cardout-blue cardout-green
+deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d postgres \
+  -v ON_ERROR_STOP=1 -c 'ALTER DATABASE cardout RENAME TO cardout_aside_<date>_<time>' </dev/null
+deploy/compose.sh dc --profile pg exec -T postgres createdb -U cardout -O cardout_app cardout </dev/null
+make restore FILE="$HOME/cardout-backup.dump"
+make up
+```
+
+其中任何一個失敗時，`put-back` 會把舊資料庫的名稱改回來：
+
+```sh
+deploy/compose.sh put-back cardout_aside_<date>_<time>
+```
+
+`put-back` 只會刪除空的 `cardout`，已還原的會拒絕。還原成功之後要退回，請以同樣的 `stop` 與 `ALTER DATABASE` 指令把還原出的
+資料庫改成另一個新名稱，再執行 `put-back`。
+
+保留下來的資料庫會一直存在，直到你刪除它，占用的磁碟空間與使用中的相當；沒有任何步驟會檢查空間是否放得下兩份。以下列出
+它們，並刪除不再需要的：
+
+```sh
+deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d postgres -l </dev/null
+deploy/compose.sh dc --profile pg exec -T postgres dropdb -U cardout cardout_aside_<date>_<time> </dev/null
+```
+
+**資料遺失之後，先停止每晚備份**，執行 `sudo systemctl disable --now cardout-backup.timer`。CardOut 一旦在新的、幾乎空白的
+資料庫上執行，每晚的備份都是有效的，並會擠掉一份較舊的，直到完好的備份一份也不剩。還原之後再重新啟用。
+
+**升級之前。** `make up` 在建置之後、新版本 migrate 資料庫之前保存它；做不到時就停止，並保留執行中的版本：
+
+| 資料庫                | 副本                                                                                   |
+| --------------------- | -------------------------------------------------------------------------------------- |
+| SQLite                | `cardout-data` volume 中的 `/data/snapshots/cardout-<UTC time>.db`。                   |
+| 內附的 PostgreSQL     | Host 上 `CARDOUT_SNAPSHOT_DIR` 中的 `cardout-<UTC time>-schema<N>.dump`，權限 `0600`。 |
+| 其他地方的 PostgreSQL | 沒有。每次升級之前請自行執行 `pg_dump`。                                               |
+
+保留最新的 `CARDOUT_SNAPSHOT_KEEP` 份（預設 5）。在 PostgreSQL 上，CardOut 停止時也會保存；只有還沒有資料表的資料庫不會。
+這些副本與資料在同一台 host 上，所以不能取代備份。使用其他地方的 PostgreSQL 時，只有在有顏色執行中時，`make up` 才會警告它不保存
+副本；CardOut 停止時，它會直接 migrate 資料庫，不給任何警告。
+
+`CARDOUT_SNAPSHOT_DIR` 預設為 `./cardout-data/snapshots`，由 `make up` 建立，只有你能存取。自行指定的目錄不得讓 group 或
+其他人寫入（`chmod 700`）。不論目錄在哪裡，其中的 dump 都會依檔名排除在映像建置之外。
+
+PostgreSQL 的 dump 依上文以 `make restore FILE=<dump>` 還原。SQLite 的 snapshot 要先從 volume 複製出來：
+
+```sh
+(umask 077; deploy/compose.sh dc run --rm --no-deps -T --entrypoint cat cardout-blue \
+  /data/snapshots/<name>.db > snapshot.db)
+make restore FILE=snapshot.db
+```
 
 ## 團隊 service 模式
 
@@ -1776,6 +1848,10 @@ DSN 指向其他地方的 PostgreSQL 時，`postgres` service 仍會啟動，也
 
 ### Rollback
 
+有兩種：`make up` 會自行復原失敗的切換，`make rollback` 則在切換成功之後退回。
+
+#### `make up` 失敗時
+
 新色一拿到 leader lock 就會升級資料表，而舊 binary 遇到較新的 schema 只會回 not ready。所以切換前 `make up` 會用新
 image 讀出 schema 版本（`cardout migrate version`，不 migrate 也不取 lock）；新色沒有變成 ready，或舊色停下後
 `make up` 被中斷時，它會復原這次切換，並印出每個步驟：
@@ -1793,7 +1869,7 @@ make up: rollback: the previous version (cardout-blue) is ready again
 2. schema 超過切換前讀到的版本時，用新 image 執行一次 `cardout migrate down-to <version>`；只有新 binary 帶著它新增
    的那些版本的 down migration。往下降會保留切換前寫入的每一筆資料，只刪除較新版本加入的內容。新色沒有 migrate
    時，會印出 `the schema is still at version <n>; nothing to migrate back` 並略過這一步。
-3. 啟動先前的容器，最多等一分鐘讓它的 `/readyz` 回 ready。
+3. 啟動先前的容器，最多等一分鐘（`CARDOUT_READY_WAIT` 更長時以它為準）讓它的 `/readyz` 回 ready。
 
 新版本沒有上線，所以 `make up` 仍以非零值結束；服務由先前的版本提供。SQLite 與 PostgreSQL 都適用。切換前讀不到
 schema 版本時，`make up` 會停下並印出 `make up: could not read the schema version; the running version was left in
@@ -1804,7 +1880,7 @@ ready），並印出手動完成的步驟：
 
 ```text
 make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:
-  1. deploy/compose.sh dc run --rm --no-deps cardout-blue migrate down-to 33
+  1. deploy/compose.sh dc run --rm --no-deps -T cardout-blue migrate down-to 33 </dev/null
      (on SQLite, if that fails: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)
   2. docker start <id>
 See Rollback in docs/modes.md.
@@ -1814,85 +1890,43 @@ See Rollback in docs/modes.md.
    migration。
 2. 使用 SQLite 時，若 down migration 失敗，改為還原 `make up` 在切換前留下的 snapshot。用
    `deploy/compose.sh dc run --rm --no-deps --entrypoint ls cardout-blue /data/snapshots` 列出並選最新的一份。該 snapshot
-   之後到切換之間寫入的資料會遺失；被取代的資料庫會保留為 `cardout.db.pre-restore-<time>`。使用 PostgreSQL 時，
-   還原最近一次的 `pg_dump`（見[備份與還原](#備份與還原)）。
+   之後到切換之間寫入的資料會遺失；被取代的資料庫會保留為 `cardout.db.pre-restore-<time>`。使用內附的 PostgreSQL 時，
+   以 `make restore FILE=<dump>` 還原 `CARDOUT_SNAPSHOT_DIR` 中最新的 dump，它是 `make up` 在切換前留下的（見
+   [使用 Compose](#使用-compose)）；使用你自己的 PostgreSQL 時，還原最近一次的 `pg_dump`。
 3. 以 `docker start <id>` 啟動先前的容器，並確認
    `curl -H 'Host: 127.0.0.1:8080' http://127.0.0.1:8080/readyz` 回 `{"status":"ready"}`。先前那一色啟動後沒有變成 ready 時，`make up` 會印出
    `the previous version (<color>) did not become ready; see Rollback in docs/modes.md`；請用 `docker logs <id>`
    查看它預期的 schema 版本。
 
-### 從 PostgreSQL 17 升級
+#### 以 `make rollback` 退回
 
-PostgreSQL 19 無法讀取 17 的資料目錄，而這個 profile 不會就地升級。請改以 dump 搬移資料。不要先 pull 這個版本：
-它會讓 CardOut 在一個新的、空的資料庫上啟動。若你已經這麼做了，請見[dump 前就已 pull](#dump-前就已-pull)。
+每次切換成功後，`make up` 會在 `CARDOUT_STATE_DIR` 的 `rollback` 中記下目前服務的映像檔與資料表版本，以及先前的那一組。它把
+每次建置標為 `cardout:<commit>`（有未 commit 的變更時加上 `-dirty`）與 `cardout:local`，並保留目前與先前的 tag。
+`make rollback` 退回先前的那一個。單獨執行時不做任何變更：它印出計畫與確認方式，並以非零值結束：
 
-1. 在 pull 這個版本**之前**，先停止 CardOut，讓 dump 期間沒有任何寫入；再記下執行中的 17 容器有多少張 card，
-   並把所有資料 dump 到一個檔案：
-
-   ```sh
-   deploy/compose.sh dc --profile pg --profile green stop cardout-blue cardout-green
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
-   (umask 077; deploy/compose.sh dc --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql)
-   ```
-
-   這個 dump 含有你所有的資料與 role 的 password hash。請把它放在 repository 之外、只有你能讀取（上面的 `umask`
-   會以 `600` 權限建立它），並在步驟 4 之後刪除。
-
-2. 停止整個 stack。舊的 `pg-data` volume 維持原樣；Docker 無法重新命名 volume。
-
-   ```sh
-   deploy/compose.sh dc --profile pg down
-   ```
-
-3. Pull 這個版本並以 19 啟動，它會建立新的、空的 `pg-data-19` volume。把 dump 還原進去：
-
-   ```sh
-   deploy/compose.sh dc --profile pg up -d postgres
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
-   CARDOUT_DB_DRIVER=postgres make up
-   ```
-
-   先只啟動 `postgres`，CardOut 才不會在還原前建立它的資料表。`psql` 會回報 role 與資料庫 `cardout` 已存在：
-   它們是映像檔建立的，這兩個錯誤是預期中的。`psql` 遇到錯誤會繼續執行，所以請檢查它的輸出：若出現其他錯誤，
-   或數量與步驟 1 不同，代表還原不完整。請就此停下並 rollback。
-
-4. 確認無誤後，移除舊的 volume 與 dump。volume 的名稱帶有 compose 專案的前綴：
-
-   ```sh
-   docker volume ls --filter name=pg-data
-   docker volume rm <project>_pg-data
-   rm cardout-pg17.sql
-   ```
-
-若要在步驟 4 之前 rollback，在 `compose.override.yaml` 中指定 17 的映像檔，並把舊的 volume 掛回原本的路徑，
-再重新啟動 stack：
-
-```yaml
-services:
-  postgres:
-    image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
-    volumes: !override
-      - pg-data:/var/lib/postgresql/data
+```sh
+make rollback
+make rollback CONFIRM=cardout:<commit>
 ```
 
-Rollback 會回到步驟 1 當時的資料：升級後在 19 上做的所有寫入都會遺失。若要保留這些寫入，請在 rollback 之前
-先以 `pg_dumpall` 從 19 dump 出來。
+以先前的映像檔作為 `CONFIRM` 時：
 
-#### Dump 前就已 pull
+1. 停止兩個顏色。從這裡到步驟 3 完成為止，CardOut 無法使用。
+2. 先前版本的資料表版本較舊時，以目前的映像檔執行 `cardout migrate down-to <version>`。切換之後寫入的資料列會保留；較新版本
+   加入的內容則連同其值一併消失。
+3. 把先前的映像檔標為 `cardout:local`、啟動它，並最多等待 `CARDOUT_READY_WAIT` 秒讓 `/readyz` 就緒。
 
-若 stack 已經以 19 啟動，CardOut 正在空的 `pg-data-19` volume 上執行，而你的資料仍在 `pg-data` 中。復原方式：
+它只能退回一個版本：之後就沒有先前的版本，直到下一次 `make up`。Checkout 維持原樣，所以請一併 checkout 較舊的 commit，
+否則下一次 `make up` 會再次建置並安裝較新的版本。
 
-1. 加上上面的 rollback override 並重新啟動 stack，讓它以 17 搭配你的資料執行。
-2. 執行步驟 1 進行 dump。
-3. 移除 override，再停止 stack 並刪除空的 19 volume：
+沒有紀錄、紀錄中沒有先前的版本、映像檔已不存在（例如執行過 `docker image prune -a`），或其他人可以寫入 state 目錄時，它會
+拒絕且不做任何變更；最後一種情況請先 `chmod 700` 並檢查紀錄。`make up` 不會在這樣的目錄中寫入紀錄，並會以警告說明。
 
-   ```sh
-   deploy/compose.sh dc --profile pg down
-   docker volume rm <project>_pg-data-19
-   ```
-
-4. 從步驟 3 繼續。
+**Down migration 失敗時**，CardOut 維持停止。輸出會指出 `make up` 在升級前留下的最新副本，以及還原它的指令：SQLite 為對
+volume 中的 snapshot 執行 `cardout restore`；內附的 PostgreSQL 為把資料庫改名保留的指令，再執行
+`make restore FILE=<dump>`（見[使用 Compose](#使用-compose)）。其他地方的 PostgreSQL 沒有這樣的副本：請以 `pg_restore`
+還原你自己的備份。該副本之後寫入的資料列會遺失。接著再執行一次相同的 `make rollback CONFIRM=…`，它會發現資料表版本已是較舊的
+那一個，並啟動先前的映像檔。被中斷的執行也以同樣方式完成。
 
 ## CI 與發行
 

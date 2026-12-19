@@ -10,10 +10,14 @@ The Docker files in this directory are behind `make up` and the released image (
 | [`compose.yaml`](compose.yaml)             | The stack `make up` starts: Caddy, CardOut and optional PostgreSQL.     |
 | [`Dockerfile`](Dockerfile)                 | The image `make up` and CI build from source, from the repository root. |
 | [`Dockerfile.release`](Dockerfile.release) | The released image: `goreleaser` puts its prebuilt binary in it.        |
-| [`compose.sh`](compose.sh)                 | What `make up`, `down`, `export`, `import`, `backup`, `restore` run.    |
+| [`compose.sh`](compose.sh)                 | What `make up`, `down`, `rollback`, `export`, `import`, `backup` and    |
+|                                            | `restore` run.                                                          |
+| [`backup.sh`](backup.sh)                   | The [nightly backup](#nightly-backup-of-the-compose-deployment).        |
+| [`lib.sh`](lib.sh)                         | What `compose.sh` and `backup.sh` share.                                |
 | [`compose_test.sh`](compose_test.sh)       | Tests `compose.sh` against a stub `docker`; `make test` runs it.        |
 | `caddy/`                                   | The configuration of the proxy in `compose.yaml`.                       |
-| `systemd/`                                 | A Linux service unit.                                                   |
+| `postgres/`                                | Creates the role `cardout_app` on a new PostgreSQL volume.              |
+| `systemd/`                                 | Linux units: the native service, and the nightly backup of the stack.   |
 | `launchd/`                                 | A macOS LaunchAgent.                                                    |
 
 `compose.yaml` runs with the repository root as its project directory, so start it with `make up`, not
@@ -67,9 +71,13 @@ behind a load balancer that polls `/readyz`.
 
 ## Backup and restore
 
+This section is for the native service. For the Compose deployment, use `make backup` and `make restore` (see
+[With Compose](../docs/modes.md#with-compose)) and the
+[nightly backup](#nightly-backup-of-the-compose-deployment).
+
 With SQLite, the `cardout` binary backs the database up and restores it; run it in the service's working directory,
 as the service's user, with the same `CARDOUT_DB_DSN`. A backup holds every table, tokens, sessions and keys
-included, so keep it private, and keep `CARDOUT_SECRET` with it. See
+included, so keep it private. Keep `CARDOUT_SECRET` too, off the host and apart from the backups. See
 [Backup and restore](../docs/modes.md#backup-and-restore) for what each command checks.
 
 - `cardout backup --file <path>` runs while the service is up; `--file -` writes to stdout.
@@ -85,11 +93,91 @@ included, so keep it private, and keep `CARDOUT_SECRET` with it. See
 With PostgreSQL, use `pg_dump` while the service runs and `pg_restore` with it stopped:
 
 ```sh
-(umask 077; pg_dump -Fc -d "$CARDOUT_DB_DSN" -f cardout.dump)
+(umask 077; pg_dump -Fc --enable-row-security -d "$CARDOUT_DB_DSN" -f cardout.dump)
 pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump   # service stopped
 ```
 
 Each service section below shows the SQLite commands for its layout.
+
+## Nightly backup of the Compose deployment
+
+[`systemd/cardout-backup.timer`](systemd/cardout-backup.timer) runs `deploy/backup.sh` every night between 03:00 and
+03:15, or at boot when the host was off then. It runs `make backup`'s script into `CARDOUT_BACKUP_DIR`, as
+`cardout-<UTC time>.dump` (PostgreSQL) or `.db` (SQLite), and keeps the newest `CARDOUT_BACKUP_KEEP` (default 14). It
+does not cover the native service, a PostgreSQL elsewhere, or macOS: there is no launchd twin. The files are neither
+encrypted nor uploaded.
+
+### Install (backup)
+
+The units expect the checkout in `/opt/cardout`. For another path, change `WorkingDirectory` in both `.service` files.
+
+1. Make the directory, on another disk or a share from another host, mounted. Create the empty file `.cardout-backup`
+   in it once: the job refuses a directory without it, so a share that is not mounted is noticed instead of filled.
+
+   ```sh
+   sudo install -d -m 0700 /mnt/backup/cardout
+   sudo touch /mnt/backup/cardout/.cardout-backup
+   ```
+
+   Only its owner may write to it. Use one directory per deployment, since the job removes the oldest files by their
+   name, and none under `/tmp` or `/var/tmp`, which the unit sees as private empty ones.
+
+2. Add the settings to `/opt/cardout/.env`. With `CARDOUT_ALERT_SLACK_WEBHOOK` set, a failure is posted there; without
+   it, a failure shows only in the journal and in `systemctl --failed`.
+
+   ```sh
+   CARDOUT_BACKUP_DIR=/mnt/backup/cardout
+   CARDOUT_ALERT_SLACK_WEBHOOK=<a Slack incoming webhook's URL>
+   ```
+
+3. The job runs the checkout's scripts as root, so whoever can write to the checkout is root. Give it, and every
+   directory above it, to root alone, and run `make` with `sudo` from then on:
+
+   ```sh
+   sudo chown -R root:root /opt/cardout
+   sudo chmod -R go-w /opt/cardout
+   ```
+
+   A GitHub App key in `secrets/` must belong to the container's user again afterwards:
+   `sudo chown 10001 /opt/cardout/secrets/github-app.pem`. To run the job as another account, set `User=` in both
+   `.service` files; it must be able to use Docker, read `.env` and write the backups.
+
+4. Install the three units, enable the timer and take one backup now:
+
+   ```sh
+   cd /opt/cardout
+   sudo install -m 0644 deploy/systemd/cardout-backup.service deploy/systemd/cardout-backup-alert.service \
+     deploy/systemd/cardout-backup.timer /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now cardout-backup.timer
+   sudo systemctl start cardout-backup.service
+   ```
+
+`cardout-backup-alert.service` is not enabled: systemd starts it when the job was killed or could not report its own
+failure. Before systemd 251 it cannot tell the two apart, and you get two alerts for one failure.
+
+### Check (backup)
+
+```sh
+systemctl list-timers cardout-backup.timer             # must show a next run
+journalctl -u cardout-backup.service -n 20             # "backed up ...", and any warning
+sudo ls -l /mnt/backup/cardout
+sudo systemctl start cardout-backup-alert.service      # posts a test alert; fails without a webhook
+```
+
+Nothing tells you about a timer that was never enabled, so look at `list-timers` after the install and after each move
+to another host. The job warns when the directory is on the same filesystem as Docker's data. Try a restore now and
+then, on another host: [With Compose](../docs/modes.md#with-compose) has the steps.
+
+### After data loss
+
+Stop the timer before you start CardOut again, or the backups of the new, nearly empty database push out the good ones:
+
+```sh
+sudo systemctl disable --now cardout-backup.timer
+```
+
+Restore (see [With Compose](../docs/modes.md#with-compose)), then enable it again.
 
 ## systemd (Linux)
 

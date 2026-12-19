@@ -875,7 +875,8 @@ warning.
 
 Switching storage starts from an empty database: CardOut does not copy cards from SQLite to PostgreSQL. The server
 does not back the database up before it upgrades the tables: take a backup first (see
-[Backup and restore](#backup-and-restore)); `make up` takes one of a SQLite volume for you.
+[Backup and restore](#backup-and-restore)). `make up` does it for you, for the SQLite volume and the bundled
+PostgreSQL.
 
 To keep a board file as well, run `cardout export` with the old binary before you install the new one. Outside
 Compose, the new binary's `cardout export` refuses the older schema until its `cardout serve` has migrated it (see
@@ -936,8 +937,8 @@ going down past one drops what it added, with its values. For a release from bef
 table names the versions up to 25 (see also [Workspaces](#workspaces)), 40, which takes the deactivations with it: a
 deactivated user may sign in again after `down-to 39`, and 41: `down-to 40` drops every repository's review, so follow
 the order in [Reviewing new repositories](#reviewing-new-repositories) first. On
-PostgreSQL, back the database up (`pg_dump`, see [Backup and restore](#backup-and-restore)) before you upgrade to
-version 40, since `make up` snapshots SQLite only.
+a PostgreSQL that is not the bundled one, back the database up (`pg_dump`, see
+[Backup and restore](#backup-and-restore)) before every upgrade, since `make up` does not dump it.
 
 | Version | Adds                                                                               |
 | ------- | ---------------------------------------------------------------------------------- |
@@ -1016,7 +1017,12 @@ To check a role, `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'c
 A backup is the whole database: cards, activity, rules, members and grants, and also the agent tokens, sign-in
 sessions, sealed repository tokens and workspace keys that [`cardout export`](#compose) leaves out. Keep it as private
 as `CARDOUT_SECRET`, and keep that secret too: the sealed tokens in a backup open only with the secret, or the
-previous one in `CARDOUT_SECRET_PREVIOUS`, of the server that wrote them.
+previous one in `CARDOUT_SECRET_PREVIOUS`, of the server that wrote them. Keep the secret off the host and apart from
+the backups: who has both has the tokens, and a lost host takes a secret kept only there with it.
+
+With Compose, use `make backup` and `make restore`, on SQLite and on the bundled PostgreSQL alike (see
+[With Compose](#with-compose)), and schedule them (see
+[Nightly backup](../deploy/README.md#nightly-backup-of-the-compose-deployment)).
 
 **SQLite.** The image has no `sqlite3`, so the `cardout` binary does it, with the same `CARDOUT_DB_DRIVER` and
 `CARDOUT_DB_DSN` as the server:
@@ -1052,29 +1058,9 @@ cardout snapshot --dir snapshots --keep 5    # timestamped backup, the newest 5 
 - `cardout snapshot` writes `cardout-<UTC time>.db` into `--dir` (default `snapshots`, beside the database; created
   `0700`) and removes all but the newest `--keep` (default 5) there. Without a database yet it does nothing.
 
-**Compose.** `make up` runs `cardout snapshot --dir /data/snapshots --keep ${CARDOUT_SNAPSHOT_KEEP:-5}` with the new
-image before it starts the new color, which upgrades the tables, so every upgrade leaves a timestamped copy in the
-`cardout-data` volume. When the snapshot fails, `make up` stops with `make up: could not snapshot the database; the
-running version was left in place`. The PostgreSQL profile takes no snapshot.
-
-```sh
-make backup FILE=cardout-backup.db     # from the serving color, or a one-off container when none runs
-make restore FILE=cardout-backup.db    # stops the colors, restores, starts the color that was serving
-```
-
-`make backup` refuses a `FILE` that already exists and writes it mode `0600`. `make restore` stops the colors as
-`make import` does, and leaves the replaced database in the volume as `cardout.db.pre-restore-<time>`. To restore a
-snapshot, copy it out of the volume first, for example
-`deploy/compose.sh dc run --rm --no-deps -T --entrypoint cat cardout-blue /data/snapshots/<name>.db > snapshot.db`, then
-`make restore FILE=snapshot.db`.
-
-When the database in the volume is damaged, `make restore FILE=cardout-backup.db REPLACE_DAMAGED=1` passes
-`--replace-damaged`, and the old files stay in the volume as `cardout.db.pre-restore-<time>.damaged`. If it fails or is
-interrupted, the colors stay stopped: run it again before `make up`. When no color was running, as when it kept
-restarting on the damaged database, none is started afterwards; the output says so, and `make up` starts it.
-
-**PostgreSQL.** Use PostgreSQL's own tools; `cardout backup`, `restore` and `snapshot` refuse a `postgres` driver.
-`pg_dump` takes a consistent copy while the server runs:
+**PostgreSQL of your own.** Use PostgreSQL's own tools; `cardout backup`, `restore` and `snapshot` refuse a
+`postgres` driver, and `make backup` and `make restore` refuse a database on another host. `pg_dump` takes a
+consistent copy while the server runs:
 
 ```sh
 (umask 077; pg_dump -Fc --enable-row-security -d "$CARDOUT_DB_DSN" -f cardout.dump)
@@ -1092,12 +1078,109 @@ tables keep their owner and the row-level security between workspaces stays in f
 pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 ```
 
-With Compose, run them in the `postgres` service:
-`(umask 077; deploy/compose.sh dc --profile pg exec -T postgres pg_dump -Fc -U cardout cardout > cardout.dump)`, and,
-with the colors stopped (`deploy/compose.sh dc stop cardout-blue cardout-green`),
-`deploy/compose.sh dc --profile pg exec -T postgres pg_restore --clean --if-exists --no-owner -U cardout -d cardout < cardout.dump`,
-then `make up`. Once CardOut connects as a role of its own, add `--role cardout_app` to that `pg_restore`, so the
-restored tables are that role's again and not the superuser's.
+#### With Compose
+
+```sh
+make backup FILE="$HOME/cardout-backup.dump"     # while CardOut runs; .db by convention on SQLite
+make restore FILE="$HOME/cardout-backup.dump"
+```
+
+`make backup` writes `FILE` mode `0600`, and only once it is complete. On PostgreSQL it is a `pg_dump -Fc` archive,
+read back to the end before it counts; the `postgres` service must be running, and an empty database gives no backup.
+Keep backups outside the repository. `.dockerignore` keeps `cardout-data/`, every `*.dump` and a `*.db` in the root out
+of the image build, but a backup under another name, or a `.db` in another directory, goes to Docker with the build
+context at the next `make up`.
+
+It refuses:
+
+- a `FILE` that already exists;
+- a directory its group or others may write to. A checkout made with umask `002` is one: run `chmod go-w .`, or name a
+  `FILE` in another directory;
+- a `CARDOUT_DB_DSN` on another host or, in the bundled PostgreSQL, with another database name than `cardout`.
+
+`make backup`, `make up`, `make rollback`, `make restore` and `put-back` (below) exclude each other. A backup waits up
+to 15 minutes for its turn; the others stop at once with `nothing was changed`.
+
+**Restoring SQLite.** `make restore` stops the colors, restores and starts the color that was serving. It leaves the
+replaced database in the volume as `cardout.db.pre-restore-<time>`. On a new host, run `make up` once first: the restore
+runs in the image it builds.
+
+When the database in the volume is damaged, `make restore FILE=cardout-backup.db REPLACE_DAMAGED=1` passes
+`--replace-damaged`, and the old files stay in the volume as `cardout.db.pre-restore-<time>.damaged`. If it fails or is
+interrupted, the colors stay stopped: run it again before `make up`. When no color was running, as when it kept
+restarting on the damaged database, none is started afterwards; the output says so, and `make up` starts it.
+
+**Restoring PostgreSQL.** `make restore` fills an empty database `cardout` and nothing else. It never drops or
+overwrites one: when the database holds anything, it changes nothing and prints the commands that set it aside under
+another name. It starts `postgres` when it is not running, checks the whole dump first, and restores it in one
+transaction, as the role in `CARDOUT_DB_DSN`, which then owns all of it.
+
+On a new host, with a new volume, the database is empty already. Check out the version that wrote the dump or a newer
+one, put back `.env` with the same `CARDOUT_SECRET`, then:
+
+```sh
+make restore FILE="$HOME/cardout-backup.dump"
+make up
+```
+
+Over a database in use, run `make restore` once, then the commands it prints. They look like this:
+
+```sh
+deploy/compose.sh dc --profile green stop cardout-blue cardout-green
+deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d postgres \
+  -v ON_ERROR_STOP=1 -c 'ALTER DATABASE cardout RENAME TO cardout_aside_<date>_<time>' </dev/null
+deploy/compose.sh dc --profile pg exec -T postgres createdb -U cardout -O cardout_app cardout </dev/null
+make restore FILE="$HOME/cardout-backup.dump"
+make up
+```
+
+When one of them fails, `put-back` gives the old database its name again:
+
+```sh
+deploy/compose.sh put-back cardout_aside_<date>_<time>
+```
+
+`put-back` drops only an empty `cardout` and refuses a restored one. To go back after a restore that worked, set the
+restored database aside under a new name with the same `stop` and `ALTER DATABASE` commands, then run `put-back`.
+
+A database set aside stays until you drop it, and takes as much disk as the one in use; nothing checks that there is
+room for both. List them, and drop one you no longer need:
+
+```sh
+deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d postgres -l </dev/null
+deploy/compose.sh dc --profile pg exec -T postgres dropdb -U cardout cardout_aside_<date>_<time> </dev/null
+```
+
+**After data loss, stop the nightly backup first**, with `sudo systemctl disable --now cardout-backup.timer`. Once
+CardOut runs on a new, nearly empty database, each night's backup is valid and pushes out an older one, until no good
+one is left. Enable it again after the restore.
+
+**Before an upgrade.** `make up` saves the database after the build and before the new version migrates it, and stops
+with the running version left in place when it cannot:
+
+| Database               | The copy                                                                                |
+| ---------------------- | --------------------------------------------------------------------------------------- |
+| SQLite                 | `/data/snapshots/cardout-<UTC time>.db` in the `cardout-data` volume.                   |
+| The bundled PostgreSQL | `cardout-<UTC time>-schema<N>.dump` in `CARDOUT_SNAPSHOT_DIR` on the host, mode `0600`. |
+| A PostgreSQL elsewhere | None. Run `pg_dump` yourself before every upgrade.                                      |
+
+The newest `CARDOUT_SNAPSHOT_KEEP` (default 5) are kept. On PostgreSQL the copy is also taken when CardOut is
+stopped; only a database without tables yet has none. These copies are on the same host as the data, so they do not
+replace a backup. For a PostgreSQL elsewhere `make up` warns that it takes no copy only while a color is running; with
+CardOut stopped it migrates the database without a word.
+
+`CARDOUT_SNAPSHOT_DIR` defaults to `./cardout-data/snapshots`, which `make up` creates for you alone. One of your own
+must not be writable by its group or others (`chmod 700`). Its dumps stay out of the image build by their name, wherever
+it is.
+
+A PostgreSQL dump restores with `make restore FILE=<dump>` as above. A SQLite snapshot is copied out of the volume
+first:
+
+```sh
+(umask 077; deploy/compose.sh dc run --rm --no-deps -T --entrypoint cat cardout-blue \
+  /data/snapshots/<name>.db > snapshot.db)
+make restore FILE=snapshot.db
+```
 
 ## Team service mode
 
@@ -1992,6 +2075,10 @@ The profile keeps its data in the `pg-data-19` volume. PostgreSQL 18 and later k
 
 ### Rollback
 
+There are two: `make up` undoes a switch that failed on its own, and `make rollback` goes back after one that worked.
+
+#### When `make up` fails
+
 The new color upgrades the tables as soon as it holds the leader lock, and the previous binary reports not ready on
 a newer schema. So before a switch `make up` reads the schema version with the new image (`cardout migrate version`,
 which neither migrates nor takes the lock), and when the new color does not become ready, or `make up` is
@@ -2011,7 +2098,8 @@ make up: rollback: the previous version (cardout-blue) is ready again
    with the new image, since only the new binary holds the down migrations of the versions it added. Going down keeps
    every row written before the switch and drops only what the newer versions added. When the new color did not
    migrate, it prints `the schema is still at version <n>; nothing to migrate back` and skips this step.
-3. It starts the previous container and waits up to a minute for its `/readyz`.
+3. It starts the previous container and waits up to a minute, or `CARDOUT_READY_WAIT` when that is longer, for its
+   `/readyz`.
 
 `make up` still exits non-zero, since the new version did not go live; the previous version serves. This works on
 SQLite and PostgreSQL alike. When the schema version cannot be read before the switch, `make up` stops with `make
@@ -2022,7 +2110,7 @@ stopped, since it would only report not ready, and prints the steps to finish by
 
 ```text
 make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:
-  1. deploy/compose.sh dc run --rm --no-deps cardout-blue migrate down-to 33
+  1. deploy/compose.sh dc run --rm --no-deps -T cardout-blue migrate down-to 33 </dev/null
      (on SQLite, if that fails: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)
   2. docker start <id>
 See Rollback in docs/modes.md.
@@ -2033,91 +2121,47 @@ See Rollback in docs/modes.md.
 2. On SQLite, when the down migration fails, restore the snapshot `make up` took before the switch instead. List
    them with `deploy/compose.sh dc run --rm --no-deps --entrypoint ls cardout-blue /data/snapshots` and pick the newest.
    Rows written between that snapshot and the switch are lost, and the replaced database is kept as
-   `cardout.db.pre-restore-<time>`. On PostgreSQL, restore your latest `pg_dump` (see
-   [Backup and restore](#backup-and-restore)).
+   `cardout.db.pre-restore-<time>`. On the bundled PostgreSQL, restore the newest dump in `CARDOUT_SNAPSHOT_DIR`,
+   which `make up` took before the switch, with `make restore FILE=<dump>` (see [With Compose](#with-compose)); on
+   one of your own, your latest `pg_dump`.
 3. Start the previous container with `docker start <id>` and check that
    `curl -H 'Host: 127.0.0.1:8080' http://127.0.0.1:8080/readyz` returns `{"status":"ready"}`. When the previous
    color does not become ready after the start, `make up` prints
    `the previous version (<color>) did not become ready; see Rollback in docs/modes.md`; check `docker logs <id>`
    for the schema version it expects.
 
-### Upgrading from PostgreSQL 17
+#### Going back with `make rollback`
 
-A PostgreSQL 19 server cannot read a 17 data directory, and the profile does not upgrade it in place. Move the data
-with a dump instead. Do not pull this version first: it starts CardOut on a new, empty database. If you already did,
-see [Pulled before dumping](#pulled-before-dumping).
+After each successful switch `make up` notes, in `rollback` in `CARDOUT_STATE_DIR`, the image and table version now
+serving and the ones before them. It tags every build `cardout:<commit>` (`-dirty` with uncommitted changes) beside
+`cardout:local`, and keeps the current and the previous tag. `make rollback` goes back to the previous one. Alone, it
+changes nothing: it prints the plan and how to confirm it, and exits non-zero:
 
-1. **Before** you pull this version, stop CardOut so nothing writes while you dump, then note how many cards the
-   running 17 container holds and dump everything to a file:
-
-   ```sh
-   deploy/compose.sh dc --profile pg --profile green stop cardout-blue cardout-green
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
-   (umask 077; deploy/compose.sh dc --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql)
-   ```
-
-   The dump holds all of your data and the role's password hash. Keep it outside the repository, readable only by
-   you (the `umask` above creates it with mode `600`), and delete it after step 4.
-
-2. Stop the stack. The old `pg-data` volume is left as it is; Docker cannot rename volumes.
-
-   ```sh
-   deploy/compose.sh dc --profile pg down
-   ```
-
-3. Pull this version and start it on 19, which creates the new, empty `pg-data-19` volume. Restore the dump into
-   it:
-
-   ```sh
-   deploy/compose.sh dc --profile pg up -d postgres
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
-   CARDOUT_DB_DRIVER=postgres make up
-   ```
-
-   Start only `postgres` first, so CardOut does not create its tables before the restore. `psql` reports that
-   the role and the database `cardout` already exist: the image created them, and those two errors are expected.
-   `psql` carries on past errors, so read its output: if any other error appears, or the count differs from step 1,
-   the restore is incomplete. Stop there and roll back.
-
-4. Once you are satisfied, remove the old volume and the dump. The volume's name carries the compose project's
-   prefix:
-
-   ```sh
-   docker volume ls --filter name=pg-data
-   docker volume rm <project>_pg-data
-   rm cardout-pg17.sql
-   ```
-
-To roll back before step 4, put the 17 image and the old volume at its old path in a `compose.override.yaml`, and
-start the stack again:
-
-```yaml
-services:
-  postgres:
-    image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
-    volumes: !override
-      - pg-data:/var/lib/postgresql/data
+```sh
+make rollback
+make rollback CONFIRM=cardout:<commit>
 ```
 
-Rolling back returns to the data as it was at step 1: every write made on 19 since the upgrade is lost. To keep
-those writes, dump them from 19 with `pg_dumpall` before you roll back.
+With the previous image as `CONFIRM`:
 
-#### Pulled before dumping
+1. It stops both colors. CardOut is down from here until step 3 is done.
+2. When the previous version has an older table version, it runs `cardout migrate down-to <version>` with the current
+   image. Rows written since the switch stay; what the newer versions added goes, with its values.
+3. It tags the previous image `cardout:local`, starts it and waits up to `CARDOUT_READY_WAIT` seconds for `/readyz`.
 
-If the stack already started on 19, CardOut is running on the empty `pg-data-19` volume, and your data is still in
-`pg-data`. Recover it:
+It goes back one version only: afterwards there is no previous one until the next `make up`. The checkout stays as it
+is, so check out the older commit as well, or the next `make up` builds and installs the newer version again.
 
-1. Add the rollback override above and start the stack again, so it runs on 17 with your data.
-2. Run step 1 to dump it.
-3. Remove the override, then stop the stack and drop the empty 19 volume:
+It refuses, with nothing changed, when there is no record or no previous version in it, when the image is gone (such as
+after `docker image prune -a`), and when others may write to the state directory (`chmod 700` it and check the record
+first). `make up` writes no record into such a directory, and says so in a warning.
 
-   ```sh
-   deploy/compose.sh dc --profile pg down
-   docker volume rm <project>_pg-data-19
-   ```
-
-4. Continue from step 3.
+**When the down migration fails**, CardOut stays stopped. The output names the newest copy `make up` took before an
+upgrade and the commands that restore it: on SQLite a `cardout restore` of the snapshot in the volume; on the bundled
+PostgreSQL the commands that set the database aside, then `make restore FILE=<dump>` (see
+[With Compose](#with-compose)). For a PostgreSQL elsewhere there is no such copy: restore your own backup with
+`pg_restore`. Rows written after that copy are lost. Then run the same `make rollback CONFIRM=…` again, which finds
+the older table version and starts the previous image. An interrupted run is finished the same way.
 
 ## CI and releases
 
