@@ -1,5 +1,5 @@
 #!/bin/bash
-# make up / make down / make export / make import / make backup / make restore.
+# make up / make down / make rollback / make export / make import / make backup / make restore.
 # The idle color does not listen on 8080 until it holds the leader lock.
 # A failed new color is removed, the schema it migrated is rolled back, and the previous
 # color is started again.
@@ -201,17 +201,25 @@ ready_wait=""
 
 # Work an interrupted or failed run must undo: a temp file to remove, a color to drop,
 # the schema version to migrate back to, a stopped container to start again and the color
-# it is, whose /readyz is then awaited.
+# it is, whose /readyz is then awaited; and the image a make rollback that has begun to
+# change things was going back to, so one cut short says how to finish.
 cleanup_tmp=""
 cleanup_drop=""
 cleanup_schema=""
 cleanup_start=""
 cleanup_old=""
+cleanup_rollback=""
 
 on_exit() {
 	local rc=$?
 	trap - EXIT
 	trap '' INT TERM
+	if [ -n "$cleanup_rollback" ]; then
+		echo "make rollback: stopped part-way; run make rollback CONFIRM=$cleanup_rollback again" >&2
+		if [ "$rc" -eq 0 ]; then
+			rc=1
+		fi
+	fi
 	if [ -n "$cleanup_tmp" ]; then
 		rm -f "$cleanup_tmp"
 	fi
@@ -691,6 +699,152 @@ cmd_up() {
 	echo "CardOut is ready at $(public_url)"
 }
 
+# record_file prints where the rollback record is, without creating its directory.
+record_file() {
+	local dir
+	dir=$(env_file_value CARDOUT_STATE_DIR)
+	printf '%s/rollback' "${dir:-./cardout-data/deploy}"
+}
+
+# rollback_plan says what make rollback would do and how to confirm it.
+rollback_plan() {
+	local current_image=$1 current_schema=$2 previous_image=$3 previous_schema=$4
+	{
+		echo "make rollback: this replaces the running version with the one before it:"
+		echo "  running:   $current_image (schema $current_schema)"
+		echo "  previous:  $previous_image (schema $previous_schema)"
+		if [ "$current_schema" = "$previous_schema" ]; then
+			echo "make rollback: the schema stays at version $previous_schema."
+		else
+			echo "make rollback: the schema is migrated down to version $previous_schema; data written since the switch is kept."
+		fi
+		echo "make rollback: CardOut is down while this runs."
+		echo "make rollback: to go ahead, run make rollback CONFIRM=$previous_image"
+	} >&2
+}
+
+# rollback_restore tells how to get past a failed down migration: the newest snapshot make up
+# took before an upgrade, and the command that restores it. CardOut stays stopped.
+rollback_restore() {
+	local want=$1 image=$2 dir newest
+	echo "make rollback: migrate down-to $want failed; CardOut stays stopped and nothing serves" >&2
+	if [ "$(db_driver)" = "postgres" ] && [ "$(db_host)" != "postgres" ]; then
+		echo "make rollback: the database is external, so make up took no pre-upgrade dump of it" >&2
+		echo "make rollback: restore it from your own backup with pg_restore" >&2
+	elif [ "$(db_driver)" = "postgres" ]; then
+		dir=$(env_file_value CARDOUT_SNAPSHOT_DIR)
+		dir=${dir:-./cardout-data/snapshots}
+		local dumps=("$dir"/cardout-*-schema*.dump)
+		newest=${dumps[$((${#dumps[@]} - 1))]}
+		if [ -f "$newest" ]; then
+			echo "make rollback: the newest pre-upgrade dump is $newest" >&2
+			echo "make rollback: restore it with: make restore FILE=$newest" >&2
+		else
+			echo "make rollback: there is no pre-upgrade dump in $dir" >&2
+			echo "make rollback: restore a dump of your own with: make restore FILE=<dump>" >&2
+		fi
+	else
+		newest=$(compose run --rm --no-deps --pull never -T --entrypoint sh cardout-blue \
+			-c 'ls /data/snapshots/cardout-*.db 2>/dev/null | tail -n 1' 2>/dev/null || true)
+		if [ -n "$newest" ]; then
+			echo "make rollback: the newest pre-upgrade snapshot is $newest, in the data volume" >&2
+		else
+			newest="/data/snapshots/<newest>.db"
+			echo "make rollback: the pre-upgrade snapshots are in /data/snapshots, in the data volume" >&2
+		fi
+		echo "make rollback: restore it with: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file $newest" >&2
+	fi
+	echo "make rollback: then run make rollback CONFIRM=$image again" >&2
+}
+
+# cmd_rollback goes back to the version the last make up replaced: it stops CardOut, migrates
+# the schema down with the image that moved it up, tags the previous image cardout:local and
+# starts it as blue. Rows written since the switch stay.
+cmd_rollback() {
+	local confirm=$1 file current_image current_schema previous_image previous_schema
+	file=$(record_file)
+	if [ ! -f "$file" ]; then
+		echo "make rollback: there is no rollback record at $file; make up writes it" >&2
+		exit 1
+	fi
+	current_image=$(record_value current_image "$file")
+	current_schema=$(record_value current_schema "$file")
+	previous_image=$(record_value previous_image "$file")
+	previous_schema=$(record_value previous_schema "$file")
+	if [ -z "$previous_image" ]; then
+		echo "make rollback: $file names no previous version, so there is nothing to roll back to" >&2
+		exit 1
+	fi
+	case "$previous_schema" in
+	"" | *[!0-9]*)
+		echo "make rollback: $file names no schema version for $previous_image; nothing was changed" >&2
+		exit 1
+		;;
+	esac
+	if [ "$confirm" != "$previous_image" ]; then
+		if [ -n "$confirm" ]; then
+			echo "make rollback: CONFIRM=$confirm is not the previous image; nothing was changed" >&2
+		fi
+		rollback_plan "$current_image" "$current_schema" "$previous_image" "$previous_schema"
+		exit 1
+	fi
+	ready_wait=$(ready_tries rollback) || exit 1
+	if ! docker image inspect "$previous_image" >/dev/null 2>&1; then
+		echo "make rollback: the image $previous_image is gone; nothing was changed" >&2
+		exit 1
+	fi
+	stop_colors
+	if [ -n "$stop_failed" ]; then
+		echo "make rollback: could not stop CardOut; nothing was changed" >&2
+		exit 1
+	fi
+	local have
+	if ! have=$(schema_version); then
+		echo "make rollback: could not read the schema version; nothing was changed" >&2
+		exit 1
+	fi
+	# From here the version that served no longer fits, so on_exit must not start it again.
+	cleanup_start=""
+	cleanup_rollback=$previous_image
+	if [ "$have" -gt "$previous_schema" ]; then
+		echo "make rollback: migrating the schema down from version $have to $previous_schema" >&2
+		if ! compose run --rm --no-deps --pull never -T cardout-blue migrate down-to "$previous_schema"; then
+			cleanup_rollback=""
+			rollback_restore "$previous_schema" "$previous_image"
+			exit 1
+		fi
+	fi
+	if ! docker tag "$previous_image" cardout:local; then
+		cleanup_rollback=""
+		echo "make rollback: could not tag $previous_image as cardout:local; CardOut stays stopped, run make rollback CONFIRM=$previous_image again" >&2
+		exit 1
+	fi
+	drop_color cardout-green
+	compose up -d --no-build --remove-orphans proxy >/dev/null
+	compose up -d --no-build --no-deps --force-recreate cardout-blue >/dev/null
+	if ! wait_exec cardout-blue 8080 /readyz '"status":"ready"' "$ready_wait" || ! wait_url "$(ready_url)" 60; then
+		cleanup_rollback=""
+		echo "make rollback: $previous_image did not become ready; see docker logs $(container_id cardout-blue)" >&2
+		exit 1
+	fi
+	hold_restart "$(container_id cardout-blue)"
+	local tmp
+	if tmp=$(mktemp "$file.XXXXXX" 2>/dev/null); then
+		cleanup_tmp=$tmp
+		chmod 600 "$tmp"
+		printf '%s\n' "current_image=$previous_image" "current_schema=$previous_schema" \
+			"previous_image=" "previous_schema=" \
+			"written=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$tmp"
+		mv "$tmp" "$file"
+		cleanup_tmp=""
+	else
+		rm -f "$file" 2>/dev/null || true
+		echo "make rollback: warning: could not rewrite $file" >&2
+	fi
+	cleanup_rollback=""
+	echo "CardOut is back on $previous_image at $(public_url)"
+}
+
 cmd_down() {
 	dc --profile green --profile pg down --remove-orphans
 }
@@ -818,6 +972,7 @@ cmd_restore() {
 case "${1:-}" in
 up) cmd_up ;;
 down) cmd_down ;;
+rollback) cmd_rollback "${2:-}" ;;
 dc)
 	shift
 	dc "$@"
@@ -827,7 +982,7 @@ import) cmd_import "${2:-}" "${3:-}" ;;
 backup) cmd_backup "${2:-}" ;;
 restore) cmd_restore "${2:-}" "${3:-}" ;;
 *)
-	echo "usage: deploy/compose.sh up|down|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE [1]|dc ARGS..." >&2
+	echo "usage: deploy/compose.sh up|down|rollback [IMAGE]|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE [1]|dc ARGS..." >&2
 	exit 1
 	;;
 esac
