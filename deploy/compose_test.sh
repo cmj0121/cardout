@@ -2019,10 +2019,32 @@ alerted "CARDOUT_BACKUP_DIR holds no file \.cardout-backup; mount the share, or 
 for times in 2 3; do
 	setup "job-alert-retry-$times" proxy cardout-blue
 	echo "$times" >"$FAKE/alert-fail"
-	run_env CARDOUT_ALERT_SLACK_WEBHOOK="$hook" bash "$repo/deploy/backup.sh" && fail "the job passed without CARDOUT_BACKUP_DIR"
+	rc=0
+	run_env CARDOUT_ALERT_SLACK_WEBHOOK="$hook" bash "$repo/deploy/backup.sh" || rc=$?
 	[ "$(wc -l <"$FAKE/alert-tries")" -eq 3 ] || fail "want 3 tries, got $(wc -l <"$FAKE/alert-tries")"
 	alerted "CARDOUT_BACKUP_DIR is not set"
+	[ "$times" = 2 ] && want=79 || want=1
+	[ "$rc" = "$want" ] || fail "want exit $want, got $rc"
 done
+
+# backup.sh alert, which systemd runs when the job failed, needs no backup directory and no docker.
+# It keeps quiet when the job's status says that it alerted itself.
+for status in "" 1 79; do
+	setup "job-alert-unit-$status"
+	run_env MONITOR_EXIT_STATUS="$status" CARDOUT_ALERT_SLACK_WEBHOOK="$hook" bash "$repo/deploy/backup.sh" alert || fail "exit $?: $(cat "$FAKE/out")"
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	if [ "$status" = 79 ]; then
+		[ -e "$FAKE/alert-args" ] && fail "alerted twice"
+	else
+		alerted "the job did not finish; see the journal of cardout-backup.service"
+	fi
+done
+case_name=job-units
+grep -qx "OnFailure=cardout-backup-alert.service" "$src/systemd/cardout-backup.service" || fail "nothing alerts when the unit fails"
+grep -qx "ExecStart=/bin/bash deploy/backup.sh alert" "$src/systemd/cardout-backup-alert.service" || fail "the alert unit does not alert"
+grep -qE "^(Requires|BindsTo|Requisite)=.*docker\.service" "$src/systemd/cardout-backup.service" &&
+	fail "without Docker the job is not run, and the alert unit gets the status of the run before"
+grep -q "^Requires=" "$src/systemd/cardout-backup-alert.service" && fail "the alert unit needs another unit"
 
 setup job-fails-alert-fails postgres proxy cardout-blue
 make_off

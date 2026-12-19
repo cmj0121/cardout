@@ -3,31 +3,39 @@
 # writes cardout-<UTC>.db (SQLite) or .dump (PostgreSQL) to CARDOUT_BACKUP_DIR through
 # compose.sh backup and keeps the newest CARDOUT_BACKUP_KEEP (14) of them. The directory must
 # hold the file .cardout-backup. Any failure exits non-zero and, with CARDOUT_ALERT_SLACK_WEBHOOK
-# set, posts one line there.
+# set, posts one line there. `backup.sh alert` only posts that line, for a job that failed
+# without a word: deploy/systemd/cardout-backup-alert.service runs it.
 set -euo pipefail
 umask 077
 
 cd "$(cd "$(dirname "$0")" && pwd)/.."
 . deploy/lib.sh
 
-# alert posts the line $1 to the Slack webhook, in up to 3 attempts. The URL is a credential: curl
-# reads it from its input, so it is in no argument list, and nothing here prints it.
+# alerted is the exit status of a failed job that has posted its alert; the alert unit, told the
+# status by systemd, then posts no second one.
+alerted=79
+
+# alert posts why the backup failed, $1, to the Slack webhook in up to 3 attempts, and fails when
+# none was posted. $1 goes into JSON as it is, so it is always fixed text. The URL is a
+# credential: curl reads it from its input, so it is in no argument list, and nothing here
+# prints it.
 alert() {
-	local url try
+	local url try text
+	text="CardOut backup failed on $(uname -n | tr -cd 'A-Za-z0-9._-'): $1"
 	url=$(compose_value CARDOUT_ALERT_SLACK_WEBHOOK)
 	case "$url" in
-	"") return 0 ;;
+	"") return 1 ;;
 	*[[:space:]\"\\]*) url="" ;;
 	https://*) ;;
 	*) url="" ;;
 	esac
 	if [ -z "$url" ]; then
 		echo "backup: CARDOUT_ALERT_SLACK_WEBHOOK is not an https:// URL, so no alert was sent" >&2
-		return 0
+		return 1
 	fi
 	for try in 1 2 3; do
 		if printf 'url = "%s"\n' "$url" | curl -fs -g --max-time 10 -o /dev/null --config - \
-			-H "Content-Type: application/json" --data "{\"text\":\"$1\"}"; then
+			-H "Content-Type: application/json" --data "{\"text\":\"$text\"}"; then
 			return 0
 		fi
 		if [ "$try" -lt 3 ]; then
@@ -35,10 +43,25 @@ alert() {
 		fi
 	done
 	echo "backup: could not post the alert to Slack" >&2
+	return 1
 }
 
-# reason is what on_exit reports when the job fails; it goes into JSON as it is, so it is
-# always fixed text.
+case "${1:-}" in
+"") ;;
+alert)
+	# systemd 251 and later say how the job ended; an older one alerts twice rather than not at all.
+	if [ "${MONITOR_EXIT_STATUS:-}" != "$alerted" ]; then
+		alert "the job did not finish; see the journal of cardout-backup.service"
+	fi
+	exit
+	;;
+*)
+	echo "usage: deploy/backup.sh [alert]" >&2
+	exit 2
+	;;
+esac
+
+# reason is what on_exit reports when the job fails.
 reason="the job stopped part-way"
 on_exit() {
 	local rc=$?
@@ -46,7 +69,9 @@ on_exit() {
 	trap '' INT TERM
 	if [ "$rc" -ne 0 ]; then
 		echo "backup: $reason" >&2
-		alert "CardOut backup failed on $(uname -n | tr -cd 'A-Za-z0-9._-'): $reason"
+		if alert "$reason"; then
+			rc=$alerted
+		fi
 	fi
 	exit "$rc"
 }
