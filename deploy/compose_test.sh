@@ -13,7 +13,7 @@ cat >"$work/stub/docker" <<'EOF'
 #!/bin/bash
 # Fake docker. State lives in $FAKE: running/<svc>, exists/<svc>,
 # health-fail/<svc>, never-ready/<svc>, interrupt-ready/<svc>, interrupt-stop/<svc>, interrupt-run,
-# interrupt-export, start-fail, stop-fail, snapshot-fail; every call is appended to $FAKE/log.
+# interrupt-export, start-fail, stop-fail, snapshot-fail, dump-fail, dump-empty; every call is appended to $FAKE/log.
 # The schema: schema holds its version, migrates/<svc> the version <svc> migrates it to when it
 # starts, binary/<svc> the only version <svc> is ready on; version-fail and down-fail fail
 # migrate version and migrate down-to.
@@ -103,6 +103,11 @@ exec)
 			echo '{"cards":[]}'
 			;;
 		*"cardout backup --file -"*) printf 'SQLite format 3' ;;
+		*"pg_dump "*)
+			[ -e "$FAKE/dump-fail" ] && exit 1
+			[ -e "$FAKE/dump-empty" ] && exit 0
+			printf 'PGDMP'
+			;;
 		*) exit 1 ;;
 		esac
 		;;
@@ -223,6 +228,116 @@ running cardout-blue || fail "cardout-blue was stopped"
 setup snapshot-pg
 run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass || fail "exit $?: $(cat "$FAKE/out")"
 logged " snapshot " && fail "snapshot taken on postgres"
+
+# PostgreSQL in the compose stack: an upgrade dumps it to the host before the new color starts.
+pg_env=(CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass
+	"CARDOUT_DB_DSN=postgres://cardout:s3cret-pass@postgres:5432/cardout?sslmode=disable")
+dump_call="exec -T postgres pg_dump -U cardout -d cardout -Fc"
+dump_name='cardout-[0-9]{8}T[0-9]{6}Z-schema5\.dump'
+mode() { ls -ld "$1" | cut -c1-10; }
+
+setup dump-switch postgres proxy cardout-blue
+echo 6 >"$FAKE/migrates/cardout-green"
+run_up "${pg_env[@]}" || fail "exit $?: $(cat "$FAKE/out")"
+before "$dump_call" "force-recreate cardout-green" || fail "no dump before the new color migrates: $(cat "$FAKE/log")"
+logged " snapshot " && fail "SQLite snapshot taken on postgres"
+dumps="$repo/cardout-data/snapshots"
+[ "$(ls -A "$dumps" | grep -cE "^$dump_name\$")" = 1 ] && [ "$(ls -A "$dumps" | wc -l)" -eq 1 ] ||
+	fail "want one dump named for schema 5, got: $(ls -A "$dumps")"
+[ "$(cat "$dumps"/*.dump)" = "PGDMP" ] || fail "dump content: $(cat "$dumps"/*.dump)"
+[ "$(mode "$(echo "$dumps"/*.dump)")" = "-rw-------" ] || fail "dump mode: $(mode "$(echo "$dumps"/*.dump)")"
+[ "$(mode "$dumps")" = "drwx------" ] || fail "snapshot directory mode: $(mode "$dumps")"
+
+setup dump-keep postgres proxy cardout-blue
+mkdir -p "$FAKE/snaps"
+for day in 01 02 03 04 05; do echo old >"$FAKE/snaps/cardout-202601${day}T000000Z-schema4.dump"; done
+echo mine >"$FAKE/snaps/notes.txt"
+run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" CARDOUT_SNAPSHOT_KEEP=3 || fail "exit $?: $(cat "$FAKE/out")"
+got=$(ls "$FAKE/snaps" | sed -E "s/^$dump_name\$/new/" | tr '\n' ' ')
+[ "$got" = "cardout-20260104T000000Z-schema4.dump cardout-20260105T000000Z-schema4.dump new notes.txt " ] ||
+	fail "want the newest 3 dumps and the other file kept, got: $got"
+
+setup dump-keep-default postgres proxy cardout-blue
+mkdir -p "$FAKE/snaps"
+for day in 01 02 03 04 05 06; do echo old >"$FAKE/snaps/cardout-202601${day}T000000Z-schema4.dump"; done
+run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" || fail "exit $?: $(cat "$FAKE/out")"
+[ "$(ls "$FAKE/snaps" | wc -l)" -eq 5 ] || fail "want 5 dumps kept by default, got: $(ls "$FAKE/snaps")"
+[ -e "$FAKE/snaps/cardout-20260102T000000Z-schema4.dump" ] && fail "an old dump was not pruned"
+
+# A keep that is not a number of 1 or more stops before the dump: 00 would prune every dump.
+for keep in many 0 00; do
+	setup "dump-keep-invalid-$keep" postgres proxy cardout-blue
+	mkdir -p "$FAKE/snaps"
+	echo old >"$FAKE/snaps/cardout-20260101T000000Z-schema4.dump"
+	run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" CARDOUT_SNAPSHOT_KEEP="$keep" &&
+		fail "make up accepted CARDOUT_SNAPSHOT_KEEP=$keep"
+	grep -q "CARDOUT_SNAPSHOT_KEEP must be a whole number" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	logged "pg_dump" && fail "dumped on an invalid keep"
+	[ "$(ls -A "$FAKE/snaps")" = "cardout-20260101T000000Z-schema4.dump" ] || fail "dumps changed: $(ls -A "$FAKE/snaps")"
+	[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
+done
+
+setup dump-keep-leading-zero postgres proxy cardout-blue
+mkdir -p "$FAKE/snaps"
+for day in 01 02 03; do echo old >"$FAKE/snaps/cardout-202601${day}T000000Z-schema4.dump"; done
+run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" CARDOUT_SNAPSHOT_KEEP=02 || fail "exit $?: $(cat "$FAKE/out")"
+got=$(ls "$FAKE/snaps" | sed -E "s/^$dump_name\$/new/" | tr '\n' ' ')
+[ "$got" = "cardout-20260103T000000Z-schema4.dump new " ] || fail "want the newest 2 dumps, got: $got"
+
+setup dump-empty postgres proxy cardout-blue
+touch "$FAKE/dump-empty"
+run_up "${pg_env[@]}" && fail "make up accepted an empty dump"
+grep -q "could not dump the database; the running version was left in place" "$FAKE/out" ||
+	fail "no dump message: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue was stopped"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
+[ -z "$(ls -A "$repo/cardout-data/snapshots")" ] || fail "an empty dump left: $(ls -A "$repo/cardout-data/snapshots")"
+
+setup dump-fail postgres proxy cardout-blue
+touch "$FAKE/dump-fail"
+run_up "${pg_env[@]}" && fail "make up succeeded without a dump"
+grep -q "could not dump the database; the running version was left in place" "$FAKE/out" ||
+	fail "no dump message: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue was stopped"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
+logged "stop" && fail "something was stopped: $(cat "$FAKE/log")"
+logged " up -d" && fail "something was started: $(cat "$FAKE/log")"
+[ -z "$(ls -A "$repo/cardout-data/snapshots")" ] || fail "a failed dump left: $(ls -A "$repo/cardout-data/snapshots")"
+
+setup dump-first-start
+run_up "${pg_env[@]}" || fail "exit $?: $(cat "$FAKE/out")"
+logged "pg_dump" && fail "dumped on a first start"
+grep -q "external database" "$FAKE/out" && fail "first start warned: $(cat "$FAKE/out")"
+running postgres || fail "postgres is not running"
+
+setup dump-external proxy cardout-blue
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=postgres://cardout:p%40ss@db.example.com:5432/cardout" || fail "exit $?: $(cat "$FAKE/out")"
+grep -qx "make up: warning: no pre-upgrade dump is taken for an external database" "$FAKE/out" ||
+	fail "no external database warning: $(cat "$FAKE/out")"
+logged "pg_dump" && fail "dumped an external database"
+running cardout-green || fail "the upgrade did not continue"
+
+# The compose database stays the compose database with an @ in the query or a quoted host.
+dsn_case=0
+for dsn in "postgres://cardout:pw@postgres:5432/cardout?application_name=a@b" \
+	"host='postgres' user=cardout dbname=cardout" 'host="postgres" user=cardout'; do
+	dsn_case=$((dsn_case + 1))
+	setup "dump-dsn-$dsn_case" postgres proxy cardout-blue
+	run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass "CARDOUT_DB_DSN=$dsn" || fail "exit $?: $(cat "$FAKE/out")"
+	logged "$dump_call" || fail "no dump for $dsn: $(cat "$FAKE/out")"
+done
+
+setup dump-external-keyword proxy cardout-blue
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=host='db.example.com' user=cardout" || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "no pre-upgrade dump is taken for an external database" "$FAKE/out" || fail "no warning: $(cat "$FAKE/out")"
+logged "pg_dump" && fail "dumped an external database"
+
+setup dump-keyword-dsn postgres proxy cardout-blue
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=host=postgres user=cardout password=s3cret-pass dbname=cardout" || fail "exit $?: $(cat "$FAKE/out")"
+logged "$dump_call" || fail "no dump for a keyword DSN on the compose database: $(cat "$FAKE/out")"
 
 setup host-port
 run_up CARDOUT_HOST_PORT=18080 || fail "exit $?"

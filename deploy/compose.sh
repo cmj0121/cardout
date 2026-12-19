@@ -226,6 +226,46 @@ snapshot_keep() {
 	printf '%s' "$keep"
 }
 
+# db_host prints the host CARDOUT_DB_DSN names, from a URL or a keyword/value string.
+db_host() {
+	local dsn host
+	dsn=$(env_file_value CARDOUT_DB_DSN)
+	case "$dsn" in
+	*://*)
+		host=${dsn#*://}
+		host=${host%%[/?]*}
+		host=${host##*@}
+		case "$host" in
+		\[*)
+			host=${host#\[}
+			host=${host%%\]*}
+			;;
+		*) host=${host%%:*} ;;
+		esac
+		;;
+	*)
+		host=$(printf '%s\n' "$dsn" | tr ' ' '\n' | sed -n 's/^host=//p' | tail -n 1)
+		host=${host#[\'\"]}
+		host=${host%[\'\"]}
+		;;
+	esac
+	printf '%s' "$host"
+}
+
+# host_dir prints the host directory the setting $1 names, or the default $2, and creates
+# it for this user alone when it is missing.
+host_dir() {
+	local dir
+	dir=$(env_file_value "$1")
+	if [ -z "$dir" ]; then
+		dir=$2
+	fi
+	if [ ! -d "$dir" ]; then
+		(umask 077 && mkdir -p "$dir") || return 1
+	fi
+	printf '%s' "$dir"
+}
+
 # require_sqlite stops a backup or restore of PostgreSQL, which pg_dump and pg_restore cover.
 require_sqlite() {
 	if [ "$(db_driver)" != "sqlite" ]; then
@@ -404,9 +444,57 @@ active_color() {
 	return 1
 }
 
-# snapshot_db copies the SQLite database to /data/snapshots in the volume before the new build
-# starts and migrates it; the new image takes it, so the running version keeps serving.
+# snapshot_pg dumps the compose PostgreSQL to the snapshot directory on the host before a
+# running version is upgraded, and keeps the newest CARDOUT_SNAPSHOT_KEEP dumps. A first
+# start has nothing to dump, and a database on another host is its operator's to dump.
+snapshot_pg() {
+	if ! running_service cardout-blue && ! running_service cardout-green; then
+		return 0
+	fi
+	if [ "$(db_host)" != "postgres" ]; then
+		echo "make up: warning: no pre-upgrade dump is taken for an external database" >&2
+		return 0
+	fi
+	local keep schema dir tmp file
+	keep=$(snapshot_keep)
+	case "$keep" in
+	*[!0-9]*) keep=0 ;;
+	*) keep=$((10#$keep)) ;;
+	esac
+	if [ "$keep" -lt 1 ]; then
+		echo "make up: CARDOUT_SNAPSHOT_KEEP must be a whole number of 1 or more; the running version was left in place" >&2
+		exit 1
+	fi
+	if ! schema=$(schema_version); then
+		echo "make up: could not read the schema version; the running version was left in place" >&2
+		exit 1
+	fi
+	dir=$(host_dir CARDOUT_SNAPSHOT_DIR ./cardout-data/snapshots)
+	tmp=$(mktemp "$dir/.dump.XXXXXX")
+	cleanup_tmp=$tmp
+	chmod 600 "$tmp"
+	if ! compose exec -T postgres pg_dump -U cardout -d cardout -Fc >"$tmp" || [ ! -s "$tmp" ]; then
+		echo "make up: could not dump the database; the running version was left in place" >&2
+		exit 1
+	fi
+	file=$dir/cardout-$(date -u +%Y%m%dT%H%M%SZ)-schema$schema.dump
+	mv "$tmp" "$file"
+	cleanup_tmp=""
+	echo "make up: dumped the database to $file" >&2
+	local dumps=("$dir"/cardout-*-schema*.dump) i
+	for ((i = 0; i < ${#dumps[@]} - keep; i++)); do
+		rm -f "${dumps[$i]}"
+	done
+}
+
+# snapshot_db saves the database before the new build starts and migrates it, while the
+# running version keeps serving. SQLite is copied to /data/snapshots in the volume by the new
+# image; PostgreSQL is dumped to the host.
 snapshot_db() {
+	if [ "$(db_driver)" = "postgres" ]; then
+		snapshot_pg
+		return 0
+	fi
 	if [ "$(db_driver)" != "sqlite" ]; then
 		return 0
 	fi
