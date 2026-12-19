@@ -3,6 +3,8 @@
 # The stub models the leader lock: a running color is ready only while it is the
 # only running color, unless it is marked never-ready or its binary expects another schema.
 set -euo pipefail
+# The directories the cases make must not be group-writable: make up refuses such a one.
+umask 022
 
 src="$(cd "$(dirname "$0")" && pwd)"
 work=$(mktemp -d)
@@ -406,6 +408,22 @@ run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
 logged "$pg_alone" && fail "the compose postgres was started alone for an external database"
 logged "pg_dump" && fail "dumped an external database"
 grep -q "external database" "$FAKE/out" && fail "first start warned: $(cat "$FAKE/out")"
+
+# A snapshot directory its group or others may write to is not used: they could plant dumps
+# that push the real ones out. make up stops before the dump and leaves the running version.
+for bits in 770 707; do
+	setup "dump-dir-writable-$bits" postgres proxy cardout-blue
+	mkdir -p "$FAKE/snaps"
+	echo old >"$FAKE/snaps/cardout-20260101T000000Z-schema4.dump"
+	chmod "$bits" "$FAKE/snaps"
+	run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" && fail "make up dumped into a directory others write to"
+	grep -qxF "make up: $FAKE/snaps is writable by other users, so no dump was taken and the running version was left in place; chmod 700 $FAKE/snaps" "$FAKE/out" ||
+		fail "no message: $(cat "$FAKE/out")"
+	logged "pg_dump" && fail "dumped"
+	logged "stop\| up -d" && fail "something was stopped or started: $(cat "$FAKE/log")"
+	running cardout-blue || fail "cardout-blue was stopped"
+	[ "$(ls -A "$FAKE/snaps")" = "cardout-20260101T000000Z-schema4.dump" ] || fail "dumps changed: $(ls -A "$FAKE/snaps")"
+done
 
 setup dump-external proxy cardout-blue
 run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
@@ -1034,6 +1052,43 @@ for image in --force -a "cardout:aaa1111 cardout:local" busybox; do
 	logged "docker rmi" && fail "docker rmi ran on $image: $(grep rmi "$FAKE/log")"
 	record_is "current_image=cardout:bbb2222 current_schema=5 previous_image=cardout:aaa1111 previous_schema=5"
 done
+
+# A state directory its group or others may write to holds a record anyone could have
+# replaced: make up writes none there and says so, and make rollback does not use one.
+setup record-state-dir-writable proxy cardout-blue
+mkdir -p "$FAKE/state"
+echo "current_image=cardout:aaa1111" >"$FAKE/state/rollback"
+chmod 777 "$FAKE/state"
+run_up CARDOUT_STATE_DIR="$FAKE/state" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-green || fail "the switch did not happen"
+grep -qxF "make up: warning: $FAKE/state is writable by other users, so no rollback record was written; chmod 700 $FAKE/state" "$FAKE/out" ||
+	fail "no warning: $(cat "$FAKE/out")"
+[ -z "$(ls -A "$FAKE/state")" ] || fail "the state directory holds: $(ls -A "$FAKE/state")"
+grep -q "CardOut is ready at" "$FAKE/out" || fail "not reported ready: $(cat "$FAKE/out")"
+
+for bits in 770 707; do
+	setup "rollback-make-state-dir-writable-$bits" proxy cardout-green
+	put_record
+	chmod "$bits" "$repo/cardout-data/deploy"
+	run_cmd rollback cardout:abc1234 && fail "rolled back on a record others could have written"
+	grep -qxF "make rollback: ./cardout-data/deploy is writable by other users, so its rollback record is not used; nothing was changed" "$FAKE/out" ||
+		fail "no message: $(cat "$FAKE/out")"
+	grep -q "chmod 700 ./cardout-data/deploy" "$FAKE/out" || fail "no chmod named: $(cat "$FAKE/out")"
+	unchanged
+done
+
+# A failed down migration names no dump from a snapshot directory others may write to.
+setup rollback-make-down-fails-dumps-writable postgres proxy cardout-green
+put_record
+touch "$FAKE/down-fail"
+mkdir -p "$FAKE/snaps"
+echo planted >"$FAKE/snaps/cardout-99990101T000000Z-schema5.dump"
+chmod 777 "$FAKE/snaps"
+env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" \
+	bash "$repo/deploy/compose.sh" rollback cardout:abc1234 >"$FAKE/out" 2>&1 && fail "rollback succeeded"
+grep -qxF "make rollback: $FAKE/snaps is writable by other users, so no dump in it is named; chmod 700 $FAKE/snaps" "$FAKE/out" ||
+	fail "no message: $(cat "$FAKE/out")"
+grep -q "99990101" "$FAKE/out" && fail "a dump others could have planted was named: $(cat "$FAKE/out")"
 
 # make hands CONFIRM to compose.sh through the environment, from the root Makefile as from
 # deploy's: a quote, $(...) or backticks in it reach compose.sh as typed and run nothing.

@@ -409,6 +409,15 @@ host_dir() {
 	printf '%s' "$dir"
 }
 
+# dir_private passes when the directory $1 is not writable by its group or others, who could
+# otherwise plant or replace the files make up and make rollback trust in it.
+dir_private() {
+	case "$(ls -ldL "$1" 2>/dev/null)" in
+	?????w* | ????????w*) return 1 ;;
+	esac
+	return 0
+}
+
 # valid_image passes when $1 is a tag make up builds: cardout:<commit>, cardout:<commit>-dirty
 # or cardout:dev. Nothing else read from the rollback record reaches a docker command.
 valid_image() {
@@ -681,6 +690,10 @@ snapshot_pg() {
 		echo "make up: could not create the snapshot directory; $left" >&2
 		exit 1
 	fi
+	if ! dir_private "$dir"; then
+		echo "make up: $dir is writable by other users, so no dump was taken and $left; chmod 700 $dir" >&2
+		exit 1
+	fi
 	tmp=$(mktemp "$dir/.dump.XXXXXX")
 	cleanup_tmp=$tmp
 	chmod 600 "$tmp"
@@ -735,6 +748,11 @@ write_record() {
 		return 0
 	fi
 	file=$dir/rollback
+	if ! dir_private "$dir"; then
+		rm -f "$file" 2>/dev/null || true
+		echo "make up: warning: $dir is writable by other users, so no rollback record was written; chmod 700 $dir" >&2
+		return 0
+	fi
 	if ! schema=$(schema_version); then
 		rm -f "$file" 2>/dev/null || true
 		echo "make up: warning: could not read the schema version, so no rollback record was written" >&2
@@ -848,7 +866,10 @@ rollback_restore() {
 		dir=${dir:-./cardout-data/snapshots}
 		local dumps=("$dir"/cardout-*-schema*.dump)
 		newest=${dumps[$((${#dumps[@]} - 1))]}
-		if [ -f "$newest" ]; then
+		if ! dir_private "$dir"; then
+			echo "make rollback: $dir is writable by other users, so no dump in it is named; chmod 700 $dir" >&2
+			echo "make rollback: restore a dump you trust with: make restore FILE=<dump>" >&2
+		elif [ -f "$newest" ]; then
 			echo "make rollback: the newest pre-upgrade dump is $newest" >&2
 			echo "make rollback: restore it with: make restore FILE=$newest" >&2
 		else
@@ -877,6 +898,11 @@ cmd_rollback() {
 	file=$(record_file)
 	if [ ! -f "$file" ]; then
 		echo "make rollback: there is no rollback record at $file; make up writes it" >&2
+		exit 1
+	fi
+	if ! dir_private "${file%/*}"; then
+		echo "make rollback: ${file%/*} is writable by other users, so its rollback record is not used; nothing was changed" >&2
+		echo "make rollback: chmod 700 ${file%/*}, check that $file names the images you expect, and run make rollback again" >&2
 		exit 1
 	fi
 	current_image=$(record_value current_image "$file")
