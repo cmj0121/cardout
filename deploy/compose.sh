@@ -1,5 +1,5 @@
 #!/bin/bash
-# make up / make down / make export / make import / make backup / make restore.
+# make up / make down / make rollback / make export / make import / make backup / make restore.
 # The idle color does not listen on 8080 until it holds the leader lock.
 # A failed new color is removed, the schema it migrated is rolled back, and the previous
 # color is started again.
@@ -83,11 +83,52 @@ public_url() {
 	printf '%s' "$url"
 }
 
+# host_bind is the address compose publishes on, or nothing for its loopback default. An
+# environment variable set to nothing is final, as it is for compose: .env is not read then.
+host_bind() {
+	if [ "${CARDOUT_HOST_BIND+x}" ]; then
+		printf '%s' "$CARDOUT_HOST_BIND"
+		return
+	fi
+	env_file_value CARDOUT_HOST_BIND
+}
+
+# public_loopback passes when the public URL's host is this host's loopback: localhost, a
+# name under .localhost, 127.0.0.0/8 or ::1.
+public_loopback() {
+	local host
+	host=$(public_url | tr '[:upper:]' '[:lower:]')
+	host=${host#*://}
+	host=${host%%[/?#]*}
+	host=${host##*@}
+	case "$host" in
+	\[*)
+		host=${host#\[}
+		host=${host%%\]*}
+		;;
+	*) host=${host%%:*} ;;
+	esac
+	case "$host" in
+	localhost | *.localhost | ::1) return 0 ;;
+	127.*[!0-9.]*) return 1 ;;
+	127.*) return 0 ;;
+	esac
+	return 1
+}
+
+# warn_bind says when the public URL is on another host while compose publishes on loopback
+# only: make up would report ready, and nothing outside this host could reach it.
+warn_bind() {
+	if [ -z "$(host_bind)" ] && ! public_loopback; then
+		echo "make up: warning: published on 127.0.0.1 only; set CARDOUT_HOST_BIND to the address your proxy or clients reach" >&2
+	fi
+}
+
 # ready_url is the proxy's /readyz on the published address: CARDOUT_HOST_BIND, or
-# loopback when the port is published on every interface.
+# loopback, where compose publishes by default.
 ready_url() {
 	local host
-	host=$(env_file_value CARDOUT_HOST_BIND)
+	host=$(host_bind)
 	case "$host" in
 	"") host=127.0.0.1 ;;
 	\[*) ;;
@@ -124,19 +165,121 @@ MSG
 	exit 1
 }
 
+# cpus_over passes when the cpus value $1 is more than the whole number $2. A value that is
+# not a number is left for compose to refuse.
+cpus_over() {
+	local whole=${1%%.*} frac=""
+	case "$1" in
+	*.*) frac=${1#*.} ;;
+	esac
+	case "$whole$frac" in
+	"" | *[!0-9]*) return 1 ;;
+	esac
+	whole=$((10#${whole:-0}))
+	if [ "$whole" -ne "$2" ]; then
+		[ "$whole" -gt "$2" ]
+		return
+	fi
+	case "$frac" in
+	*[1-9]*) return 0 ;;
+	esac
+	return 1
+}
+
+# check_cpus stops make up before anything is built or changed when a container is given
+# more CPUs than the host has, which Docker refuses to create. compose.yaml gives each color
+# and postgres 2. A CPU count Docker does not report skips the check.
+check_cpus() {
+	local host cpus names=""
+	host=$(docker info --format '{{.NCPU}}' 2>/dev/null || true)
+	case "$host" in
+	"" | *[!0-9]*) return 0 ;;
+	esac
+	host=$((10#$host))
+	if [ "$host" -lt 1 ]; then
+		return 0
+	fi
+	cpus=$(env_file_value CARDOUT_CPUS)
+	if cpus_over "${cpus:-2}" "$host"; then
+		names=CARDOUT_CPUS
+	fi
+	if [ "$(db_driver)" = "postgres" ]; then
+		cpus=$(env_file_value CARDOUT_PG_CPUS)
+		if cpus_over "${cpus:-2}" "$host"; then
+			names=${names:+$names and }CARDOUT_PG_CPUS
+		fi
+	fi
+	if [ -n "$names" ]; then
+		echo "make up: this host has $host CPUs; set $names to $host or less in .env" >&2
+		exit 1
+	fi
+}
+
+# warn_modes names each of .env and the files in secrets/ that its group or others may read.
+warn_modes() {
+	local file
+	for file in .env secrets/* secrets/.[!.]*; do
+		if [ ! -f "$file" ]; then
+			continue
+		fi
+		# ls prints the mode alike on GNU and BSD, which stat does not; -L reads a link's target.
+		case "$(ls -ldL "$file" 2>/dev/null)" in
+		????r* | ???????r*)
+			echo "make up: warning: $file is readable by other users; chmod 600 $file" >&2
+			;;
+		esac
+	done
+}
+
+# ready_tries prints how many half-second probes the color being started gets to answer
+# /readyz: CARDOUT_READY_WAIT seconds, or 60. $1 is the make target, for the message.
+ready_tries() {
+	local wait
+	wait=$(env_file_value CARDOUT_READY_WAIT)
+	case "$wait" in
+	"") wait=60 ;;
+	*[!0-9]*) wait=0 ;;
+	*) wait=$((10#$wait)) ;;
+	esac
+	if [ "$wait" -lt 1 ]; then
+		echo "make $1: CARDOUT_READY_WAIT must be a whole number of seconds, 1 or more; nothing was changed" >&2
+		return 1
+	fi
+	printf '%s' "$((wait * 2))"
+}
+ready_wait=""
+
+# wait_tries prints the larger of $1 probes and the CARDOUT_READY_WAIT probes, for a wait
+# with a fixed floor.
+wait_tries() {
+	if [ "${ready_wait:-0}" -gt "$1" ]; then
+		printf '%s' "$ready_wait"
+	else
+		printf '%s' "$1"
+	fi
+}
+
 # Work an interrupted or failed run must undo: a temp file to remove, a color to drop,
 # the schema version to migrate back to, a stopped container to start again and the color
-# it is, whose /readyz is then awaited.
+# it is, whose /readyz is then awaited; and the image a make rollback that has begun to
+# change things was going back to, so one cut short says how to finish.
 cleanup_tmp=""
 cleanup_drop=""
 cleanup_schema=""
 cleanup_start=""
 cleanup_old=""
+cleanup_rollback=""
 
 on_exit() {
 	local rc=$?
 	trap - EXIT
 	trap '' INT TERM
+	if [ -n "$cleanup_rollback" ]; then
+		echo "make rollback: stopped part-way; run make rollback CONFIRM=$cleanup_rollback again" >&2
+		if [ "$rc" -eq 0 ]; then
+			rc=1
+		fi
+	fi
 	if [ -n "$cleanup_tmp" ]; then
 		rm -f "$cleanup_tmp"
 	fi
@@ -159,7 +302,7 @@ on_exit() {
 			rc=1
 		fi
 	elif [ -n "$cleanup_old" ]; then
-		if wait_exec "$cleanup_old" 8080 /readyz '"status":"ready"' 120; then
+		if wait_exec "$cleanup_old" 8080 /readyz '"status":"ready"' "$(wait_tries 120)"; then
 			echo "make up: rollback: the previous version ($cleanup_old) is ready again" >&2
 		else
 			echo "make up: rollback: the previous version ($cleanup_old) did not become ready; see Rollback in docs/modes.md" >&2
@@ -224,6 +367,89 @@ snapshot_keep() {
 		keep=5
 	fi
 	printf '%s' "$keep"
+}
+
+# db_host prints the host CARDOUT_DB_DSN names, from a URL or a keyword/value string.
+db_host() {
+	local dsn host
+	dsn=$(env_file_value CARDOUT_DB_DSN)
+	case "$dsn" in
+	*://*)
+		host=${dsn#*://}
+		host=${host%%[/?]*}
+		host=${host##*@}
+		case "$host" in
+		\[*)
+			host=${host#\[}
+			host=${host%%\]*}
+			;;
+		*) host=${host%%:*} ;;
+		esac
+		;;
+	*)
+		host=$(printf '%s\n' "$dsn" | tr ' ' '\n' | sed -n 's/^host=//p' | tail -n 1)
+		host=${host#[\'\"]}
+		host=${host%[\'\"]}
+		;;
+	esac
+	printf '%s' "$host"
+}
+
+# host_dir prints the host directory the setting $1 names, or the default $2, and creates
+# it for this user alone when it is missing.
+host_dir() {
+	local dir
+	dir=$(env_file_value "$1")
+	if [ -z "$dir" ]; then
+		dir=$2
+	fi
+	if [ ! -d "$dir" ]; then
+		(umask 077 && mkdir -p "$dir") || return 1
+	fi
+	printf '%s' "$dir"
+}
+
+# dir_private passes when the directory $1 is not writable by its group or others, who could
+# otherwise plant or replace the files make up and make rollback trust in it.
+dir_private() {
+	case "$(ls -ldL "$1" 2>/dev/null)" in
+	?????w* | ????????w*) return 1 ;;
+	esac
+	return 0
+}
+
+# valid_image passes when $1 is a tag make up builds: cardout:<commit>, cardout:<commit>-dirty
+# or cardout:dev. Nothing else read from the rollback record reaches a docker command.
+valid_image() {
+	local tag
+	case "$1" in
+	cardout:dev) return 0 ;;
+	cardout:*) tag=${1#cardout:} ;;
+	*) return 1 ;;
+	esac
+	tag=${tag%-dirty}
+	case "$tag" in
+	"" | *[!0-9a-f]*) return 1 ;;
+	esac
+	return 0
+}
+
+# build_version and build_commit name the build: the git description and the short commit,
+# each marked -dirty on uncommitted changes, or dev where git cannot tell.
+build_version() {
+	git describe --tags --always --dirty 2>/dev/null || echo dev
+}
+
+build_commit() {
+	local commit
+	if ! commit=$(git rev-parse --short HEAD 2>/dev/null); then
+		printf dev
+		return 0
+	fi
+	if ! git diff --quiet HEAD -- 2>/dev/null; then
+		commit+=-dirty
+	fi
+	printf '%s' "$commit"
 }
 
 # require_sqlite stops a backup or restore of PostgreSQL, which pg_dump and pg_restore cover.
@@ -356,7 +582,7 @@ switch_to() {
 		echo "make up: $new did not start" >&2
 		exit 1
 	fi
-	if ! wait_exec "$new" 8081 /healthz '"status":"ok"' 60; then
+	if ! wait_exec "$new" 8081 /healthz '"status":"ok"' "$(wait_tries 60)"; then
 		fail_health "$new"
 	fi
 	cleanup_drop=$new
@@ -364,7 +590,7 @@ switch_to() {
 	cleanup_start=$old_id
 	cleanup_old=$old
 	compose stop -t 20 "$old" >/dev/null
-	if ! wait_exec "$new" 8080 /readyz '"status":"ready"' 120; then
+	if ! wait_exec "$new" 8080 /readyz '"status":"ready"' "$ready_wait"; then
 		fail_ready
 	fi
 	if ! wait_url "$(ready_url)" 60; then
@@ -385,7 +611,7 @@ fresh_blue() {
 	# --remove-orphans drops the single cardout service of the old compose file, which
 	# would otherwise keep host port 8080 and stop the proxy from starting.
 	compose up -d --no-build --remove-orphans "${services[@]}"
-	if ! wait_url "$(ready_url)" 120; then
+	if ! wait_url "$(ready_url)" "$ready_wait"; then
 		echo "make up: CardOut did not become ready" >&2
 		exit 1
 	fi
@@ -404,9 +630,95 @@ active_color() {
 	return 1
 }
 
-# snapshot_db copies the SQLite database to /data/snapshots in the volume before the new build
-# starts and migrates it; the new image takes it, so the running version keeps serving.
+# start_pg starts the compose PostgreSQL alone and waits until it accepts connections over
+# TCP, as CardOut reaches it; the socket the image's healthcheck probes also answers while
+# a new data directory is still being set up.
+start_pg() {
+	if ! compose up -d --no-build postgres >/dev/null; then
+		echo "make up: could not start PostgreSQL; CardOut was not started" >&2
+		exit 1
+	fi
+	local i=0
+	while [ "$i" -lt "$ready_wait" ]; do
+		if compose exec -T postgres pg_isready -q -h 127.0.0.1 -U cardout -d cardout >/dev/null 2>&1; then
+			return 0
+		fi
+		i=$((i + 1))
+		sleep 0.5
+	done
+	echo "make up: PostgreSQL did not become ready, so no dump was taken; CardOut was not started" >&2
+	exit 1
+}
+
+# snapshot_pg dumps the compose PostgreSQL to the snapshot directory on the host before the
+# new build starts and migrates it, and keeps the newest CARDOUT_SNAPSHOT_KEEP dumps. With no
+# color running PostgreSQL is started alone for it; only a database without a schema yet has
+# nothing to dump. A database on another host is its operator's to dump.
+snapshot_pg() {
+	local serving=1 left="the running version was left in place"
+	if ! running_service cardout-blue && ! running_service cardout-green; then
+		serving=0
+		left="CardOut was not started"
+	fi
+	if [ "$(db_host)" != "postgres" ]; then
+		if [ "$serving" -eq 1 ]; then
+			echo "make up: warning: no pre-upgrade dump is taken for an external database" >&2
+		fi
+		return 0
+	fi
+	local keep schema dir tmp file
+	keep=$(snapshot_keep)
+	case "$keep" in
+	*[!0-9]*) keep=0 ;;
+	*) keep=$((10#$keep)) ;;
+	esac
+	if [ "$keep" -lt 1 ]; then
+		echo "make up: CARDOUT_SNAPSHOT_KEEP must be a whole number of 1 or more; $left" >&2
+		exit 1
+	fi
+	if [ "$serving" -eq 0 ]; then
+		start_pg
+	fi
+	if ! schema=$(schema_version); then
+		echo "make up: could not read the schema version; $left" >&2
+		exit 1
+	fi
+	if [ "$serving" -eq 0 ] && [ "$schema" -eq 0 ]; then
+		return 0
+	fi
+	if ! dir=$(host_dir CARDOUT_SNAPSHOT_DIR ./cardout-data/snapshots); then
+		echo "make up: could not create the snapshot directory; $left" >&2
+		exit 1
+	fi
+	if ! dir_private "$dir"; then
+		echo "make up: $dir is writable by other users, so no dump was taken and $left; chmod 700 $dir" >&2
+		exit 1
+	fi
+	tmp=$(mktemp "$dir/.dump.XXXXXX")
+	cleanup_tmp=$tmp
+	chmod 600 "$tmp"
+	if ! compose exec -T postgres pg_dump -U cardout -d cardout -Fc >"$tmp" || [ ! -s "$tmp" ]; then
+		echo "make up: could not dump the database; $left" >&2
+		exit 1
+	fi
+	file=$dir/cardout-$(date -u +%Y%m%dT%H%M%SZ)-schema$schema.dump
+	mv "$tmp" "$file"
+	cleanup_tmp=""
+	echo "make up: dumped the database to $file" >&2
+	local dumps=("$dir"/cardout-*-schema*.dump) i
+	for ((i = 0; i < ${#dumps[@]} - keep; i++)); do
+		rm -f "${dumps[$i]}"
+	done
+}
+
+# snapshot_db saves the database before the new build starts and migrates it, while the
+# running version keeps serving. SQLite is copied to /data/snapshots in the volume by the new
+# image; PostgreSQL is dumped to the host.
 snapshot_db() {
+	if [ "$(db_driver)" = "postgres" ]; then
+		snapshot_pg
+		return 0
+	fi
 	if [ "$(db_driver)" != "sqlite" ]; then
 		return 0
 	fi
@@ -416,10 +728,73 @@ snapshot_db() {
 	fi
 }
 
+# record_value prints the value of key $1 in the rollback record $2, or nothing.
+record_value() {
+	if [ -f "$2" ]; then
+		sed -n "s/^$1=//p" "$2" | tail -n 1
+	fi
+}
+
+# write_record notes the image now serving and its schema version for make rollback, and the
+# image and schema it replaced. A rebuild under the same tag keeps the previous pair, so a
+# rollback never points at the build it would leave. Only the current and the previous
+# image keep their tag: the one before them loses it, unless its name in the record is not
+# one make up builds. The new version already serves when this runs, so a record that
+# cannot be written is a warning, and the stale one is removed.
+write_record() {
+	local image=$1 dir file schema current previous_image previous_schema stale="" tmp
+	if ! dir=$(host_dir CARDOUT_STATE_DIR ./cardout-data/deploy 2>/dev/null); then
+		echo "make up: warning: could not create the state directory, so no rollback record was written" >&2
+		return 0
+	fi
+	file=$dir/rollback
+	if ! dir_private "$dir"; then
+		rm -f "$file" 2>/dev/null || true
+		echo "make up: warning: $dir is writable by other users, so no rollback record was written; chmod 700 $dir" >&2
+		return 0
+	fi
+	if ! schema=$(schema_version); then
+		rm -f "$file" 2>/dev/null || true
+		echo "make up: warning: could not read the schema version, so no rollback record was written" >&2
+		return 0
+	fi
+	current=$(record_value current_image "$file")
+	previous_image=$(record_value previous_image "$file")
+	previous_schema=$(record_value previous_schema "$file")
+	if [ -n "$current" ] && [ "$current" != "$image" ]; then
+		stale=$previous_image
+		previous_image=$current
+		previous_schema=$(record_value current_schema "$file")
+	fi
+	if ! tmp=$(mktemp "$file.XXXXXX" 2>/dev/null); then
+		rm -f "$file" 2>/dev/null || true
+		echo "make up: warning: could not write to $dir, so no rollback record was written" >&2
+		return 0
+	fi
+	cleanup_tmp=$tmp
+	chmod 600 "$tmp"
+	printf '%s\n' "current_image=$image" "current_schema=$schema" \
+		"previous_image=$previous_image" "previous_schema=$previous_schema" \
+		"written=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$tmp"
+	mv "$tmp" "$file"
+	cleanup_tmp=""
+	if [ "$stale" != "$image" ] && [ "$stale" != "$previous_image" ] && valid_image "$stale"; then
+		docker rmi -- "$stale" >/dev/null 2>&1 || true
+	fi
+}
+
 cmd_up() {
 	check_pg_password
-	echo "make up: building cardout:local" >&2
-	docker build -t cardout:local -f deploy/Dockerfile .
+	ready_wait=$(ready_tries up) || exit 1
+	check_cpus
+	warn_modes
+	local version commit image
+	version=$(build_version)
+	commit=$(build_commit)
+	image=cardout:$commit
+	echo "make up: building cardout:local, also tagged $image" >&2
+	docker build --build-arg "VERSION=$version" --build-arg "COMMIT=$commit" \
+		-t cardout:local -t "$image" -f deploy/Dockerfile .
 	snapshot_db
 	local blue=0 green=0
 	if running_service cardout-blue; then
@@ -449,7 +824,167 @@ cmd_up() {
 	else
 		switch_to cardout-green cardout-blue
 	fi
+	write_record "$image"
+	warn_bind
 	echo "CardOut is ready at $(public_url)"
+}
+
+# record_file prints where the rollback record is, without creating its directory.
+record_file() {
+	local dir
+	dir=$(env_file_value CARDOUT_STATE_DIR)
+	printf '%s/rollback' "${dir:-./cardout-data/deploy}"
+}
+
+# rollback_plan says what make rollback would do and how to confirm it.
+rollback_plan() {
+	local current_image=$1 current_schema=$2 previous_image=$3 previous_schema=$4
+	{
+		echo "make rollback: this replaces the running version with the one before it:"
+		echo "  running:   $current_image (schema $current_schema)"
+		echo "  previous:  $previous_image (schema $previous_schema)"
+		if [ "$current_schema" = "$previous_schema" ]; then
+			echo "make rollback: the schema stays at version $previous_schema."
+		else
+			echo "make rollback: the schema is migrated down to version $previous_schema; data written since the switch is kept."
+		fi
+		echo "make rollback: CardOut is down while this runs."
+		echo "make rollback: to go ahead, run make rollback CONFIRM=$previous_image"
+	} >&2
+}
+
+# rollback_restore tells how to get past a failed down migration: the newest snapshot make up
+# took before an upgrade, and the command that restores it. CardOut stays stopped.
+rollback_restore() {
+	local want=$1 image=$2 dir newest
+	echo "make rollback: migrate down-to $want failed; CardOut stays stopped and nothing serves" >&2
+	if [ "$(db_driver)" = "postgres" ] && [ "$(db_host)" != "postgres" ]; then
+		echo "make rollback: the database is external, so make up took no pre-upgrade dump of it" >&2
+		echo "make rollback: restore it from your own backup with pg_restore" >&2
+	elif [ "$(db_driver)" = "postgres" ]; then
+		dir=$(env_file_value CARDOUT_SNAPSHOT_DIR)
+		dir=${dir:-./cardout-data/snapshots}
+		local dumps=("$dir"/cardout-*-schema*.dump)
+		newest=${dumps[$((${#dumps[@]} - 1))]}
+		if ! dir_private "$dir"; then
+			echo "make rollback: $dir is writable by other users, so no dump in it is named; chmod 700 $dir" >&2
+			echo "make rollback: restore a dump you trust with: make restore FILE=<dump>" >&2
+		elif [ -f "$newest" ]; then
+			echo "make rollback: the newest pre-upgrade dump is $newest" >&2
+			echo "make rollback: restore it with: make restore FILE=$newest" >&2
+		else
+			echo "make rollback: there is no pre-upgrade dump in $dir" >&2
+			echo "make rollback: restore a dump of your own with: make restore FILE=<dump>" >&2
+		fi
+	else
+		newest=$(compose run --rm --no-deps --pull never -T --entrypoint sh cardout-blue \
+			-c 'ls /data/snapshots/cardout-*.db 2>/dev/null | tail -n 1' 2>/dev/null || true)
+		if [ -n "$newest" ]; then
+			echo "make rollback: the newest pre-upgrade snapshot is $newest, in the data volume" >&2
+		else
+			newest="/data/snapshots/<newest>.db"
+			echo "make rollback: the pre-upgrade snapshots are in /data/snapshots, in the data volume" >&2
+		fi
+		echo "make rollback: restore it with: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file $newest" >&2
+	fi
+	echo "make rollback: then run make rollback CONFIRM=$image again" >&2
+}
+
+# cmd_rollback goes back to the version the last make up replaced: it stops CardOut, migrates
+# the schema down with the image that moved it up, tags the previous image cardout:local and
+# starts it as blue. Rows written since the switch stay.
+cmd_rollback() {
+	local confirm=$1 file current_image current_schema previous_image previous_schema
+	file=$(record_file)
+	if [ ! -f "$file" ]; then
+		echo "make rollback: there is no rollback record at $file; make up writes it" >&2
+		exit 1
+	fi
+	if ! dir_private "${file%/*}"; then
+		echo "make rollback: ${file%/*} is writable by other users, so its rollback record is not used; nothing was changed" >&2
+		echo "make rollback: chmod 700 ${file%/*}, check that $file names the images you expect, and run make rollback again" >&2
+		exit 1
+	fi
+	current_image=$(record_value current_image "$file")
+	current_schema=$(record_value current_schema "$file")
+	previous_image=$(record_value previous_image "$file")
+	previous_schema=$(record_value previous_schema "$file")
+	if [ -z "$previous_image" ]; then
+		echo "make rollback: $file names no previous version, so there is nothing to roll back to" >&2
+		exit 1
+	fi
+	if ! valid_image "$previous_image"; then
+		echo "make rollback: $file names a previous version that is not an image make up builds; nothing was changed" >&2
+		exit 1
+	fi
+	case "$previous_schema" in
+	"" | *[!0-9]*)
+		echo "make rollback: $file names no schema version for $previous_image; nothing was changed" >&2
+		exit 1
+		;;
+	esac
+	if [ "$confirm" != "$previous_image" ]; then
+		if [ -n "$confirm" ]; then
+			echo "make rollback: CONFIRM=$confirm is not the previous image; nothing was changed" >&2
+		fi
+		rollback_plan "$current_image" "$current_schema" "$previous_image" "$previous_schema"
+		exit 1
+	fi
+	ready_wait=$(ready_tries rollback) || exit 1
+	if ! docker image inspect -- "$previous_image" >/dev/null 2>&1; then
+		echo "make rollback: the image $previous_image is gone; nothing was changed" >&2
+		exit 1
+	fi
+	stop_colors
+	if [ -n "$stop_failed" ]; then
+		echo "make rollback: could not stop CardOut; nothing was changed" >&2
+		exit 1
+	fi
+	local have
+	if ! have=$(schema_version); then
+		echo "make rollback: could not read the schema version; nothing was changed" >&2
+		exit 1
+	fi
+	# From here the version that served no longer fits, so on_exit must not start it again.
+	cleanup_start=""
+	cleanup_rollback=$previous_image
+	if [ "$have" -gt "$previous_schema" ]; then
+		echo "make rollback: migrating the schema down from version $have to $previous_schema" >&2
+		if ! compose run --rm --no-deps --pull never -T cardout-blue migrate down-to "$previous_schema"; then
+			cleanup_rollback=""
+			rollback_restore "$previous_schema" "$previous_image"
+			exit 1
+		fi
+	fi
+	if ! docker tag -- "$previous_image" cardout:local; then
+		cleanup_rollback=""
+		echo "make rollback: could not tag $previous_image as cardout:local; CardOut stays stopped, run make rollback CONFIRM=$previous_image again" >&2
+		exit 1
+	fi
+	drop_color cardout-green
+	compose up -d --no-build --remove-orphans proxy >/dev/null
+	compose up -d --no-build --no-deps --force-recreate cardout-blue >/dev/null
+	if ! wait_exec cardout-blue 8080 /readyz '"status":"ready"' "$ready_wait" || ! wait_url "$(ready_url)" 60; then
+		cleanup_rollback=""
+		echo "make rollback: $previous_image did not become ready; see docker logs $(container_id cardout-blue)" >&2
+		exit 1
+	fi
+	hold_restart "$(container_id cardout-blue)"
+	local tmp
+	if tmp=$(mktemp "$file.XXXXXX" 2>/dev/null); then
+		cleanup_tmp=$tmp
+		chmod 600 "$tmp"
+		printf '%s\n' "current_image=$previous_image" "current_schema=$previous_schema" \
+			"previous_image=" "previous_schema=" \
+			"written=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$tmp"
+		mv "$tmp" "$file"
+		cleanup_tmp=""
+	else
+		rm -f "$file" 2>/dev/null || true
+		echo "make rollback: warning: could not rewrite $file" >&2
+	fi
+	cleanup_rollback=""
+	echo "CardOut is back on $previous_image at $(public_url)"
 }
 
 cmd_down() {
@@ -579,6 +1114,7 @@ cmd_restore() {
 case "${1:-}" in
 up) cmd_up ;;
 down) cmd_down ;;
+rollback) cmd_rollback "${2:-}" ;;
 dc)
 	shift
 	dc "$@"
@@ -588,7 +1124,7 @@ import) cmd_import "${2:-}" "${3:-}" ;;
 backup) cmd_backup "${2:-}" ;;
 restore) cmd_restore "${2:-}" "${3:-}" ;;
 *)
-	echo "usage: deploy/compose.sh up|down|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE [1]|dc ARGS..." >&2
+	echo "usage: deploy/compose.sh up|down|rollback [IMAGE]|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE [1]|dc ARGS..." >&2
 	exit 1
 	;;
 esac

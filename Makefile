@@ -8,7 +8,7 @@
 SUBDIR := cmd internal web skill tests deploy
 
 .PHONY: all clean test cover lint upgrade help $(SUBDIR)
-.PHONY: build run test-pg e2e stress up down export import backup restore
+.PHONY: build run test-pg e2e stress up down rollback export import backup restore
 
 all: $(SUBDIR) 		# default action
 	@[ -f .git/hooks/pre-commit ] || pre-commit install --install-hooks
@@ -31,7 +31,7 @@ build run:			# build bin/cardout, or run it in the local environment
 test-pg e2e stress:		# the PostgreSQL, end-to-end and load tests (see tests/Makefile)
 	@$(MAKE) -C tests $@
 
-up down export import backup restore:	# the Docker deployment (see deploy/Makefile)
+up down rollback export import backup restore:	# the Docker deployment (see deploy/Makefile)
 	@$(MAKE) -C deploy $@
 
 upgrade:			# upgrade all the necessary packages

@@ -84,6 +84,11 @@ x-cardout: &cardout
   cap_drop: [ALL]
   security_opt:
     - no-new-privileges:true
+  # Per color, and both colors run while make up switches, so the host needs twice these.
+  # pids_limit leaves room for the git processes the server forks.
+  mem_limit: ${CARDOUT_MEM_LIMIT:-1g}
+  cpus: ${CARDOUT_CPUS:-2}
+  pids_limit: ${CARDOUT_PIDS_LIMIT:-512}
   depends_on:
     postgres:
       condition: service_healthy
@@ -100,10 +105,10 @@ x-cardout: &cardout
 services:
   proxy:
     image: caddy:2.11-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
-    # CARDOUT_HOST_BIND publishes on that host address only (127.0.0.1 for loopback; an IPv6
-    # literal such as ::1 also works); unset publishes on every IPv4 and IPv6 address.
+    # Published on loopback unless CARDOUT_HOST_BIND names the host address a proxy or other
+    # hosts reach (0.0.0.0 for every IPv4 address; an IPv6 literal such as ::1 also works).
     ports:
-      - ${CARDOUT_HOST_BIND:+${CARDOUT_HOST_BIND}:}${CARDOUT_HOST_PORT:-8080}:8080
+      - ${CARDOUT_HOST_BIND:-127.0.0.1}:${CARDOUT_HOST_PORT:-8080}:8080
     environment:
       CARDOUT_PROXY_TRUSTED: ${CARDOUT_PROXY_TRUSTED:-}
     # make up sets this to the Caddyfile checksum, so an edited Caddyfile recreates the proxy.
@@ -125,6 +130,9 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - "cp /usr/bin/caddy /opt/caddy/caddy && exec /opt/caddy/caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 128
     restart: unless-stopped
     logging: *logging
 
@@ -150,6 +158,9 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    mem_limit: ${CARDOUT_PG_MEM_LIMIT:-1g}
+    cpus: ${CARDOUT_PG_CPUS:-2}
+    pids_limit: 256
     restart: unless-stopped
     logging: *logging
 

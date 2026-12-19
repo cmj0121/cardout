@@ -3,6 +3,8 @@
 # The stub models the leader lock: a running color is ready only while it is the
 # only running color, unless it is marked never-ready or its binary expects another schema.
 set -euo pipefail
+# The directories the cases make must not be group-writable: make up refuses such a one.
+umask 022
 
 src="$(cd "$(dirname "$0")" && pwd)"
 work=$(mktemp -d)
@@ -13,10 +15,14 @@ cat >"$work/stub/docker" <<'EOF'
 #!/bin/bash
 # Fake docker. State lives in $FAKE: running/<svc>, exists/<svc>,
 # health-fail/<svc>, never-ready/<svc>, interrupt-ready/<svc>, interrupt-stop/<svc>, interrupt-run,
-# interrupt-export, start-fail, stop-fail, snapshot-fail; every call is appended to $FAKE/log.
+# interrupt-export, start-fail, stop-fail, snapshot-fail, dump-fail, dump-empty, rmi-fail, tag-fail,
+# image-missing, pg-unready; volume-snapshot holds the newest snapshot in the data volume; ncpu
+# holds the host's CPU count, and without it docker info fails; every call is appended to
+# $FAKE/log.
 # The schema: schema holds its version, migrates/<svc> the version <svc> migrates it to when it
 # starts, binary/<svc> the only version <svc> is ready on; version-fail and down-fail fail
-# migrate version and migrate down-to.
+# migrate version and migrate down-to, and version-fail-after holds how many migrate version
+# calls succeed before the rest fail.
 set -u
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
 # interrupt sends TERM to compose.sh, past the command substitution that may run docker.
@@ -42,6 +48,23 @@ ready() {
 case "$1" in
 build) exit 0 ;;
 update) exit 0 ;;
+info)
+	[ -e "$FAKE/ncpu" ] || exit 1
+	cat "$FAKE/ncpu"
+	exit 0
+	;;
+rmi)
+	[ -e "$FAKE/rmi-fail" ] && exit 1
+	exit 0
+	;;
+tag)
+	[ -e "$FAKE/tag-fail" ] && exit 1
+	exit 0
+	;;
+image)
+	[ -e "$FAKE/image-missing" ] && exit 1
+	exit 0
+	;;
 start)
 	[ -e "$FAKE/start-fail" ] && exit 1
 	touch "$FAKE/running/${2#id-}"
@@ -103,6 +126,12 @@ exec)
 			echo '{"cards":[]}'
 			;;
 		*"cardout backup --file -"*) printf 'SQLite format 3' ;;
+		*"pg_isready "*) [ -e "$FAKE/pg-unready" ] && exit 1 || exit 0 ;;
+		*"pg_dump "*)
+			[ -e "$FAKE/dump-fail" ] && exit 1
+			[ -e "$FAKE/dump-empty" ] && exit 0
+			printf 'PGDMP'
+			;;
 		*) exit 1 ;;
 		esac
 		;;
@@ -114,6 +143,8 @@ run)
 	*" snapshot "*) [ -e "$FAKE/snapshot-fail" ] && exit 1 ;;
 	*" migrate version"*)
 		[ -e "$FAKE/version-fail" ] && exit 1
+		[ -e "$FAKE/version-fail-after" ] &&
+			[ "$(grep -c ' migrate version' "$FAKE/log")" -gt "$(cat "$FAKE/version-fail-after")" ] && exit 1
 		cat "$FAKE/schema"
 		;;
 	*" migrate down-to "*)
@@ -121,6 +152,7 @@ run)
 		echo "${*: -1}" >"$FAKE/schema"
 		;;
 	*" backup --file -"*) printf 'SQLite format 3' ;;
+	*"ls /data/snapshots/"*) [ -e "$FAKE/volume-snapshot" ] && cat "$FAKE/volume-snapshot" ;;
 	esac
 	exit 0
 	;;
@@ -139,6 +171,20 @@ for svc in cardout-blue cardout-green; do
 	[ "$others" -eq 1 ] && exit 0
 done
 exit 7
+EOF
+cat >"$work/stub/git" <<'EOF'
+#!/bin/bash
+# Fake git: the commit is $FAKE/commit, the tree is dirty when $FAKE/dirty exists, and
+# $FAKE/no-git stands for a checkout git cannot read.
+[ -e "$FAKE/no-git" ] && exit 128
+dirty=""
+[ -e "$FAKE/dirty" ] && dirty=-dirty
+case "$*" in
+"describe --tags --always --dirty") echo "v1.2.3-4-g$(cat "$FAKE/commit")$dirty" ;;
+"rev-parse --short HEAD") cat "$FAKE/commit" ;;
+"diff --quiet HEAD --") [ -z "$dirty" ] ;;
+*) exit 1 ;;
+esac
 EOF
 printf '#!/bin/sh\nexit 0\n' >"$work/stub/sleep"
 chmod +x "$work/stub/"*
@@ -159,6 +205,7 @@ setup() {
 		"$FAKE/health-fail" "$FAKE/never-ready" "$FAKE/interrupt-ready" "$FAKE/interrupt-stop" \
 		"$FAKE/migrates" "$FAKE/binary"
 	echo 5 >"$FAKE/schema"
+	echo abc1234 >"$FAKE/commit"
 	cp "$src/compose.sh" "$repo/deploy/compose.sh"
 	echo ":8080 {}" >"$repo/deploy/caddy/Caddyfile"
 	: >"$FAKE/log"
@@ -188,6 +235,7 @@ before() {
 	b=$(grep -n -- "$2" "$FAKE/log" | head -n 1 | cut -d: -f1)
 	[ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
 }
+ready_probe="exec -T cardout-green wget -qO- http://127.0.0.1:8080/readyz"
 snapshot_call="run --rm --no-deps --pull never -T cardout-blue snapshot --dir /data/snapshots --keep"
 
 setup fresh
@@ -224,6 +272,290 @@ setup snapshot-pg
 run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass || fail "exit $?: $(cat "$FAKE/out")"
 logged " snapshot " && fail "snapshot taken on postgres"
 
+# PostgreSQL in the compose stack: an upgrade dumps it to the host before the new color starts.
+pg_env=(CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass
+	"CARDOUT_DB_DSN=postgres://cardout:s3cret-pass@postgres:5432/cardout?sslmode=disable")
+dump_call="exec -T postgres pg_dump -U cardout -d cardout -Fc"
+dump_name='cardout-[0-9]{8}T[0-9]{6}Z-schema5\.dump'
+mode() { ls -ld "$1" | cut -c1-10; }
+
+setup dump-switch postgres proxy cardout-blue
+echo 6 >"$FAKE/migrates/cardout-green"
+run_up "${pg_env[@]}" || fail "exit $?: $(cat "$FAKE/out")"
+before "$dump_call" "force-recreate cardout-green" || fail "no dump before the new color migrates: $(cat "$FAKE/log")"
+logged " snapshot " && fail "SQLite snapshot taken on postgres"
+dumps="$repo/cardout-data/snapshots"
+[ "$(ls -A "$dumps" | grep -cE "^$dump_name\$")" = 1 ] && [ "$(ls -A "$dumps" | wc -l)" -eq 1 ] ||
+	fail "want one dump named for schema 5, got: $(ls -A "$dumps")"
+[ "$(cat "$dumps"/*.dump)" = "PGDMP" ] || fail "dump content: $(cat "$dumps"/*.dump)"
+[ "$(mode "$(echo "$dumps"/*.dump)")" = "-rw-------" ] || fail "dump mode: $(mode "$(echo "$dumps"/*.dump)")"
+[ "$(mode "$dumps")" = "drwx------" ] || fail "snapshot directory mode: $(mode "$dumps")"
+
+setup dump-keep postgres proxy cardout-blue
+mkdir -p "$FAKE/snaps"
+for day in 01 02 03 04 05; do echo old >"$FAKE/snaps/cardout-202601${day}T000000Z-schema4.dump"; done
+echo mine >"$FAKE/snaps/notes.txt"
+run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" CARDOUT_SNAPSHOT_KEEP=3 || fail "exit $?: $(cat "$FAKE/out")"
+got=$(ls "$FAKE/snaps" | sed -E "s/^$dump_name\$/new/" | tr '\n' ' ')
+[ "$got" = "cardout-20260104T000000Z-schema4.dump cardout-20260105T000000Z-schema4.dump new notes.txt " ] ||
+	fail "want the newest 3 dumps and the other file kept, got: $got"
+
+setup dump-keep-default postgres proxy cardout-blue
+mkdir -p "$FAKE/snaps"
+for day in 01 02 03 04 05 06; do echo old >"$FAKE/snaps/cardout-202601${day}T000000Z-schema4.dump"; done
+run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" || fail "exit $?: $(cat "$FAKE/out")"
+[ "$(ls "$FAKE/snaps" | wc -l)" -eq 5 ] || fail "want 5 dumps kept by default, got: $(ls "$FAKE/snaps")"
+[ -e "$FAKE/snaps/cardout-20260102T000000Z-schema4.dump" ] && fail "an old dump was not pruned"
+
+# A keep that is not a number of 1 or more stops before the dump: 00 would prune every dump.
+for keep in many 0 00; do
+	setup "dump-keep-invalid-$keep" postgres proxy cardout-blue
+	mkdir -p "$FAKE/snaps"
+	echo old >"$FAKE/snaps/cardout-20260101T000000Z-schema4.dump"
+	run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" CARDOUT_SNAPSHOT_KEEP="$keep" &&
+		fail "make up accepted CARDOUT_SNAPSHOT_KEEP=$keep"
+	grep -q "CARDOUT_SNAPSHOT_KEEP must be a whole number" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	logged "pg_dump" && fail "dumped on an invalid keep"
+	[ "$(ls -A "$FAKE/snaps")" = "cardout-20260101T000000Z-schema4.dump" ] || fail "dumps changed: $(ls -A "$FAKE/snaps")"
+	[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
+done
+
+setup dump-keep-leading-zero postgres proxy cardout-blue
+mkdir -p "$FAKE/snaps"
+for day in 01 02 03; do echo old >"$FAKE/snaps/cardout-202601${day}T000000Z-schema4.dump"; done
+run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" CARDOUT_SNAPSHOT_KEEP=02 || fail "exit $?: $(cat "$FAKE/out")"
+got=$(ls "$FAKE/snaps" | sed -E "s/^$dump_name\$/new/" | tr '\n' ' ')
+[ "$got" = "cardout-20260103T000000Z-schema4.dump new " ] || fail "want the newest 2 dumps, got: $got"
+
+setup dump-empty postgres proxy cardout-blue
+touch "$FAKE/dump-empty"
+run_up "${pg_env[@]}" && fail "make up accepted an empty dump"
+grep -q "could not dump the database; the running version was left in place" "$FAKE/out" ||
+	fail "no dump message: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue was stopped"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
+[ -z "$(ls -A "$repo/cardout-data/snapshots")" ] || fail "an empty dump left: $(ls -A "$repo/cardout-data/snapshots")"
+
+setup dump-fail postgres proxy cardout-blue
+touch "$FAKE/dump-fail"
+run_up "${pg_env[@]}" && fail "make up succeeded without a dump"
+grep -q "could not dump the database; the running version was left in place" "$FAKE/out" ||
+	fail "no dump message: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue was stopped"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
+logged "stop" && fail "something was stopped: $(cat "$FAKE/log")"
+logged " up -d" && fail "something was started: $(cat "$FAKE/log")"
+[ -z "$(ls -A "$repo/cardout-data/snapshots")" ] || fail "a failed dump left: $(ls -A "$repo/cardout-data/snapshots")"
+[ -e "$repo/cardout-data/deploy/rollback" ] && fail "a rollback record was written"
+
+# With no color running PostgreSQL is started alone and asked for its schema version: only a
+# database without a schema, a first start, has nothing to dump.
+pg_alone="up -d --no-build postgres "
+pg_probe="exec -T postgres pg_isready -q -h 127.0.0.1 -U cardout -d cardout"
+fresh_call="up -d --no-build --remove-orphans postgres proxy cardout-blue"
+
+setup dump-first-start
+echo 0 >"$FAKE/schema"
+echo 5 >"$FAKE/migrates/cardout-blue"
+run_up "${pg_env[@]}" || fail "exit $?: $(cat "$FAKE/out")"
+before "$pg_alone" "$pg_probe" || fail "postgres not started and awaited first: $(cat "$FAKE/log")"
+before "$pg_probe" " migrate version" || fail "schema read before postgres was ready: $(cat "$FAKE/log")"
+logged "pg_dump" && fail "dumped on a first start"
+grep -q "external database" "$FAKE/out" && fail "first start warned: $(cat "$FAKE/out")"
+running postgres || fail "postgres is not running"
+running cardout-blue || fail "cardout-blue is not running"
+[ -e "$repo/cardout-data/snapshots" ] && fail "a first start created the snapshot directory"
+
+# After make down, a crash or a stop, the database exists: it is dumped before blue migrates it.
+for was in down stopped; do
+	if [ "$was" = down ]; then setup dump-after-down; else setup dump-after-stopped postgres proxy; fi
+	echo 6 >"$FAKE/migrates/cardout-blue"
+	run_up "${pg_env[@]}" || fail "exit $?: $(cat "$FAKE/out")"
+	before "$pg_alone" "$pg_probe" || fail "postgres not started and awaited first: $(cat "$FAKE/log")"
+	before "$dump_call" "$fresh_call" || fail "no dump before blue migrates: $(cat "$FAKE/log")"
+	dumps="$repo/cardout-data/snapshots"
+	[ "$(ls -A "$dumps" | grep -cE "^$dump_name\$")" = 1 ] && [ "$(ls -A "$dumps" | wc -l)" -eq 1 ] ||
+		fail "want one dump named for schema 5, got: $(ls -A "$dumps")"
+	running cardout-blue || fail "cardout-blue is not running"
+done
+
+setup dump-after-down-fails
+touch "$FAKE/dump-fail"
+run_up "${pg_env[@]}" && fail "make up succeeded without a dump"
+grep -qx "make up: could not dump the database; CardOut was not started" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+logged "$fresh_call" && fail "something that migrates was started: $(cat "$FAKE/log")"
+[ -e "$FAKE/exists/cardout-blue" ] && fail "cardout-blue was started"
+
+setup dump-after-down-version-fails
+touch "$FAKE/version-fail"
+run_up "${pg_env[@]}" && fail "make up succeeded without the schema version"
+grep -qx "make up: could not read the schema version; CardOut was not started" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+logged "pg_dump" && fail "dumped without a schema version"
+[ -e "$FAKE/exists/cardout-blue" ] && fail "cardout-blue was started"
+
+setup dump-after-down-pg-unready
+touch "$FAKE/pg-unready"
+run_up "${pg_env[@]}" CARDOUT_READY_WAIT=2 && fail "make up succeeded without PostgreSQL"
+grep -qx "make up: PostgreSQL did not become ready, so no dump was taken; CardOut was not started" "$FAKE/out" ||
+	fail "no message: $(cat "$FAKE/out")"
+[ "$(grep -c "$pg_probe" "$FAKE/log")" = 4 ] || fail "want 4 probes in 2 s, got $(grep -c "$pg_probe" "$FAKE/log")"
+logged " migrate version" && fail "schema read from a database that is not ready"
+[ -e "$FAKE/exists/cardout-blue" ] && fail "cardout-blue was started"
+
+setup dump-external-first-start
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=postgres://cardout:pw@db.example.com:5432/cardout" || fail "exit $?: $(cat "$FAKE/out")"
+logged "$pg_alone" && fail "the compose postgres was started alone for an external database"
+logged "pg_dump" && fail "dumped an external database"
+grep -q "external database" "$FAKE/out" && fail "first start warned: $(cat "$FAKE/out")"
+
+# A snapshot directory its group or others may write to is not used: they could plant dumps
+# that push the real ones out. make up stops before the dump and leaves the running version.
+for bits in 770 707; do
+	setup "dump-dir-writable-$bits" postgres proxy cardout-blue
+	mkdir -p "$FAKE/snaps"
+	echo old >"$FAKE/snaps/cardout-20260101T000000Z-schema4.dump"
+	chmod "$bits" "$FAKE/snaps"
+	run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" && fail "make up dumped into a directory others write to"
+	grep -qxF "make up: $FAKE/snaps is writable by other users, so no dump was taken and the running version was left in place; chmod 700 $FAKE/snaps" "$FAKE/out" ||
+		fail "no message: $(cat "$FAKE/out")"
+	logged "pg_dump" && fail "dumped"
+	logged "stop\| up -d" && fail "something was stopped or started: $(cat "$FAKE/log")"
+	running cardout-blue || fail "cardout-blue was stopped"
+	[ "$(ls -A "$FAKE/snaps")" = "cardout-20260101T000000Z-schema4.dump" ] || fail "dumps changed: $(ls -A "$FAKE/snaps")"
+done
+
+setup dump-external proxy cardout-blue
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=postgres://cardout:p%40ss@db.example.com:5432/cardout" || fail "exit $?: $(cat "$FAKE/out")"
+grep -qx "make up: warning: no pre-upgrade dump is taken for an external database" "$FAKE/out" ||
+	fail "no external database warning: $(cat "$FAKE/out")"
+logged "pg_dump" && fail "dumped an external database"
+running cardout-green || fail "the upgrade did not continue"
+
+# The compose database stays the compose database with an @ in the query or a quoted host.
+dsn_case=0
+for dsn in "postgres://cardout:pw@postgres:5432/cardout?application_name=a@b" \
+	"host='postgres' user=cardout dbname=cardout" 'host="postgres" user=cardout'; do
+	dsn_case=$((dsn_case + 1))
+	setup "dump-dsn-$dsn_case" postgres proxy cardout-blue
+	run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass "CARDOUT_DB_DSN=$dsn" || fail "exit $?: $(cat "$FAKE/out")"
+	logged "$dump_call" || fail "no dump for $dsn: $(cat "$FAKE/out")"
+done
+
+setup dump-external-keyword proxy cardout-blue
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=host='db.example.com' user=cardout" || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "no pre-upgrade dump is taken for an external database" "$FAKE/out" || fail "no warning: $(cat "$FAKE/out")"
+logged "pg_dump" && fail "dumped an external database"
+
+setup dump-keyword-dsn postgres proxy cardout-blue
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=host=postgres user=cardout password=s3cret-pass dbname=cardout" || fail "exit $?: $(cat "$FAKE/out")"
+logged "$dump_call" || fail "no dump for a keyword DSN on the compose database: $(cat "$FAKE/out")"
+
+# The build carries its version and commit and is tagged by commit beside cardout:local.
+setup build-tags
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+logged "docker build --build-arg VERSION=v1.2.3-4-gabc1234 --build-arg COMMIT=abc1234 -t cardout:local -t cardout:abc1234 -f deploy/Dockerfile \. " ||
+	fail "build not versioned: $(grep 'docker build' "$FAKE/log")"
+
+setup build-dirty
+touch "$FAKE/dirty"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+logged "build --build-arg VERSION=v1.2.3-4-gabc1234-dirty --build-arg COMMIT=abc1234-dirty -t cardout:local -t cardout:abc1234-dirty " ||
+	fail "dirty build not marked: $(grep 'docker build' "$FAKE/log")"
+
+setup build-no-git
+touch "$FAKE/no-git"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+logged "build --build-arg VERSION=dev --build-arg COMMIT=dev -t cardout:local -t cardout:dev " ||
+	fail "build without git: $(grep 'docker build' "$FAKE/log")"
+
+# The rollback record names the serving image and the one it replaced; a rebuild of the same
+# commit keeps the previous pair, and only the current and previous images keep their tag.
+record_is() {
+	local got
+	got=$(grep -v '^written=' "$record" | tr '\n' ' ')
+	[ "$got" = "$1 " ] || fail "record is: $got"
+}
+
+setup record
+record="$repo/cardout-data/deploy/rollback"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+record_is "current_image=cardout:abc1234 current_schema=5 previous_image= previous_schema="
+grep -qE '^written=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$record" || fail "no UTC time: $(cat "$record")"
+[ "$(mode "$record")" = "-rw-------" ] || fail "record mode: $(mode "$record")"
+[ "$(ls -A "$repo/cardout-data/deploy")" = "rollback" ] || fail "state directory holds: $(ls -A "$repo/cardout-data/deploy")"
+echo bbb2222 >"$FAKE/commit"
+echo 6 >"$FAKE/migrates/cardout-green"
+run_up || fail "second: exit $?: $(cat "$FAKE/out")"
+record_is "current_image=cardout:bbb2222 current_schema=6 previous_image=cardout:abc1234 previous_schema=5"
+logged "docker rmi" && fail "the previous image lost its tag: $(grep rmi "$FAKE/log")"
+touch "$FAKE/dirty"
+run_up || fail "dirty: exit $?: $(cat "$FAKE/out")"
+record_is "current_image=cardout:bbb2222-dirty current_schema=6 previous_image=cardout:bbb2222 previous_schema=6"
+logged "docker rmi -- cardout:abc1234 " || fail "the image before the previous one kept its tag"
+echo 7 >"$FAKE/migrates/cardout-green"
+run_up || fail "dirty again: exit $?: $(cat "$FAKE/out")"
+record_is "current_image=cardout:bbb2222-dirty current_schema=7 previous_image=cardout:bbb2222 previous_schema=6"
+[ "$(grep -c 'docker rmi' "$FAKE/log")" = 1 ] || fail "a rebuild of the same tag removed an image: $(grep rmi "$FAKE/log")"
+
+# Going back to the previous commit swaps the pair and removes neither image; a failing
+# docker rmi does not fail make up.
+setup record-swap proxy cardout-blue
+record="$FAKE/state/rollback"
+touch "$FAKE/rmi-fail"
+for commit in aaa1111 bbb2222 aaa1111; do
+	echo "$commit" >"$FAKE/commit"
+	run_up CARDOUT_STATE_DIR="$FAKE/state" || fail "$commit: exit $?: $(cat "$FAKE/out")"
+done
+record_is "current_image=cardout:aaa1111 current_schema=5 previous_image=cardout:bbb2222 previous_schema=5"
+logged "docker rmi" && fail "an image still in the record lost its tag: $(grep rmi "$FAKE/log")"
+echo ccc3333 >"$FAKE/commit"
+run_up CARDOUT_STATE_DIR="$FAKE/state" || fail "a failing docker rmi failed make up: $(cat "$FAKE/out")"
+logged "docker rmi -- cardout:bbb2222 " || fail "the oldest image kept its tag"
+
+# Once the new version serves, a record that cannot be written is a warning, not a failure,
+# and the record of the version before is not left to mislead make rollback.
+setup record-version-fails proxy cardout-blue
+record="$repo/cardout-data/deploy/rollback"
+mkdir -p "$repo/cardout-data/deploy"
+echo "current_image=cardout:old0000" >"$record"
+echo 1 >"$FAKE/version-fail-after"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-green || fail "the switch did not happen"
+grep -q "warning: could not read the schema version, so no rollback record was written" "$FAKE/out" ||
+	fail "no warning: $(cat "$FAKE/out")"
+[ -e "$record" ] && fail "a stale rollback record was kept"
+grep -q "CardOut is ready at" "$FAKE/out" || fail "not reported ready: $(cat "$FAKE/out")"
+
+setup record-state-dir-fails proxy cardout-blue
+echo file >"$FAKE/not-a-dir"
+run_up CARDOUT_STATE_DIR="$FAKE/not-a-dir/state" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-green || fail "the switch did not happen"
+grep -q "warning: could not create the state directory, so no rollback record was written" "$FAKE/out" ||
+	fail "no warning: $(cat "$FAKE/out")"
+grep -q "CardOut is ready at" "$FAKE/out" || fail "not reported ready: $(cat "$FAKE/out")"
+
+if [ "$(id -u)" -ne 0 ]; then
+	setup record-state-dir-read-only proxy cardout-blue
+	mkdir -p "$FAKE/state"
+	echo "current_image=cardout:old0000" >"$FAKE/state/rollback"
+	chmod 500 "$FAKE/state"
+	run_up CARDOUT_STATE_DIR="$FAKE/state" || fail "exit $?: $(cat "$FAKE/out")"
+	chmod 700 "$FAKE/state"
+	running cardout-green || fail "the switch did not happen"
+	grep -q "warning: could not write to $FAKE/state, so no rollback record was written" "$FAKE/out" ||
+		fail "no warning: $(cat "$FAKE/out")"
+fi
+
+setup record-failed-switch proxy cardout-blue
+record="$repo/cardout-data/deploy/rollback"
+touch "$FAKE/never-ready/cardout-green"
+run_up && fail "make up succeeded"
+[ -e "$record" ] && fail "a failed switch wrote a rollback record"
+
 setup host-port
 run_up CARDOUT_HOST_PORT=18080 || fail "exit $?"
 grep -q "ready at http://localhost:18080$" "$FAKE/out" || fail "wrong URL: $(tail -1 "$FAKE/out")"
@@ -231,6 +563,59 @@ grep -q "ready at http://localhost:18080$" "$FAKE/out" || fail "wrong URL: $(tai
 setup public-url
 run_up CARDOUT_HOST_PORT=18080 CARDOUT_PUBLIC_URL=https://cards.example.com || fail "exit $?"
 grep -q "ready at https://cards.example.com$" "$FAKE/out" || fail "wrong URL: $(tail -1 "$FAKE/out")"
+
+# Published on loopback by default, a public URL on another host is unreachable until
+# CARDOUT_HOST_BIND says where to publish: make up says so, and only then.
+bind_warning="make up: warning: published on 127.0.0.1 only; set CARDOUT_HOST_BIND to the address your proxy or clients reach"
+setup bind-warning
+run_up CARDOUT_PUBLIC_URL=https://cards.example.com || fail "exit $?: $(cat "$FAKE/out")"
+grep -qxF "$bind_warning" "$FAKE/out" || fail "no bind warning: $(cat "$FAKE/out")"
+grep -q "ready at https://cards.example.com$" "$FAKE/out" || fail "wrong URL: $(tail -1 "$FAKE/out")"
+
+setup bind-warning-env-file
+echo 'CARDOUT_PUBLIC_URL="https://user@cards.example.com:8443/board"' >"$repo/.env"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+grep -qxF "$bind_warning" "$FAKE/out" || fail "no bind warning from .env: $(cat "$FAKE/out")"
+
+setup bind-warning-lookalike
+run_up CARDOUT_PUBLIC_URL=http://127.example.com || fail "exit $?: $(cat "$FAKE/out")"
+grep -qxF "$bind_warning" "$FAKE/out" || fail "a name starting with 127. read as loopback: $(cat "$FAKE/out")"
+
+setup bind-warning-bound
+run_up CARDOUT_PUBLIC_URL=https://cards.example.com CARDOUT_HOST_BIND=0.0.0.0 || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "CARDOUT_HOST_BIND" "$FAKE/out" && fail "bind warning with the bind set: $(cat "$FAKE/out")"
+
+setup bind-warning-bound-env-file
+printf '%s\n' CARDOUT_PUBLIC_URL=https://cards.example.com CARDOUT_HOST_BIND=192.0.2.10 >"$repo/.env"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "CARDOUT_HOST_BIND" "$FAKE/out" && fail "bind warning with the bind set in .env: $(cat "$FAKE/out")"
+logged "curl http://192.0.2.10:8080/readyz" || fail "readiness not probed on the .env address"
+
+setup bind-warning-empty-env-file
+printf '%s\n' CARDOUT_PUBLIC_URL=https://cards.example.com CARDOUT_HOST_BIND= >"$repo/.env"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+grep -qxF "$bind_warning" "$FAKE/out" || fail "no bind warning for an empty bind in .env: $(cat "$FAKE/out")"
+
+# An empty variable in the environment wins over .env, as it does for compose: loopback.
+setup bind-warning-empty-env
+printf '%s\n' CARDOUT_PUBLIC_URL=https://cards.example.com CARDOUT_HOST_BIND=192.0.2.10 >"$repo/.env"
+run_up CARDOUT_HOST_BIND= || fail "exit $?: $(cat "$FAKE/out")"
+grep -qxF "$bind_warning" "$FAKE/out" || fail "no bind warning for an empty bind over .env: $(cat "$FAKE/out")"
+logged "curl http://127.0.0.1:8080/readyz" || fail "readiness not probed on loopback: $(cat "$FAKE/log")"
+logged "curl http://192.0.2.10" && fail "readiness probed on the .env address compose does not use"
+
+setup bind-warning-unset-url
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "CARDOUT_HOST_BIND" "$FAKE/out" && fail "bind warning without a public URL: $(cat "$FAKE/out")"
+
+n=0
+for url in http://localhost:8080 http://LOCALHOST http://board.localhost:8080/x http://127.0.0.1:8080 \
+	http://127.8.9.10 "http://[::1]:8080" "http://user@[::1]/"; do
+	n=$((n + 1))
+	setup "bind-warning-loopback-$n"
+	run_up CARDOUT_PUBLIC_URL="$url" || fail "exit $?: $(cat "$FAKE/out")"
+	grep -q "CARDOUT_HOST_BIND" "$FAKE/out" && fail "bind warning for the loopback $url: $(cat "$FAKE/out")"
+done
 
 setup switch proxy cardout-blue
 run_up || fail "exit $?: $(cat "$FAKE/out")"
@@ -260,6 +645,64 @@ logged "start id-cardout-blue" || fail "cardout-blue was not started again"
 [ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was not removed"
 grep -q "nothing to migrate back" "$FAKE/out" || fail "no unchanged schema message: $(cat "$FAKE/out")"
 logged "migrate down-to" && fail "migrated down a schema the new version left alone"
+[ "$(grep -c "$ready_probe" "$FAKE/log")" = 120 ] || fail "want 60 s of /readyz probes by default, got $(grep -c "$ready_probe" "$FAKE/log")"
+
+# CARDOUT_READY_WAIT is how many seconds the new color gets to answer /readyz, two probes a
+# second: on a switch, and through the proxy on a first start.
+setup ready-wait proxy cardout-blue
+touch "$FAKE/never-ready/cardout-green"
+run_up CARDOUT_READY_WAIT=3 && fail "make up succeeded"
+[ "$(grep -c "$ready_probe" "$FAKE/log")" = 6 ] || fail "want 6 probes in 3 s, got $(grep -c "$ready_probe" "$FAKE/log")"
+running cardout-blue || fail "cardout-blue was not started again"
+
+setup ready-wait-env-file
+touch "$FAKE/never-ready/cardout-blue"
+echo "CARDOUT_READY_WAIT=04" >"$repo/.env"
+run_up && fail "make up succeeded"
+grep -q "CardOut did not become ready" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ "$(grep -c "^curl " "$FAKE/log")" = 8 ] || fail "want 8 probes in 4 s, got $(grep -c "^curl " "$FAKE/log")"
+
+for wait in 0 soon 1.5; do
+	setup "ready-wait-invalid-$wait" proxy cardout-blue
+	run_up CARDOUT_READY_WAIT="$wait" && fail "make up accepted CARDOUT_READY_WAIT=$wait"
+	grep -q "make up: CARDOUT_READY_WAIT must be a whole number of seconds, 1 or more" "$FAKE/out" ||
+		fail "no message: $(cat "$FAKE/out")"
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+done
+
+# .env and the files in secrets/ hold credentials: make up names each one its group or
+# others may read, and starts all the same.
+setup modes
+mkdir "$repo/secrets"
+touch "$repo/.env" "$repo/secrets/app.pem" "$repo/secrets/other key.pem" "$repo/secrets/own.pem"
+chmod 644 "$repo/.env"
+chmod 640 "$repo/secrets/app.pem"
+chmod 604 "$repo/secrets/other key.pem"
+chmod 600 "$repo/secrets/own.pem"
+echo token >"$repo/secrets/.token"
+chmod 644 "$repo/secrets/.token"
+mkdir "$repo/secrets/.cache"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+for file in .env secrets/app.pem "secrets/other key.pem"; do
+	grep -qxF "make up: warning: $file is readable by other users; chmod 600 $file" "$FAKE/out" ||
+		fail "no warning for $file: $(cat "$FAKE/out")"
+done
+grep -qxF "make up: warning: secrets/.token is readable by other users; chmod 600 secrets/.token" "$FAKE/out" ||
+	fail "no warning for a dotfile: $(cat "$FAKE/out")"
+grep -q "own.pem" "$FAKE/out" && fail "warned on a file only its owner reads: $(cat "$FAKE/out")"
+[ "$(grep -c "is readable by other users" "$FAKE/out")" = 4 ] || fail "want 4 warnings: $(cat "$FAKE/out")"
+
+setup modes-private
+mkdir "$repo/secrets"
+touch "$repo/.env" "$repo/secrets/app.pem"
+chmod 600 "$repo/.env"
+chmod 400 "$repo/secrets/app.pem"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "is readable by other users" "$FAKE/out" && fail "warned on private files: $(cat "$FAKE/out")"
+
+setup modes-none
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "is readable by other users" "$FAKE/out" && fail "warned without .env or secrets: $(cat "$FAKE/out")"
 
 # The new version migrated the schema and then failed /readyz: the schema goes back to the
 # version the previous binary expects, so it is ready again.
@@ -306,6 +749,431 @@ run_up && fail "make up succeeded"
 grep -qF "could not read the schema version" "$FAKE/out" || fail "no version message: $(cat "$FAKE/out")"
 running cardout-blue || fail "cardout-blue was stopped"
 [ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
+
+# make rollback goes back to the version the last make up replaced. The record names it; the
+# image name typed back as CONFIRM is what lets it run.
+# put_record writes the record of bbb2222 on schema 6 having replaced abc1234 on schema 5.
+put_record() {
+	record="$repo/cardout-data/deploy/rollback"
+	mkdir -p "$repo/cardout-data/deploy"
+	printf '%s\n' current_image=cardout:bbb2222 current_schema=6 "previous_image=${1-cardout:abc1234}" \
+		"previous_schema=${2-5}" written=2026-01-01T00:00:00Z >"$record"
+	echo 6 >"$FAKE/schema"
+	cp "$record" "$FAKE/record-before"
+}
+unchanged() {
+	cmp -s "$record" "$FAKE/record-before" || fail "the record changed: $(cat "$record")"
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	running cardout-green || fail "cardout-green was stopped"
+}
+down_call="run --rm --no-deps --pull never -T cardout-blue migrate down-to 5"
+
+setup rollback-make proxy cardout-green
+put_record
+echo 5 >"$FAKE/binary/cardout-blue"
+run_cmd rollback cardout:abc1234 || fail "exit $?: $(cat "$FAKE/out")"
+before "stop -t 20 cardout-blue cardout-green" "$down_call" || fail "migrated down with the server up: $(cat "$FAKE/log")"
+before "$down_call" "docker tag -- cardout:abc1234 cardout:local " || fail "tagged before the schema went down: $(cat "$FAKE/log")"
+before "docker tag -- cardout:abc1234 cardout:local " "up -d --no-build --no-deps --force-recreate cardout-blue" ||
+	fail "blue started before the previous image was tagged: $(cat "$FAKE/log")"
+before "docker image inspect -- cardout:abc1234 " "stop -t 20" || fail "stopped before the image was looked up"
+[ "$(cat "$FAKE/schema")" = 5 ] || fail "schema left at $(cat "$FAKE/schema")"
+running cardout-blue || fail "cardout-blue is not running"
+running cardout-green && fail "cardout-green still running"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was not removed"
+logged "exec -T cardout-blue wget -qO- http://127.0.0.1:8080/readyz" || fail "blue's /readyz not awaited"
+logged "curl http://127.0.0.1:8080/readyz" || fail "the proxy not awaited"
+logged "update --restart=unless-stopped id-cardout-blue" || fail "restart policy not set"
+logged "docker build" && fail "rollback built an image"
+record_is "current_image=cardout:abc1234 current_schema=5 previous_image= previous_schema="
+grep -qE '^written=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$record" || fail "no UTC time: $(cat "$record")"
+grep -q '^written=2026-01-01T00:00:00Z$' "$record" && fail "the record kept its old time"
+[ "$(mode "$record")" = "-rw-------" ] || fail "record mode: $(mode "$record")"
+[ "$(ls -A "$repo/cardout-data/deploy")" = "rollback" ] || fail "state directory holds: $(ls -A "$repo/cardout-data/deploy")"
+grep -q "CardOut is back on cardout:abc1234 at http://localhost:8080$" "$FAKE/out" || fail "not reported: $(cat "$FAKE/out")"
+# A second rollback has no previous version to go to.
+: >"$FAKE/log"
+run_cmd rollback cardout:abc1234 && fail "rolled back twice"
+grep -q "names no previous version" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+
+setup rollback-make-blue proxy cardout-blue
+put_record
+run_cmd rollback cardout:abc1234 || fail "exit $?: $(cat "$FAKE/out")"
+before "docker tag -- cardout:abc1234 cardout:local " "force-recreate cardout-blue" || fail "blue not recreated on the previous image"
+running cardout-blue || fail "cardout-blue is not running"
+logged "start id-cardout-blue" && fail "the replaced container was started again"
+
+setup rollback-make-target proxy cardout-green
+put_record
+cp "$src/Makefile" "$repo/deploy/Makefile"
+env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" \
+	make -C "$repo/deploy" rollback CONFIRM=cardout:abc1234 >"$FAKE/out" 2>&1 || fail "exit $?: $(cat "$FAKE/out")"
+logged "docker tag -- cardout:abc1234 cardout:local " || fail "CONFIRM not passed on"
+: >"$FAKE/log"
+env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" \
+	make -C "$repo/deploy" rollback >"$FAKE/out" 2>&1 && fail "make rollback ran without CONFIRM"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+
+setup rollback-make-same-schema proxy cardout-green
+put_record cardout:abc1234 6
+run_cmd rollback cardout:abc1234 || fail "exit $?: $(cat "$FAKE/out")"
+logged "migrate down-to" && fail "migrated down an unchanged schema"
+before "stop -t 20 cardout-blue cardout-green" "docker tag -- cardout:abc1234 cardout:local " || fail "tagged with the server up"
+running cardout-blue || fail "cardout-blue is not running"
+record_is "current_image=cardout:abc1234 current_schema=6 previous_image= previous_schema="
+
+setup rollback-make-state-dir proxy cardout-green
+put_record
+mkdir "$FAKE/state"
+mv "$record" "$FAKE/state/rollback"
+record="$FAKE/state/rollback"
+env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" CARDOUT_STATE_DIR="$FAKE/state" \
+	bash "$repo/deploy/compose.sh" rollback cardout:abc1234 >"$FAKE/out" 2>&1 || fail "exit $?: $(cat "$FAKE/out")"
+record_is "current_image=cardout:abc1234 current_schema=5 previous_image= previous_schema="
+
+# Without CONFIRM, or with another image, the plan is printed and nothing runs.
+plan_is() {
+	for line in "  running:   cardout:bbb2222 (schema 6)" "  previous:  cardout:abc1234 (schema 5)" \
+		"make rollback: the schema is migrated down to version 5; data written since the switch is kept." \
+		"make rollback: CardOut is down while this runs." \
+		"make rollback: to go ahead, run make rollback CONFIRM=cardout:abc1234"; do
+		grep -qxF -- "$line" "$FAKE/out" || fail "plan lacks \"$line\": $(cat "$FAKE/out")"
+	done
+}
+setup rollback-make-unconfirmed proxy cardout-green
+put_record
+run_cmd rollback && fail "rolled back without CONFIRM"
+plan_is
+unchanged
+
+setup rollback-make-wrong-confirm proxy cardout-green
+put_record
+run_cmd rollback cardout:bbb2222 && fail "rolled back on the wrong CONFIRM"
+grep -qF "CONFIRM=cardout:bbb2222 is not the previous image" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+plan_is
+unchanged
+
+setup rollback-make-no-record proxy cardout-green
+run_cmd rollback cardout:abc1234 && fail "rolled back without a record"
+grep -q "there is no rollback record at ./cardout-data/deploy/rollback" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+[ -e "$repo/cardout-data" ] && fail "a refused rollback created the state directory"
+
+setup rollback-make-no-previous proxy cardout-green
+put_record "" ""
+run_cmd rollback cardout:abc1234 && fail "rolled back to no previous image"
+grep -q "names no previous version" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+unchanged
+
+setup rollback-make-no-schema proxy cardout-green
+put_record cardout:abc1234 ""
+run_cmd rollback cardout:abc1234 && fail "rolled back to an unknown schema"
+grep -q "names no schema version for cardout:abc1234" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+unchanged
+
+setup rollback-make-image-missing proxy cardout-green
+put_record
+touch "$FAKE/image-missing"
+run_cmd rollback cardout:abc1234 && fail "rolled back to a missing image"
+grep -q "the image cardout:abc1234 is gone; nothing was changed" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+logged "stop" && fail "a missing image stopped the server"
+running cardout-green || fail "cardout-green was stopped"
+cmp -s "$record" "$FAKE/record-before" || fail "the record changed"
+
+setup rollback-make-stop-fails proxy cardout-green
+put_record
+touch "$FAKE/stop-fail"
+run_cmd rollback cardout:abc1234 && fail "rolled back with the server up"
+grep -q "could not stop CardOut; nothing was changed" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+logged "migrate down-to" && fail "migrated down with the server up"
+logged "docker tag" && fail "tagged with the server up"
+
+setup rollback-make-version-fails proxy cardout-green
+put_record
+touch "$FAKE/version-fail"
+run_cmd rollback cardout:abc1234 && fail "rolled back without the schema version"
+grep -q "could not read the schema version; nothing was changed" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+running cardout-green || fail "cardout-green was not started again"
+logged "docker tag" && fail "tagged without the schema version"
+
+# A failed down migration leaves CardOut stopped and names the newest pre-upgrade snapshot
+# with the command that restores it: a dump on the host for PostgreSQL, a file in the volume
+# for SQLite.
+setup rollback-make-down-fails postgres proxy cardout-green
+put_record
+touch "$FAKE/down-fail"
+mkdir -p "$FAKE/snaps"
+for day in 01 02; do echo old >"$FAKE/snaps/cardout-202601${day}T000000Z-schema5.dump"; done
+env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" \
+	bash "$repo/deploy/compose.sh" rollback cardout:abc1234 >"$FAKE/out" 2>&1 && fail "rollback succeeded"
+newest="$FAKE/snaps/cardout-20260102T000000Z-schema5.dump"
+for line in "make rollback: migrate down-to 5 failed; CardOut stays stopped and nothing serves" \
+	"make rollback: the newest pre-upgrade dump is $newest" \
+	"make rollback: restore it with: make restore FILE=$newest" \
+	"make rollback: then run make rollback CONFIRM=cardout:abc1234 again"; do
+	grep -qxF -- "$line" "$FAKE/out" || fail "no line \"$line\": $(cat "$FAKE/out")"
+done
+running cardout-green && fail "the version on the newer schema was started again"
+running cardout-blue && fail "cardout-blue was started"
+logged "docker tag" && fail "tagged after a failed down migration"
+logged "docker start" && fail "started after a failed down migration"
+cmp -s "$record" "$FAKE/record-before" || fail "the record changed"
+
+setup rollback-make-down-fails-no-dump postgres proxy cardout-green
+put_record
+touch "$FAKE/down-fail"
+env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "${pg_env[@]}" \
+	bash "$repo/deploy/compose.sh" rollback cardout:abc1234 >"$FAKE/out" 2>&1 && fail "rollback succeeded"
+grep -qxF "make rollback: there is no pre-upgrade dump in ./cardout-data/snapshots" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+grep -qxF "make rollback: restore a dump of your own with: make restore FILE=<dump>" "$FAKE/out" || fail "no restore command: $(cat "$FAKE/out")"
+[ -e "$repo/cardout-data/snapshots" ] && fail "a failed rollback created the snapshot directory"
+
+# No dump is taken of an external database, and make restore does not reach it.
+setup rollback-make-down-fails-external proxy cardout-green
+put_record
+touch "$FAKE/down-fail"
+env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=postgres://cardout:pw@db.example.com:5432/cardout" \
+	bash "$repo/deploy/compose.sh" rollback cardout:abc1234 >"$FAKE/out" 2>&1 && fail "rollback succeeded"
+for line in "make rollback: migrate down-to 5 failed; CardOut stays stopped and nothing serves" \
+	"make rollback: the database is external, so make up took no pre-upgrade dump of it" \
+	"make rollback: restore it from your own backup with pg_restore" \
+	"make rollback: then run make rollback CONFIRM=cardout:abc1234 again"; do
+	grep -qxF -- "$line" "$FAKE/out" || fail "no line \"$line\": $(cat "$FAKE/out")"
+done
+grep -q "make restore" "$FAKE/out" && fail "make restore named for an external database: $(cat "$FAKE/out")"
+grep -q "stopped part-way" "$FAKE/out" && fail "two messages for one failure: $(cat "$FAKE/out")"
+
+setup rollback-make-down-fails-sqlite proxy cardout-green
+put_record
+touch "$FAKE/down-fail"
+echo /data/snapshots/cardout-20260102T000000.000Z.db >"$FAKE/volume-snapshot"
+run_cmd rollback cardout:abc1234 && fail "rollback succeeded"
+grep -qxF "make rollback: the newest pre-upgrade snapshot is /data/snapshots/cardout-20260102T000000.000Z.db, in the data volume" "$FAKE/out" ||
+	fail "snapshot not named: $(cat "$FAKE/out")"
+grep -qxF "make rollback: restore it with: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file /data/snapshots/cardout-20260102T000000.000Z.db" "$FAKE/out" ||
+	fail "no restore command: $(cat "$FAKE/out")"
+running cardout-green && fail "the version on the newer schema was started again"
+
+setup rollback-make-down-fails-sqlite-unlisted proxy cardout-green
+put_record
+touch "$FAKE/down-fail"
+run_cmd rollback cardout:abc1234 && fail "rollback succeeded"
+grep -qF "restore --file /data/snapshots/<newest>.db" "$FAKE/out" || fail "no restore command: $(cat "$FAKE/out")"
+
+# After the restore the schema is already the previous one: the same command finishes.
+setup rollback-make-after-restore proxy
+put_record
+echo 5 >"$FAKE/schema"
+run_cmd rollback cardout:abc1234 || fail "exit $?: $(cat "$FAKE/out")"
+logged "migrate down-to" && fail "migrated down a restored schema"
+running cardout-blue || fail "cardout-blue is not running"
+record_is "current_image=cardout:abc1234 current_schema=5 previous_image= previous_schema="
+
+setup rollback-make-tag-fails proxy cardout-green
+put_record
+touch "$FAKE/tag-fail"
+run_cmd rollback cardout:abc1234 && fail "rollback succeeded"
+grep -q "could not tag cardout:abc1234 as cardout:local; CardOut stays stopped" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+logged " up -d" && fail "started an image that was not tagged"
+cmp -s "$record" "$FAKE/record-before" || fail "the record changed"
+
+setup rollback-make-never-ready proxy cardout-green
+put_record
+touch "$FAKE/never-ready/cardout-blue"
+env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" CARDOUT_READY_WAIT=2 \
+	bash "$repo/deploy/compose.sh" rollback cardout:abc1234 >"$FAKE/out" 2>&1 && fail "rollback succeeded"
+grep -q "cardout:abc1234 did not become ready; see docker logs id-cardout-blue" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ "$(grep -c "exec -T cardout-blue wget -qO- http://127.0.0.1:8080/readyz" "$FAKE/log")" = 4 ] ||
+	fail "want 4 probes in 2 s: $(grep -c readyz "$FAKE/log")"
+cmp -s "$record" "$FAKE/record-before" || fail "the record changed"
+
+setup rollback-make-ready-wait-invalid proxy cardout-green
+put_record
+env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" CARDOUT_READY_WAIT=0 \
+	bash "$repo/deploy/compose.sh" rollback cardout:abc1234 >"$FAKE/out" 2>&1 && fail "rollback accepted CARDOUT_READY_WAIT=0"
+grep -q "make rollback: CARDOUT_READY_WAIT must be a whole number" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+unchanged
+
+# Cut short once it has begun to change things, it says how to finish; the same command does.
+setup rollback-make-interrupted-late proxy cardout-green
+put_record
+touch "$FAKE/interrupt-ready/cardout-blue"
+run_cmd rollback cardout:abc1234 && fail "rollback succeeded"
+grep -qxF "make rollback: stopped part-way; run make rollback CONFIRM=cardout:abc1234 again" "$FAKE/out" ||
+	fail "no message: $(cat "$FAKE/out")"
+running cardout-green && fail "the version on the newer schema was started again"
+cmp -s "$record" "$FAKE/record-before" || fail "the record changed"
+rm "$FAKE/interrupt-ready/cardout-blue"
+run_cmd rollback cardout:abc1234 || fail "second run: exit $?: $(cat "$FAKE/out")"
+grep -q "stopped part-way" "$FAKE/out" && fail "a finished rollback called part-way: $(cat "$FAKE/out")"
+record_is "current_image=cardout:abc1234 current_schema=5 previous_image= previous_schema="
+
+setup rollback-make-interrupted proxy cardout-green
+put_record
+touch "$FAKE/interrupt-run"
+run_cmd rollback cardout:abc1234 && fail "rollback succeeded"
+running cardout-green || fail "cardout-green was not started again"
+logged "docker tag" && fail "tagged after an interrupt"
+grep -q "stopped part-way" "$FAKE/out" && fail "an untouched rollback called part-way: $(cat "$FAKE/out")"
+
+# Only an image name make up builds leaves the rollback record for a docker command: anything
+# else, such as one docker would read as an option, refuses the rollback.
+bad_case=0
+for image in --help -f "cardout:abc1234 --force" "cardout:abc1234;id" evil/cardout:abc1234 cardout:ABC1234 \
+	cardout: cardout:-dirty cardout:local cardout:abc1234-dirty-dirty; do
+	bad_case=$((bad_case + 1))
+	setup "rollback-make-bad-image-$bad_case" proxy cardout-green
+	put_record "$image"
+	run_cmd rollback "$image" && fail "rolled back to $image"
+	grep -q "names a previous version that is not an image make up builds; nothing was changed" "$FAKE/out" ||
+		fail "no message for $image: $(cat "$FAKE/out")"
+	unchanged
+done
+
+for image in cardout:abc1234-dirty cardout:dev cardout:0123456789abcdef; do
+	setup "rollback-make-image-${image#cardout:}" proxy cardout-green
+	put_record "$image"
+	run_cmd rollback "$image" || fail "exit $?: $(cat "$FAKE/out")"
+	before "docker image inspect -- $image " "docker tag -- $image cardout:local " || fail "not tagged: $(cat "$FAKE/log")"
+done
+
+# make up removes the tag of the image before the previous one only when its name is one it builds.
+bad_case=0
+for image in --force -a "cardout:aaa1111 cardout:local" busybox; do
+	bad_case=$((bad_case + 1))
+	setup "record-bad-stale-$bad_case" proxy cardout-blue
+	record="$FAKE/state/rollback"
+	mkdir -p "$FAKE/state"
+	printf '%s\n' current_image=cardout:aaa1111 current_schema=5 "previous_image=$image" previous_schema=5 >"$record"
+	echo bbb2222 >"$FAKE/commit"
+	run_up CARDOUT_STATE_DIR="$FAKE/state" || fail "exit $?: $(cat "$FAKE/out")"
+	logged "docker rmi" && fail "docker rmi ran on $image: $(grep rmi "$FAKE/log")"
+	record_is "current_image=cardout:bbb2222 current_schema=5 previous_image=cardout:aaa1111 previous_schema=5"
+done
+
+# A state directory its group or others may write to holds a record anyone could have
+# replaced: make up writes none there and says so, and make rollback does not use one.
+setup record-state-dir-writable proxy cardout-blue
+mkdir -p "$FAKE/state"
+echo "current_image=cardout:aaa1111" >"$FAKE/state/rollback"
+chmod 777 "$FAKE/state"
+run_up CARDOUT_STATE_DIR="$FAKE/state" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-green || fail "the switch did not happen"
+grep -qxF "make up: warning: $FAKE/state is writable by other users, so no rollback record was written; chmod 700 $FAKE/state" "$FAKE/out" ||
+	fail "no warning: $(cat "$FAKE/out")"
+[ -z "$(ls -A "$FAKE/state")" ] || fail "the state directory holds: $(ls -A "$FAKE/state")"
+grep -q "CardOut is ready at" "$FAKE/out" || fail "not reported ready: $(cat "$FAKE/out")"
+
+for bits in 770 707; do
+	setup "rollback-make-state-dir-writable-$bits" proxy cardout-green
+	put_record
+	chmod "$bits" "$repo/cardout-data/deploy"
+	run_cmd rollback cardout:abc1234 && fail "rolled back on a record others could have written"
+	grep -qxF "make rollback: ./cardout-data/deploy is writable by other users, so its rollback record is not used; nothing was changed" "$FAKE/out" ||
+		fail "no message: $(cat "$FAKE/out")"
+	grep -q "chmod 700 ./cardout-data/deploy" "$FAKE/out" || fail "no chmod named: $(cat "$FAKE/out")"
+	unchanged
+done
+
+# A failed down migration names no dump from a snapshot directory others may write to.
+setup rollback-make-down-fails-dumps-writable postgres proxy cardout-green
+put_record
+touch "$FAKE/down-fail"
+mkdir -p "$FAKE/snaps"
+echo planted >"$FAKE/snaps/cardout-99990101T000000Z-schema5.dump"
+chmod 777 "$FAKE/snaps"
+env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" \
+	bash "$repo/deploy/compose.sh" rollback cardout:abc1234 >"$FAKE/out" 2>&1 && fail "rollback succeeded"
+grep -qxF "make rollback: $FAKE/snaps is writable by other users, so no dump in it is named; chmod 700 $FAKE/snaps" "$FAKE/out" ||
+	fail "no message: $(cat "$FAKE/out")"
+grep -q "99990101" "$FAKE/out" && fail "a dump others could have planted was named: $(cat "$FAKE/out")"
+
+# make hands CONFIRM to compose.sh through the environment, from the root Makefile as from
+# deploy's: a quote, $(...) or backticks in it reach compose.sh as typed and run nothing.
+setup rollback-make-confirm-shell proxy cardout-green
+put_record
+cp "$src/Makefile" "$repo/deploy/Makefile"
+cp "$src/../Makefile" "$repo/Makefile"
+# shellcheck disable=SC2016
+typed='x"; touch pwned1; echo "$(touch pwned2)`touch pwned3`'
+for dir in "$repo" "$repo/deploy"; do
+	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" \
+		make -C "$dir" rollback "CONFIRM=${typed//\$/\$\$}" >"$FAKE/out" 2>&1 && fail "make rollback succeeded in $dir"
+	grep -qxF "make rollback: CONFIRM=$typed is not the previous image; nothing was changed" "$FAKE/out" ||
+		fail "CONFIRM did not arrive as typed from $dir: $(cat "$FAKE/out")"
+	[ -z "$(find "$repo" -name 'pwned*')" ] || fail "CONFIRM ran as shell from $dir: $(find "$repo" -name 'pwned*')"
+	unchanged
+done
+
+# Docker refuses a container with more CPUs than the host has: make up says which setting to
+# lower before it builds. Fractions count, and an unknown CPU count skips the check.
+cpus_case=0
+while read -r ncpu want vars; do
+	cpus_case=$((cpus_case + 1))
+	setup "cpus-$cpus_case" proxy cardout-blue
+	echo "$ncpu" >"$FAKE/ncpu"
+	# shellcheck disable=SC2086
+	if run_up $vars; then got=ok; else got=$(grep "^make up: this host" "$FAKE/out" || cat "$FAKE/out"); fi
+	case "$want" in
+	ok) want=ok ;;
+	both) want="make up: this host has $ncpu CPUs; set CARDOUT_CPUS and CARDOUT_PG_CPUS to $ncpu or less in .env" ;;
+	*) want="make up: this host has $ncpu CPUs; set $want to $ncpu or less in .env" ;;
+	esac
+	[ "$got" = "$want" ] || fail "host $ncpu, $vars: want \"$want\", got \"$got\""
+	if [ "$want" != ok ]; then
+		logged "docker build\|compose" && fail "host $ncpu, $vars: something ran after the check: $(cat "$FAKE/log")"
+	fi
+done <<'CASES'
+1 CARDOUT_CPUS
+1 ok CARDOUT_CPUS=1
+1 ok CARDOUT_CPUS=1.0
+1 ok CARDOUT_CPUS=0.5
+1 ok CARDOUT_CPUS=.5
+1 CARDOUT_CPUS CARDOUT_CPUS=1.5
+1 CARDOUT_CPUS CARDOUT_CPUS=1.01
+2 ok
+2 CARDOUT_CPUS CARDOUT_CPUS=3
+4 ok CARDOUT_CPUS=4 CARDOUT_PG_CPUS=8
+16 ok CARDOUT_CPUS=08
+1 both CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass
+2 CARDOUT_PG_CPUS CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass CARDOUT_PG_CPUS=2.5
+1 CARDOUT_PG_CPUS CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass CARDOUT_CPUS=1
+1 ok CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass CARDOUT_CPUS=1 CARDOUT_PG_CPUS=0.75
+unknown ok
+0 ok
+1 ok CARDOUT_CPUS=two
+CASES
+
+setup cpus-env-file proxy cardout-blue
+echo 1 >"$FAKE/ncpu"
+echo 'CARDOUT_CPUS="1"' >"$repo/.env"
+run_up || fail "CARDOUT_CPUS from .env not read: $(cat "$FAKE/out")"
+before "docker info --format {{.NCPU}} " "docker build" || fail "the CPU count was not read before the build: $(cat "$FAKE/log")"
+
+# The fixed waits grow with CARDOUT_READY_WAIT, and never shrink below their own length: the
+# new color's /healthz, and the previous version coming back after a failed switch.
+health_probe="exec -T cardout-green wget -qO- http://127.0.0.1:8081/healthz"
+back_probe="exec -T cardout-blue wget -qO- http://127.0.0.1:8080/readyz"
+while read -r wait health back; do
+	setup "health-wait-$wait" proxy cardout-blue
+	touch "$FAKE/health-fail/cardout-green"
+	run_up CARDOUT_READY_WAIT="$wait" && fail "make up succeeded"
+	[ "$(grep -c "$health_probe" "$FAKE/log")" = "$health" ] ||
+		fail "want $health /healthz probes, got $(grep -c "$health_probe" "$FAKE/log")"
+
+	setup "back-wait-$wait" proxy cardout-blue
+	touch "$FAKE/never-ready/cardout-green" "$FAKE/never-ready/cardout-blue"
+	run_up CARDOUT_READY_WAIT="$wait" && fail "make up succeeded"
+	grep -q "the previous version (cardout-blue) did not become ready" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	[ "$(grep -c "$back_probe" "$FAKE/log")" = "$back" ] ||
+		fail "want $back /readyz probes of the previous version, got $(grep -c "$back_probe" "$FAKE/log")"
+done <<'CASES'
+3 60 120
+40 80 120
+70 140 140
+CASES
 
 setup down proxy cardout-blue
 env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" bash "$repo/deploy/compose.sh" down >/dev/null 2>&1 ||
@@ -550,14 +1418,38 @@ proxy_ports() { python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdi
 if docker compose version >/dev/null 2>&1; then
 	case_name=bind-unset
 	got=$(compose_config | proxy_ports) || fail "compose config failed"
-	[ "$got" = '[{"mode": "ingress", "target": 8080, "published": "8080", "protocol": "tcp"}]' ] ||
-		fail "default publish changed: $got"
+	[ "$got" = '[{"mode": "ingress", "host_ip": "127.0.0.1", "target": 8080, "published": "8080", "protocol": "tcp"}]' ] ||
+		fail "not published on loopback by default: $got"
 
 	case_name=bind-set
-	got=$(compose_config CARDOUT_HOST_BIND=127.0.0.1 CARDOUT_HOST_PORT=18080 | proxy_ports) ||
+	got=$(compose_config CARDOUT_HOST_BIND=0.0.0.0 CARDOUT_HOST_PORT=18080 | proxy_ports) ||
 		fail "compose config failed"
-	[ "$got" = '[{"mode": "ingress", "host_ip": "127.0.0.1", "target": 8080, "published": "18080", "protocol": "tcp"}]' ] ||
+	[ "$got" = '[{"mode": "ingress", "host_ip": "0.0.0.0", "target": 8080, "published": "18080", "protocol": "tcp"}]' ] ||
 		fail "bind not applied: $got"
+
+	# Every service is capped in memory, CPU and processes; the colors and postgres from .env.
+	limits() {
+		python3 -c '
+import json, sys
+for name, svc in sorted(json.load(sys.stdin)["services"].items()):
+    print(name, svc.get("mem_limit"), svc.get("cpus"), svc.get("pids_limit"))'
+	}
+	case_name=limits-default
+	got=$(compose_config | limits) || fail "compose config failed"
+	want="cardout-blue 1073741824 2 512
+cardout-green 1073741824 2 512
+postgres 1073741824 2 256
+proxy 268435456 1 128"
+	[ "$got" = "$want" ] || fail "default limits: $got"
+
+	case_name=limits-set
+	got=$(compose_config CARDOUT_MEM_LIMIT=2g CARDOUT_CPUS=1.5 CARDOUT_PIDS_LIMIT=300 \
+		CARDOUT_PG_MEM_LIMIT=512m CARDOUT_PG_CPUS=0.5 | limits) || fail "compose config failed"
+	want="cardout-blue 2147483648 1.5 300
+cardout-green 2147483648 1.5 300
+postgres 536870912 0.5 256
+proxy 268435456 1 128"
+	[ "$got" = "$want" ] || fail "limits from the environment: $got"
 
 	case_name=proxy-trusted-env
 	got=$(compose_config CARDOUT_PROXY_TRUSTED=10.0.0.0/8 |
@@ -616,6 +1508,13 @@ for name, svc in sorted(json.load(sys.stdin)["services"].items()):
 else
 	echo "compose_test: docker compose not found, skipping the rendered compose checks" >&2
 fi
+
+# The active check tolerates a slow probe: the four values are the ones the switch is timed on.
+case_name=caddy-health
+for line in "health_interval 500ms" "health_timeout 2s" "health_fails 3" "health_passes 1" \
+	"max_fails 1" "fail_duration 1s"; do
+	grep -qE "^[[:space:]]*$line\$" "$root/deploy/caddy/Caddyfile" || fail "Caddyfile lacks: $line"
+done
 
 caddy_image=$(sed -n 's/^ *image: \(caddy:.*\)$/\1/p' "$root/deploy/compose.yaml")
 caddy_adapt() {
