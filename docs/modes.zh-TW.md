@@ -319,7 +319,8 @@ Cloudflare Access，也可以讓 CardOut 維持 standalone 模式，把 tunnel �
 
 ## 上線 production 前檢查清單
 
-Service 模式的伺服器開放給你以外的人使用之前，請確認以下四項。每一項只是摘要，細節在它連到的段落。
+Service 模式的伺服器開放給你以外的人使用之前，請確認以下各項。每一項只是摘要，細節在它連到的段落。
+[以 Compose 全新安裝](#以-compose-全新安裝)會依序完成它們。
 
 1. **前方有 TLS proxy。** 伺服器不提供 TLS，所以請在它前方放 Caddy、nginx 或其他 TLS proxy，並給 `--public-url`
    一個 `https://` origin。在 Compose 下，內附的 Caddy 只在 port 8080 提供純 HTTP：請把 TLS proxy 放在它前方，並把該
@@ -329,13 +330,81 @@ Service 模式的伺服器開放給你以外的人使用之前，請確認以下
    登入且公開 URL 為 `https://` 時，少了它伺服器會拒絕啟動。只列出 proxy 連線來源的位址：proxy 在同一台主機上時用
    `127.0.0.1/32`，Compose 下用 Docker 網路的範圍。見 [Service 模式](#service-模式)與 [Compose](#compose)。
 3. **PostgreSQL 以非 superuser 的 role 連線。** PostgreSQL 永遠不會對 superuser 或具 `BYPASSRLS` 的 role 套用
-   workspace 之間的 row-level security，伺服器以這種 role 連線時會在啟動時記錄警告。`pg` profile 的
-   `POSTGRES_USER` 就是 superuser。請依[非 superuser 的 role](#非-superuser-的-role) 給 CardOut 一個專用 role
-   （另見 [Workspace](#workspace)）。SQLite 沒有 row-level security，也只有 `default`，因此這項不適用。
-4. **`POSTGRES_PASSWORD` 已設定且不是 `change-me`。** `pg` profile 的管理者密碼沒有預設值。請在第一次
-   `make up` 之前於 `.env` 設定你自己的密碼；它未設定或仍是 `change-me` 時，`make up` 會拒絕啟動。映像檔只在建立
-   `pg-data-19` volume 時使用它，所以 volume 已經存在時，還要在 `psql` 中執行
-   `ALTER ROLE cardout PASSWORD '<password>'`。見 [Compose](#compose)。
+   workspace 之間的 row-level security，以這種 role 連線時 service 模式會拒絕啟動。在 Compose 下請以 `cardout_app`
+   連線，而不是 `cardout`。見[非 superuser 的 role](#非-superuser-的-role)。SQLite 沒有 row-level security，也只有
+   `default`，因此這項不適用。
+4. **兩個 PostgreSQL 密碼都是你自己的。** 在 Compose 下，`POSTGRES_PASSWORD`（管理者 `cardout`）或
+   `CARDOUT_APP_DB_PASSWORD`（`cardout_app`）未設定或仍是 `change-me` 時，`make up` 會拒絕啟動。使用其他地方的
+   PostgreSQL 時只需要前者，供仍會啟動的內附 service 使用。映像檔只在建立
+   `pg-data-19` volume 時讀取它們；之後要更改，還要在 `psql` 中執行 `ALTER ROLE <role> PASSWORD '<password>'`。見
+   [Compose](#compose)。
+5. **`CARDOUT_ADMINS` 列出了管理員。** 在 service 模式下，只有他們可以建立 workspace，每個新的儲存庫也要等其中一位核准，
+   除非你設定了 `CARDOUT_WORKSPACES_PER_USER` 或 `CARDOUT_REPO_REVIEW`。開啟審核卻沒有列出管理員時，伺服器會拒絕啟動。
+   請檢查每個 login 的 `admin pinned` 日誌。見 [CardOut 管理員](#cardout-管理員)與[審核新的儲存庫](#審核新的儲存庫)。
+6. **Secret 是私密的，且 `CARDOUT_SECRET` 另有一份放在別處。** `.env` 與 `secrets/` 中的檔案只有擁有者能讀取（不是的話，
+   `make up` 會逐一警告）。請把 `CARDOUT_SECRET` 的副本放在這台 host 之外，並與備份分開：沒有它，備份中的 token 無法打開。
+7. **每晚備份有在執行，並寫到另一顆磁碟或另一台 host。** 從未啟用的 timer 不會有任何東西告訴你：請以
+   `systemctl list-timers` 檢查。見[每晚備份](../deploy/README.zh-TW.md#compose-部署的每晚備份)。
+
+### 以 Compose 全新安裝
+
+在內附的 PostgreSQL 上以 service 模式執行，位於同一台 host 的 TLS proxy 後方。需要 Docker、`git`、`make`、`curl` 與
+`openssl`。
+
+1. 註冊一個 [GitHub OAuth App](#service-模式下的登入)，callback 為
+   `https://cards.example.com/auth/github/callback`，並建立一個 client secret。
+2. Clone 儲存庫並寫入 `.env`，只有你能讀取：
+
+   ```sh
+   git clone https://github.com/cmj0121/cardout.git && cd cardout
+   install -m 600 /dev/null .env
+   app=$(openssl rand -hex 24)
+   cat > .env <<EOF
+   CARDOUT_MODE=service
+   CARDOUT_PUBLIC_URL=https://cards.example.com
+   CARDOUT_HOST_BIND=127.0.0.1
+   CARDOUT_PROXY_TRUSTED=172.16.0.0/12
+   CARDOUT_TRUSTED_PROXY=172.16.0.0/12
+   CARDOUT_SECRET=$(openssl rand -hex 32)
+   CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
+   CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
+   CARDOUT_OWNER=<你在 GitHub 上已驗證的 email>
+   CARDOUT_ADMINS=<你的 GitHub login>
+   CARDOUT_DB_DRIVER=postgres
+   CARDOUT_DB_DSN=postgres://cardout_app:$app@postgres:5432/cardout?sslmode=disable
+   CARDOUT_APP_DB_PASSWORD=$app
+   POSTGRES_PASSWORD=$(openssl rand -hex 24)
+   EOF
+   ```
+
+   `CARDOUT_PROXY_TRUSTED` 與 `CARDOUT_TRUSTED_PROXY` 填入 Docker 網路的範圍：host 上的 proxy 從該網路的 gateway 連到
+   內附的 Caddy，Caddy 則從網路內連到 CardOut。第一次啟動之後，`docker network inspect <project>_default` 會顯示實際
+   使用的範圍；不在 `172.16.0.0/12` 內時請改設為該範圍。Proxy 在其他電腦上時，把 `CARDOUT_HOST_BIND` 設為它連得到的位址，
+   以防火牆只放行該 proxy，並把 proxy 的位址加入 `CARDOUT_PROXY_TRUSTED`。
+
+3. 只有一個 CPU 的 host 還要把 `CARDOUT_CPUS` 與 `CARDOUT_PG_CPUS` 設為 `1` 或更小。記憶體上限見
+   [Host 設定](#host-設定)。
+4. 執行 `make up`，並讓 TLS proxy 指向 `127.0.0.1:8080`（見[在 TLS proxy 後方](#在-tls-proxy-後方)）。
+5. 檢查伺服器如何說明誰可以註冊什麼，以及每位管理員是哪個 GitHub 使用者：
+
+   ```sh
+   deploy/compose.sh dc logs cardout-blue | grep -E 'registration:|admin pinned'
+   ```
+
+6. 在公開 URL 上以擁有者登入，把 `CARDOUT_SECRET` 複製到這台 host 之外，並設定
+   [每晚備份](../deploy/README.zh-TW.md#compose-部署的每晚備份)。
+
+### 已知限制
+
+- **`cardout_app` 擁有資料表。** Row-level security 與只能附加的稽核紀錄防的是 CardOut 本身的錯誤，而不是持有資料庫密碼的人：
+  資料表的擁有者可以把兩者都關掉。
+- **`audit_log` 與 `activity` 只會增長。** CardOut 從不刪除其中的資料。請留意 `cardout_table_rows`（見
+  [Metrics](#metrics)）。
+- **登入預設要求 GitHub 的 `repo` scope**，它也能寫入。`CARDOUT_GITHUB_SCOPE=public_repo` 或 GitHub App 可以縮小它（見
+  [GitHub 登入](#github-登入)）。
+- **Dump 與備份都不加密**，也不會上傳到任何地方；排程工作只支援 systemd，沒有對應的 launchd 設定。
+- **沒有任何步驟會檢查磁碟剩餘空間**，dump、備份與還原之前都不會。
+- **容器的資源上限只是起始值**，未在負載下量測。
 
 ## 伺服器如何讀取你的程式碼
 

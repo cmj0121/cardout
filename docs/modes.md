@@ -347,8 +347,8 @@ token or owner for that, but who gets in is then up to that provider.
 
 ## Production checklist
 
-Before a service-mode server takes anyone but you, check these four. Each is a short summary; the section it links
-to has the details.
+Before a service-mode server takes anyone but you, check these. Each is a short summary; the section it links
+to has the details. [A fresh install with Compose](#a-fresh-install-with-compose) does them in order.
 
 1. **A TLS proxy in front.** The server serves no TLS, so put Caddy, nginx or another TLS proxy in front of it and
    give `--public-url` an `https://` origin. Under Compose, the bundled Caddy serves plain HTTP on port 8080: put
@@ -360,14 +360,86 @@ to has the details.
    from: `127.0.0.1/32` for a proxy on the same host, the Docker network's range under Compose. See
    [Service mode](#service-mode) and [Compose](#compose).
 3. **PostgreSQL connects as a non-superuser role.** PostgreSQL never applies the row-level security between
-   workspaces to a superuser or a role with `BYPASSRLS`, and the server logs a warning at start when it connects as
-   one. The `pg` profile's `POSTGRES_USER` is a superuser. Give CardOut a role of its own as
-   [A non-superuser role](#a-non-superuser-role) shows (see also [Workspaces](#workspaces)). SQLite has no
+   workspaces to a superuser or a role with `BYPASSRLS`, and service mode refuses to start as one. Under Compose,
+   connect as `cardout_app`, not as `cardout`. See [A non-superuser role](#a-non-superuser-role). SQLite has no
    row-level security and only `default`, so this check does not apply to it.
-4. **`POSTGRES_PASSWORD` is set and not `change-me`.** The `pg` profile's administrator password has no default.
-   Set your own in `.env` before the first `make up`; while it is unset or `change-me`, `make up` refuses to start.
-   The image uses it only when it creates the `pg-data-19` volume, so on a volume that already exists also run
-   `ALTER ROLE cardout PASSWORD '<password>'` in `psql`. See [Compose](#compose).
+4. **Both PostgreSQL passwords are your own.** Under Compose, `make up` refuses to start while `POSTGRES_PASSWORD`
+   (the administrator `cardout`) or `CARDOUT_APP_DB_PASSWORD` (`cardout_app`) is unset or `change-me`. With a
+   PostgreSQL elsewhere it needs only the first, for the bundled service, which starts too. The image reads them only
+   when it creates the `pg-data-19` volume; to change one later, also run `ALTER ROLE <role> PASSWORD '<password>'` in
+   `psql`. See [Compose](#compose).
+5. **`CARDOUT_ADMINS` names the admins.** In service mode nobody but them may create a workspace, and each new
+   repository waits for one of them, unless you set `CARDOUT_WORKSPACES_PER_USER` or `CARDOUT_REPO_REVIEW`. The
+   server refuses to start with the review on and no admin listed. Check the `admin pinned` line of each login. See
+   [CardOut admins](#cardout-admins) and [Reviewing new repositories](#reviewing-new-repositories).
+6. **The secrets are private, and `CARDOUT_SECRET` is also kept elsewhere.** `.env` and the files in `secrets/` are
+   readable by their owner alone (`make up` warns about each one that is not). Keep a copy of `CARDOUT_SECRET` off
+   the host and apart from the backups: without it the tokens in a backup cannot be opened.
+7. **The nightly backup runs, and goes to another disk or host.** Nothing tells you about a timer that was never
+   enabled: check it with `systemctl list-timers`. See
+   [Nightly backup](../deploy/README.md#nightly-backup-of-the-compose-deployment).
+
+### A fresh install with Compose
+
+Service mode on the bundled PostgreSQL, behind a TLS proxy on the same host. Docker, `git`, `make`, `curl` and
+`openssl` must be there.
+
+1. Register a [GitHub OAuth App](#sign-in-in-service-mode) with the callback
+   `https://cards.example.com/auth/github/callback` and create a client secret.
+2. Clone the repository and write `.env`, readable by you alone:
+
+   ```sh
+   git clone https://github.com/cmj0121/cardout.git && cd cardout
+   install -m 600 /dev/null .env
+   app=$(openssl rand -hex 24)
+   cat > .env <<EOF
+   CARDOUT_MODE=service
+   CARDOUT_PUBLIC_URL=https://cards.example.com
+   CARDOUT_HOST_BIND=127.0.0.1
+   CARDOUT_PROXY_TRUSTED=172.16.0.0/12
+   CARDOUT_TRUSTED_PROXY=172.16.0.0/12
+   CARDOUT_SECRET=$(openssl rand -hex 32)
+   CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
+   CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
+   CARDOUT_OWNER=<your email, verified on GitHub>
+   CARDOUT_ADMINS=<your GitHub login>
+   CARDOUT_DB_DRIVER=postgres
+   CARDOUT_DB_DSN=postgres://cardout_app:$app@postgres:5432/cardout?sslmode=disable
+   CARDOUT_APP_DB_PASSWORD=$app
+   POSTGRES_PASSWORD=$(openssl rand -hex 24)
+   EOF
+   ```
+
+   `CARDOUT_PROXY_TRUSTED` and `CARDOUT_TRUSTED_PROXY` take the Docker network's range: the host's proxy reaches the
+   bundled Caddy from that network's gateway, and Caddy reaches CardOut from inside it. After the first start,
+   `docker network inspect <project>_default` shows the range in use; set that one when it is not in `172.16.0.0/12`.
+   For a proxy on another machine, set `CARDOUT_HOST_BIND` to the address it reaches, let a firewall admit only the
+   proxy, and add the proxy's address to `CARDOUT_PROXY_TRUSTED`.
+
+3. On a host with one CPU, also set `CARDOUT_CPUS` and `CARDOUT_PG_CPUS` to `1` or less. See
+   [Host settings](#host-settings) for the memory limits.
+4. Run `make up`, and point the TLS proxy at `127.0.0.1:8080` (see [Behind a TLS proxy](#behind-a-tls-proxy)).
+5. Check what the server says about who may register what, and which GitHub user each admin is:
+
+   ```sh
+   deploy/compose.sh dc logs cardout-blue | grep -E 'registration:|admin pinned'
+   ```
+
+6. Sign in on the public URL as the owner, copy `CARDOUT_SECRET` to a place off the host, and set up the
+   [nightly backup](../deploy/README.md#nightly-backup-of-the-compose-deployment).
+
+### Known limits
+
+- **`cardout_app` owns the tables.** Row-level security and the append-only audit log guard against mistakes in
+  CardOut, not against someone who holds the database password: the owner of a table can switch both off.
+- **`audit_log` and `activity` only grow.** CardOut never deletes from them. Watch `cardout_table_rows` (see
+  [Metrics](#metrics)).
+- **Sign-in asks for GitHub's `repo` scope by default**, which can also write. `CARDOUT_GITHUB_SCOPE=public_repo`
+  or a GitHub App narrows it (see [GitHub sign-in](#github-sign-in)).
+- **Dumps and backups are not encrypted** and not uploaded anywhere; the scheduled job is for systemd only, with no
+  launchd twin.
+- **Nothing checks for free disk space** before a dump, a backup or a restore.
+- **The container limits are starting values**, not measured under load.
 
 ## Where your code is read
 
