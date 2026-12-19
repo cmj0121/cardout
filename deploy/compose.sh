@@ -165,6 +165,56 @@ MSG
 	exit 1
 }
 
+# cpus_over passes when the cpus value $1 is more than the whole number $2. A value that is
+# not a number is left for compose to refuse.
+cpus_over() {
+	local whole=${1%%.*} frac=""
+	case "$1" in
+	*.*) frac=${1#*.} ;;
+	esac
+	case "$whole$frac" in
+	"" | *[!0-9]*) return 1 ;;
+	esac
+	whole=$((10#${whole:-0}))
+	if [ "$whole" -ne "$2" ]; then
+		[ "$whole" -gt "$2" ]
+		return
+	fi
+	case "$frac" in
+	*[1-9]*) return 0 ;;
+	esac
+	return 1
+}
+
+# check_cpus stops make up before anything is built or changed when a container is given
+# more CPUs than the host has, which Docker refuses to create. compose.yaml gives each color
+# and postgres 2. A CPU count Docker does not report skips the check.
+check_cpus() {
+	local host cpus names=""
+	host=$(docker info --format '{{.NCPU}}' 2>/dev/null || true)
+	case "$host" in
+	"" | *[!0-9]*) return 0 ;;
+	esac
+	host=$((10#$host))
+	if [ "$host" -lt 1 ]; then
+		return 0
+	fi
+	cpus=$(env_file_value CARDOUT_CPUS)
+	if cpus_over "${cpus:-2}" "$host"; then
+		names=CARDOUT_CPUS
+	fi
+	if [ "$(db_driver)" = "postgres" ]; then
+		cpus=$(env_file_value CARDOUT_PG_CPUS)
+		if cpus_over "${cpus:-2}" "$host"; then
+			names=${names:+$names and }CARDOUT_PG_CPUS
+		fi
+	fi
+	if [ -n "$names" ]; then
+		echo "make up: this host has $host CPUs; set $names to $host or less in .env" >&2
+		exit 1
+	fi
+}
+
 # warn_modes names each of .env and the files in secrets/ that its group or others may read.
 warn_modes() {
 	local file
@@ -667,6 +717,7 @@ write_record() {
 cmd_up() {
 	check_pg_password
 	ready_wait=$(ready_tries up) || exit 1
+	check_cpus
 	warn_modes
 	local version commit image
 	version=$(build_version)

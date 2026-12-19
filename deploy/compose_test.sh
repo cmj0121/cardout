@@ -14,8 +14,9 @@ cat >"$work/stub/docker" <<'EOF'
 # Fake docker. State lives in $FAKE: running/<svc>, exists/<svc>,
 # health-fail/<svc>, never-ready/<svc>, interrupt-ready/<svc>, interrupt-stop/<svc>, interrupt-run,
 # interrupt-export, start-fail, stop-fail, snapshot-fail, dump-fail, dump-empty, rmi-fail, tag-fail,
-# image-missing; volume-snapshot holds the newest snapshot in the data volume; every call is
-# appended to $FAKE/log.
+# image-missing; volume-snapshot holds the newest snapshot in the data volume; ncpu
+# holds the host's CPU count, and without it docker info fails; every call is appended to
+# $FAKE/log.
 # The schema: schema holds its version, migrates/<svc> the version <svc> migrates it to when it
 # starts, binary/<svc> the only version <svc> is ready on; version-fail and down-fail fail
 # migrate version and migrate down-to, and version-fail-after holds how many migrate version
@@ -45,6 +46,11 @@ ready() {
 case "$1" in
 build) exit 0 ;;
 update) exit 0 ;;
+info)
+	[ -e "$FAKE/ncpu" ] || exit 1
+	cat "$FAKE/ncpu"
+	exit 0
+	;;
 rmi)
 	[ -e "$FAKE/rmi-fail" ] && exit 1
 	exit 0
@@ -937,6 +943,51 @@ run_cmd rollback cardout:abc1234 && fail "rollback succeeded"
 running cardout-green || fail "cardout-green was not started again"
 logged "docker tag" && fail "tagged after an interrupt"
 grep -q "stopped part-way" "$FAKE/out" && fail "an untouched rollback called part-way: $(cat "$FAKE/out")"
+
+# Docker refuses a container with more CPUs than the host has: make up says which setting to
+# lower before it builds. Fractions count, and an unknown CPU count skips the check.
+cpus_case=0
+while read -r ncpu want vars; do
+	cpus_case=$((cpus_case + 1))
+	setup "cpus-$cpus_case" proxy cardout-blue
+	echo "$ncpu" >"$FAKE/ncpu"
+	# shellcheck disable=SC2086
+	if run_up $vars; then got=ok; else got=$(grep "^make up: this host" "$FAKE/out" || cat "$FAKE/out"); fi
+	case "$want" in
+	ok) want=ok ;;
+	both) want="make up: this host has $ncpu CPUs; set CARDOUT_CPUS and CARDOUT_PG_CPUS to $ncpu or less in .env" ;;
+	*) want="make up: this host has $ncpu CPUs; set $want to $ncpu or less in .env" ;;
+	esac
+	[ "$got" = "$want" ] || fail "host $ncpu, $vars: want \"$want\", got \"$got\""
+	if [ "$want" != ok ]; then
+		logged "docker build\|compose" && fail "host $ncpu, $vars: something ran after the check: $(cat "$FAKE/log")"
+	fi
+done <<'CASES'
+1 CARDOUT_CPUS
+1 ok CARDOUT_CPUS=1
+1 ok CARDOUT_CPUS=1.0
+1 ok CARDOUT_CPUS=0.5
+1 ok CARDOUT_CPUS=.5
+1 CARDOUT_CPUS CARDOUT_CPUS=1.5
+1 CARDOUT_CPUS CARDOUT_CPUS=1.01
+2 ok
+2 CARDOUT_CPUS CARDOUT_CPUS=3
+4 ok CARDOUT_CPUS=4 CARDOUT_PG_CPUS=8
+16 ok CARDOUT_CPUS=08
+1 both CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass
+2 CARDOUT_PG_CPUS CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass CARDOUT_PG_CPUS=2.5
+1 CARDOUT_PG_CPUS CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass CARDOUT_CPUS=1
+1 ok CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass CARDOUT_CPUS=1 CARDOUT_PG_CPUS=0.75
+unknown ok
+0 ok
+1 ok CARDOUT_CPUS=two
+CASES
+
+setup cpus-env-file proxy cardout-blue
+echo 1 >"$FAKE/ncpu"
+echo 'CARDOUT_CPUS="1"' >"$repo/.env"
+run_up || fail "CARDOUT_CPUS from .env not read: $(cat "$FAKE/out")"
+before "docker info --format {{.NCPU}} " "docker build" || fail "the CPU count was not read before the build: $(cat "$FAKE/log")"
 
 # The fixed waits grow with CARDOUT_READY_WAIT, and never shrink below their own length: the
 # new color's /healthz, and the previous version coming back after a failed switch.
