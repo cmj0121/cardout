@@ -228,7 +228,7 @@ func (c *ServeCmd) run(lc lifecycle, logger zerolog.Logger) (err error) {
 		// Drained last, once the store is closed and the leader lock released, so the next leader
 		// need not wait for it; nothing queues an alert by then, as the server and the store's
 		// read-only hook have stopped.
-		alerts = adminalert.New(*alertCfg, logger)
+		alerts = adminalert.New(*alertCfg, logger, countAlerts(counters))
 		defer drainAlerts(alerts)
 	}
 	logger.Info().Str("driver", cfg.Driver).Msg("waiting for the leader lock")

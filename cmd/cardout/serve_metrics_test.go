@@ -7,10 +7,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/app/notify"
 	"github.com/cmj0121/cardout/internal/gitsrc"
 	"github.com/cmj0121/cardout/internal/ui/ops"
@@ -68,5 +70,35 @@ func TestCountGitHub(t *testing.T) {
 		if !strings.Contains(body, line+"\n") {
 			t.Errorf("metrics lack %q", line)
 		}
+	}
+}
+
+// TestCountAlerts: the admin alerts built with countAlerts move the failure counter of the
+// channel that gave a message up, and of no other.
+func TestCountAlerts(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(srv.Close)
+	c := ops.NewCounters()
+	cfg := adminalert.Config{Server: "https://cards.example.com", TelegramToken: "1:secret", TelegramChat: "@ops", TelegramAPI: srv.URL}
+	n := adminalert.New(cfg, zerolog.Nop(), countAlerts(c))
+	n.Send(adminalert.Event{Kind: adminalert.AdminSignIn, Items: []string{"alice"}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := n.Close(ctx); err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	body := countersBody(t, c)
+	for _, line := range []string{
+		`cardout_admin_alert_failures_total{channel="telegram"} 1`,
+		`cardout_admin_alert_failures_total{channel="slack"} 0`,
+	} {
+		if !strings.Contains(body, line+"\n") {
+			t.Errorf("metrics lack %q", line)
+		}
+	}
+	if strings.Contains(body, "secret") || strings.Contains(body, srv.URL) {
+		t.Fatalf("metrics carry the channel's address or token:\n%s", body)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -708,4 +709,51 @@ func TestShortURL(t *testing.T) {
 			t.Errorf("%s: %d runes, %s", tc.name, l, got)
 		}
 	}
+}
+
+// TestOnFailureCountsGivenUpMessages: OnFailure hears the channel's name once per message that
+// channel gives up, after the last retry or at once when refused; a message that gets through on
+// a retry, and a failed Test, are none.
+func TestOnFailureCountsGivenUpMessages(t *testing.T) {
+	failing := func(_ int, w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }
+	// Telegram fails twice and then delivers the first message, refuses the second and the test.
+	tgReply := func(i int, w http.ResponseWriter, r *http.Request) {
+		switch {
+		case i <= 2:
+			failing(i, w, r)
+		case i == 3:
+			ok(i, w, r)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}
+	sl, tg := newFake(t, failing), newFake(t, tgReply)
+	var mu sync.Mutex
+	var failed []string
+	n := newNotifier(Config{
+		Server: server, SlackWebhook: sl.srv.URL + "/services/" + slackSecret,
+		TelegramToken: tgToken, TelegramChat: "@ops", TelegramAPI: tg.srv.URL,
+	}, zerolog.Nop(), fast, OnFailure(func(channel string) {
+		mu.Lock()
+		defer mu.Unlock()
+		failed = append(failed, channel)
+	}))
+	n.Send(Event{Kind: AdminSignIn, Items: []string{"alice"}})
+	n.Send(Event{Kind: AdminSignIn, Items: []string{"bob"}})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := n.Close(ctx); err != nil {
+		t.Fatalf("Close = %v", err)
+	}
+	want := []string{ChannelSlack, ChannelSlack, ChannelTelegram}
+	if !slices.Equal(failed, want) {
+		t.Fatalf("OnFailure heard %v, want %v", failed, want)
+	}
+	if res := n.Test(context.Background(), "octocat"); len(res) != 2 || res[0].OK || res[1].OK {
+		t.Fatalf("Test = %+v, want both failing", res)
+	}
+	if len(failed) != len(want) {
+		t.Fatalf("a failed Test was counted: %v", failed)
+	}
+	noSecret(t, "what OnFailure heard", strings.Join(failed, " "))
 }

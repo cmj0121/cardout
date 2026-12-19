@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/app/mergecheck"
 	"github.com/cmj0121/cardout/internal/app/notify"
@@ -462,6 +463,8 @@ func TestMetricsFailureCounters(t *testing.T) {
 			wantLine(t, body, `cardout_github_api_errors_total{class="`+class+`"} 0`)
 		}
 		wantLine(t, body, "cardout_github_rate_limit_pauses_total 0")
+		wantLine(t, body, `cardout_admin_alert_failures_total{channel="slack"} 0`)
+		wantLine(t, body, `cardout_admin_alert_failures_total{channel="telegram"} 0`)
 	}
 	zero(scrape(t, uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t))))
 
@@ -482,12 +485,18 @@ func TestMetricsFailureCounters(t *testing.T) {
 	c.GitHubError("https://example.invalid/secret")
 	c.GitHubRateLimitPause()
 	c.GitHubRateLimitPause()
+	c.AlertFailure(adminalert.ChannelSlack)
+	c.AlertFailure(adminalert.ChannelTelegram)
+	c.AlertFailure(adminalert.ChannelTelegram)
+	c.AlertFailure("https://hooks.example.invalid/secret")
 	body := scrape(t, h)
 	for i, class := range classes[:5] {
 		wantLine(t, body, `cardout_github_api_errors_total{class="`+class+`"} `+strconv.Itoa(i+1))
 	}
 	wantLine(t, body, `cardout_github_api_errors_total{class="other"} 7`)
 	wantLine(t, body, "cardout_github_rate_limit_pauses_total 2")
+	wantLine(t, body, `cardout_admin_alert_failures_total{channel="slack"} 1`)
+	wantLine(t, body, `cardout_admin_alert_failures_total{channel="telegram"} 2`)
 	if strings.Contains(body, "example.invalid") {
 		t.Fatalf("metrics carry a word outside a label's set:\n%s", body)
 	}

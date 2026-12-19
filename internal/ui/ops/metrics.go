@@ -18,6 +18,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/rs/zerolog"
 
+	"github.com/cmj0121/cardout/internal/app/adminalert"
 	"github.com/cmj0121/cardout/internal/app/mergecheck"
 	"github.com/cmj0121/cardout/internal/app/notify"
 	"github.com/cmj0121/cardout/internal/gitsrc"
@@ -142,24 +143,26 @@ func (m *Metrics) database(db Database, logger zerolog.Logger, now func() time.T
 
 // Count registers c's counters.
 func (m *Metrics) Count(c *Counters) {
-	m.reg.MustRegister(c.githubErrors, c.githubPauses)
+	m.reg.MustRegister(c.githubErrors, c.githubPauses, c.alertFailures)
 }
 
-// The labels the failure counters and the table sizes take, each a closed set.
+// The labels the failure counters take, each a closed set.
 var (
 	githubClasses = []string{
 		gitsrc.ClassRateLimited, gitsrc.ClassUnauthorized, gitsrc.ClassNotFound,
 		gitsrc.ClassServer, gitsrc.ClassNetwork, gitsrc.ClassOther,
 	}
-	sizedTables = []string{"audit_log", "activity"}
+	alertChannels = []string{adminalert.ChannelSlack, adminalert.ChannelTelegram}
+	sizedTables   = []string{"audit_log", "activity"}
 )
 
-// Counters count the failures of what the server calls out to: the GitHub API. They are built
-// before the clients they count for, which are handed their methods as plain callbacks, and
-// before the Metrics that serve them; see Metrics.Count.
+// Counters count the failures of what the server calls out to: the GitHub API and the admin
+// alert channels. They are built before the clients they count for, which are handed their
+// methods as plain callbacks, and before the Metrics that serve them; see Metrics.Count.
 type Counters struct {
-	githubErrors *prometheus.CounterVec
-	githubPauses prometheus.Counter
+	githubErrors  *prometheus.CounterVec
+	githubPauses  prometheus.Counter
+	alertFailures *prometheus.CounterVec
 }
 
 // NewCounters returns the failure counters, every series of them at 0.
@@ -173,9 +176,16 @@ func NewCounters() *Counters {
 			Name: "cardout_github_rate_limit_pauses_total",
 			Help: "Back-offs begun on a GitHub rate limit, during which no request is made with the limited token.",
 		}),
+		alertFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "cardout_admin_alert_failures_total",
+			Help: "Admin alerts given up on a channel (slack, telegram), refused or still failing after the last retry.",
+		}, []string{"channel"}),
 	}
 	for _, class := range githubClasses {
 		c.githubErrors.WithLabelValues(class)
+	}
+	for _, ch := range alertChannels {
+		c.alertFailures.WithLabelValues(ch)
 	}
 	return c
 }
@@ -191,6 +201,14 @@ func (c *Counters) GitHubError(class string) {
 
 // GitHubRateLimitPause counts one back-off begun on a GitHub rate limit.
 func (c *Counters) GitHubRateLimitPause() { c.githubPauses.Inc() }
+
+// AlertFailure counts one admin alert given up on channel, adminalert.ChannelSlack or
+// ChannelTelegram; any other word is not a channel and counts nothing.
+func (c *Counters) AlertFailure(channel string) {
+	if slices.Contains(alertChannels, channel) {
+		c.alertFailures.WithLabelValues(channel).Inc()
+	}
+}
 
 // How the table sizes are read: in the background, again tableRowsTTL after the last read ended,
 // whether it succeeded or not, and never for longer than tableRowsTimeout.
