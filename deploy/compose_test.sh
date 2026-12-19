@@ -2414,7 +2414,7 @@ caddy_adapt() {
 	else
 		local e args=()
 		for e in "$@"; do args+=(-e "$e"); done
-		docker run --rm "${args[@]}" -v "$root/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" "$caddy_image" \
+		docker run --rm ${args[@]+"${args[@]}"} -v "$root/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" "$caddy_image" \
 			caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null
 	fi
 }
