@@ -10,10 +10,10 @@ umask 077
 cd "$(cd "$(dirname "$0")" && pwd)/.."
 . deploy/lib.sh
 
-# alert posts the line $1 to the Slack webhook. The URL is a credential: curl reads it from its
-# input, so it is in no argument list, and nothing here prints it.
+# alert posts the line $1 to the Slack webhook, in up to 3 attempts. The URL is a credential: curl
+# reads it from its input, so it is in no argument list, and nothing here prints it.
 alert() {
-	local url
+	local url try
 	url=$(compose_value CARDOUT_ALERT_SLACK_WEBHOOK)
 	case "$url" in
 	"") return 0 ;;
@@ -25,10 +25,16 @@ alert() {
 		echo "backup: CARDOUT_ALERT_SLACK_WEBHOOK is not an https:// URL, so no alert was sent" >&2
 		return 0
 	fi
-	if ! printf 'url = "%s"\n' "$url" | curl -fs -g --max-time 10 -o /dev/null --config - \
-		-H "Content-Type: application/json" --data "{\"text\":\"$1\"}"; then
-		echo "backup: could not post the alert to Slack" >&2
-	fi
+	for try in 1 2 3; do
+		if printf 'url = "%s"\n' "$url" | curl -fs -g --max-time 10 -o /dev/null --config - \
+			-H "Content-Type: application/json" --data "{\"text\":\"$1\"}"; then
+			return 0
+		fi
+		if [ "$try" -lt 3 ]; then
+			sleep 5
+		fi
+	done
+	echo "backup: could not post the alert to Slack" >&2
 }
 
 # reason is what on_exit reports when the job fails; it goes into JSON as it is, so it is

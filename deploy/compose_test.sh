@@ -232,12 +232,16 @@ EOF
 cat >"$work/stub/curl" <<'EOF'
 #!/bin/bash
 # Fake curl: the proxy answers once any color is ready. An alert, the one call that reads its
-# config from stdin, is kept in alert-args and alert-config, and fails when alert-fail exists.
+# config from stdin, is kept in alert-args and alert-config and counted in alert-tries; it fails
+# when alert-fail exists, as often as the number in it or always.
 case "$*" in
 *"--config -"*)
 	printf '%s\n' "$@" >"$FAKE/alert-args"
 	cat >"$FAKE/alert-config"
-	[ -e "$FAKE/alert-fail" ] && exit 22 || exit 0
+	echo try >>"$FAKE/alert-tries"
+	[ -e "$FAKE/alert-fail" ] || exit 0
+	times=$(cat "$FAKE/alert-fail")
+	[ -n "$times" ] && [ "$(wc -l <"$FAKE/alert-tries")" -gt "$times" ] && exit 0 || exit 22
 	;;
 esac
 echo "curl ${*: -1}" >>"$FAKE/log"
@@ -2010,6 +2014,15 @@ mkdir -p "$FAKE/off"
 run_backup CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job wrote to a directory without the marker"
 [ -z "$(ls -A "$FAKE/off")" ] || fail "a backup was written: $(ls -A "$FAKE/off")"
 alerted "CARDOUT_BACKUP_DIR holds no file \.cardout-backup; mount the share, or if this is the right directory create the file once with touch"
+
+# The alert is tried three times.
+for times in 2 3; do
+	setup "job-alert-retry-$times" proxy cardout-blue
+	echo "$times" >"$FAKE/alert-fail"
+	run_env CARDOUT_ALERT_SLACK_WEBHOOK="$hook" bash "$repo/deploy/backup.sh" && fail "the job passed without CARDOUT_BACKUP_DIR"
+	[ "$(wc -l <"$FAKE/alert-tries")" -eq 3 ] || fail "want 3 tries, got $(wc -l <"$FAKE/alert-tries")"
+	alerted "CARDOUT_BACKUP_DIR is not set"
+done
 
 setup job-fails-alert-fails postgres proxy cardout-blue
 make_off
