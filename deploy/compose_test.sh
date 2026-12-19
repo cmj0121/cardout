@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests deploy/compose.sh against stub docker, curl and sleep, so no Docker is needed.
+# Tests deploy/compose.sh and deploy/backup.sh against stub docker, curl and sleep, so no Docker is needed.
 # The stub models the leader lock: a running color is ready only while it is the
 # only running color, unless it is marked never-ready or its binary expects another schema.
 set -euo pipefail
@@ -23,6 +23,7 @@ cat >"$work/stub/docker" <<'EOF'
 # starts, binary/<svc> the only version <svc> is ready on; version-fail and down-fail fail
 # migrate version and migrate down-to, and version-fail-after holds how many migrate version
 # calls succeed before the rest fail.
+# docker-root holds the directory docker info names.
 set -u
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
 # interrupt sends TERM to compose.sh, past the command substitution that may run docker.
@@ -49,6 +50,11 @@ case "$1" in
 build) exit 0 ;;
 update) exit 0 ;;
 info)
+	if [ "$3" = '{{.DockerRootDir}}' ]; then
+		[ -e "$FAKE/docker-root" ] || exit 1
+		cat "$FAKE/docker-root"
+		exit 0
+	fi
 	[ -e "$FAKE/ncpu" ] || exit 1
 	cat "$FAKE/ncpu"
 	exit 0
@@ -162,7 +168,15 @@ esac
 EOF
 cat >"$work/stub/curl" <<'EOF'
 #!/bin/bash
-# Fake curl: the proxy answers once any color is ready.
+# Fake curl: the proxy answers once any color is ready. An alert, the one call that reads its
+# config from stdin, is kept in alert-args and alert-config, and fails when alert-fail exists.
+case "$*" in
+*"--config -"*)
+	printf '%s\n' "$@" >"$FAKE/alert-args"
+	cat >"$FAKE/alert-config"
+	[ -e "$FAKE/alert-fail" ] && exit 22 || exit 0
+	;;
+esac
 echo "curl ${*: -1}" >>"$FAKE/log"
 for svc in cardout-blue cardout-green; do
 	[ -e "$FAKE/running/$svc" ] || continue
@@ -206,7 +220,7 @@ setup() {
 		"$FAKE/migrates" "$FAKE/binary"
 	echo 5 >"$FAKE/schema"
 	echo abc1234 >"$FAKE/commit"
-	cp "$src/compose.sh" "$src/lib.sh" "$repo/deploy/"
+	cp "$src/compose.sh" "$src/backup.sh" "$src/lib.sh" "$repo/deploy/"
 	echo ":8080 {}" >"$repo/deploy/caddy/Caddyfile"
 	: >"$FAKE/log"
 	local svc
@@ -1557,6 +1571,122 @@ cardout postgres://cardout_app:s3cret@postgres:5432/cardout?application_name=a/b
 cardout host=postgres user=cardout_app password=s3cret dbname='cardout' sslmode=disable
 DSNS
 
+# The scheduled job.
+hook=https://hooks.example.com/services/T0/B0/s3cret
+# run_backup runs it into $FAKE/off with the settings given.
+run_backup() { run_env CARDOUT_BACKUP_DIR="$FAKE/off" "$@" bash "$repo/deploy/backup.sh"; }
+job_name='cardout-[0-9]{8}T[0-9]{6}Z'
+# alerted passes when the one alert says $1, with the webhook URL in curl's input alone.
+alerted() {
+	grep -qE "^\{\"text\":\"CardOut backup failed on [A-Za-z0-9._-]*: $1\"\}\$" "$FAKE/alert-args" 2>/dev/null ||
+		fail "no alert \"$1\": $(cat "$FAKE/alert-args" "$FAKE/out" 2>&1)"
+	grep -qxF "url = \"$hook\"" "$FAKE/alert-config" || fail "the alert went elsewhere: $(cat "$FAKE/alert-config")"
+	! grep -q "s3cret" "$FAKE/alert-args" "$FAKE/out" || fail "the webhook URL leaked"
+}
+
+for driver in sqlite postgres; do
+	setup "job-$driver" postgres proxy cardout-blue
+	mkdir -p "$FAKE/off"
+	vars=(CARDOUT_DB_DRIVER=sqlite) ext=db
+	[ "$driver" = postgres ] && vars=("${pg_app[@]}") ext=dump
+	run_backup "${vars[@]}" CARDOUT_ALERT_SLACK_WEBHOOK="$hook" || fail "exit $?: $(cat "$FAKE/out")"
+	[ "$(ls -A "$FAKE/off" | grep -cE "^$job_name\.$ext\$")" = 1 ] && [ "$(ls -A "$FAKE/off" | wc -l)" -eq 1 ] ||
+		fail "want one .$ext backup, got: $(ls -A "$FAKE/off")"
+	[ "$(mode "$(echo "$FAKE/off"/*)")" = "-rw-------" ] || fail "mode: $(mode "$(echo "$FAKE/off"/*)")"
+	[ -e "$FAKE/alert-args" ] && fail "a good backup alerted"
+done
+
+# Pruning counts both kinds, leaves every file the job did not name, and never removes the new
+# backup, even when a file has a later date.
+setup job-keep proxy cardout-blue
+mkdir -p "$FAKE/off/cardout-20250101T000000Z.db"
+for day in 01 02 03; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.db"; done
+echo old >"$FAKE/off/cardout-20260104T000000Z.dump"
+echo old >"$FAKE/off/cardout-20990101T000000Z.db"
+for mine in cardout-mine.db cardout-20260101T000000Z.db.bak cardout-20260101T000000Z-schema5.dump notes.txt; do echo mine >"$FAKE/off/$mine"; done
+ln -s notes.txt "$FAKE/off/cardout-20260101T000001Z.db"
+run_backup CARDOUT_BACKUP_KEEP=03 || fail "exit $?: $(cat "$FAKE/out")"
+got=$(ls "$FAKE/off" | sed -E "s/^cardout-20(2[6-9]|[3-8][0-9])(0[2-9]|1[0-2])[0-9]{2}T[0-9]{6}Z\.db\$/new/" | sort | tr '\n' ' ')
+want=$(printf '%s\n' cardout-20250101T000000Z.db cardout-20260101T000000Z-schema5.dump cardout-20260101T000000Z.db.bak \
+	cardout-20260101T000001Z.db cardout-20260104T000000Z.dump cardout-20990101T000000Z.db cardout-mine.db new notes.txt | sort | tr '\n' ' ')
+[ "$got" = "$want" ] || fail "want $want, got $got"
+
+setup job-keep-default proxy cardout-blue
+mkdir -p "$FAKE/off"
+for day in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.db"; done
+run_backup || fail "exit $?: $(cat "$FAKE/out")"
+[ "$(ls "$FAKE/off" | wc -l)" -eq 14 ] || fail "want 14 kept by default, got: $(ls "$FAKE/off")"
+
+setup job-fails postgres proxy cardout-blue
+mkdir -p "$FAKE/off"
+for day in 01 02 03; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.dump"; done
+touch "$FAKE/dump-fail"
+run_backup "${pg_app[@]}" CARDOUT_BACKUP_KEEP=1 CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed without a backup"
+[ "$(ls -A "$FAKE/off" | wc -l)" -eq 3 ] || fail "a failed job changed the backups: $(ls -A "$FAKE/off")"
+alerted "no backup was written; see the log of the job"
+
+setup job-fails-alert-fails postgres proxy cardout-blue
+mkdir -p "$FAKE/off"
+touch "$FAKE/dump-fail" "$FAKE/alert-fail"
+run_backup "${pg_app[@]}" CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed without a backup"
+grep -q "could not post the alert to Slack" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+grep -q "s3cret" "$FAKE/out" && fail "the webhook URL leaked"
+
+setup job-fails-bad-webhook postgres proxy cardout-blue
+mkdir -p "$FAKE/off"
+touch "$FAKE/dump-fail"
+run_backup "${pg_app[@]}" CARDOUT_ALERT_SLACK_WEBHOOK=$'https://a.example/s3cret"\noutput = "x' && fail "the job passed without a backup"
+[ -e "$FAKE/alert-args" ] && fail "curl ran on a URL with a quote"
+grep -q "s3cret" "$FAKE/out" && fail "the webhook URL leaked"
+
+for keep in 0 00 many -1 18446744073709551617; do
+	setup "job-keep-invalid-$keep" proxy cardout-blue
+	mkdir -p "$FAKE/off"
+	echo old >"$FAKE/off/cardout-20260101T000000Z.db"
+	run_backup CARDOUT_BACKUP_KEEP="$keep" CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "CARDOUT_BACKUP_KEEP=$keep accepted"
+	[ "$(ls -A "$FAKE/off")" = "cardout-20260101T000000Z.db" ] || fail "backups changed: $(ls -A "$FAKE/off")"
+	alerted "CARDOUT_BACKUP_KEEP must be a whole number of 1 or more"
+done
+
+# The settings come from .env as well, as the timer gives none.
+setup job-dir-unset proxy cardout-blue
+printf '%s\n' "CARDOUT_ALERT_SLACK_WEBHOOK=$hook # alerts" >"$repo/.env"
+run_env bash "$repo/deploy/backup.sh" && fail "the job passed without CARDOUT_BACKUP_DIR"
+alerted "CARDOUT_BACKUP_DIR is not set"
+
+setup job-dir-missing proxy cardout-blue
+run_backup CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed without its directory"
+[ -e "$FAKE/off" ] && fail "the job created its directory, which may be an unmounted share"
+alerted "CARDOUT_BACKUP_DIR is not a directory; create it, or mount it"
+
+setup job-dir-writable proxy cardout-blue
+mkdir -p "$FAKE/off"
+chmod 770 "$FAKE/off"
+run_backup CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job used a directory others write to"
+[ -z "$(ls -A "$FAKE/off")" ] || fail "a backup was written: $(ls -A "$FAKE/off")"
+alerted "CARDOUT_BACKUP_DIR is writable by other users; chmod 700 it"
+
+# The same filesystem as Docker's data is a warning, not a failure; df is a stub for another one.
+for where in same other unknown; do
+	setup "job-disk-$where" proxy cardout-blue
+	mkdir -p "$FAKE/off" "$FAKE/docker-data" "$FAKE/bin"
+	[ "$where" = unknown ] || echo "$FAKE/docker-data" >"$FAKE/docker-root"
+	path="$work/stub:/usr/bin:/bin"
+	if [ "$where" = other ]; then
+		printf '#!/bin/sh\necho header\ncase "$*" in *docker-data) echo /dev/a ;; *) echo /dev/b ;; esac\n' >"$FAKE/bin/df"
+		chmod +x "$FAKE/bin/df"
+		path="$FAKE/bin:$path"
+	fi
+	run_backup PATH="$path" || fail "exit $?: $(cat "$FAKE/out")"
+	got=$(grep -o "is on the same filesystem as Docker's data (\|could not tell whether" "$FAKE/out" || true)
+	case "$where" in
+	same) want="is on the same filesystem as Docker's data (" ;;
+	other) want="" ;;
+	unknown) want="could not tell whether" ;;
+	esac
+	[ "$got" = "$want" ] || fail "want \"$want\", got: $(cat "$FAKE/out")"
+done
+
 setup restore proxy cardout-blue
 run_cmd restore "$board" || fail "exit $?: $(cat "$FAKE/out")"
 logged "run --rm --no-deps --pull never -T cardout-blue restore --file -" || fail "restore not run"
@@ -1616,7 +1746,9 @@ run_cmd dc ps --status running || fail "dc ps failed"
 logged "compose --project-directory . -f deploy/compose.yaml ps --status running" || fail "dc does not run compose on deploy/compose.yaml"
 
 # The hints compose.sh prints and the README run deploy/compose.sh itself, not bash compose.sh.
-[ -x "$src/compose.sh" ] || { case_name=executable; fail "deploy/compose.sh is not executable"; }
+for script in compose.sh backup.sh; do
+	[ -x "$src/$script" ] || { case_name=executable; fail "deploy/$script is not executable"; }
+done
 
 root="$(cd "$src/.." && pwd)"
 

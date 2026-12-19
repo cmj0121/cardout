@@ -1,0 +1,12 @@
+# Runs cardout-backup.service every night; a run missed while the host was off starts at boot.
+[Unit]
+Description=Nightly backup of the CardOut compose deployment
+Documentation=https://github.com/cmj0121/cardout
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,19 @@
+# One backup of the compose deployment into CARDOUT_BACKUP_DIR; cardout-backup.timer starts it.
+# It does not cover cardout.service, the native install. Set WorkingDirectory to the checkout:
+# its .env holds the settings.
+[Unit]
+Description=Back up the CardOut compose deployment
+Documentation=https://github.com/cmj0121/cardout
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Runs as root unless User= names an account that may use Docker, read .env and write the backups.
+WorkingDirectory=/opt/cardout
+ExecStart=/bin/bash deploy/backup.sh
+# A share that hangs must not hold up every later run; the job is stopped and reports it.
+TimeoutStartSec=2h
+UMask=0077
+NoNewPrivileges=yes
