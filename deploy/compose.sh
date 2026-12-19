@@ -28,6 +28,9 @@ if ! command -v curl >/dev/null 2>&1; then
 	exit 1
 fi
 
+# env_file_value prints the setting $1 from the environment or, when it is unset or empty
+# there, from .env, read as compose reads it: blanks around an unquoted value are dropped
+# with a comment that follows a blank, and a quoted value ends at its closing quote.
 env_file_value() {
 	local key=$1
 	local val=${!key-}
@@ -41,14 +44,19 @@ env_file_value() {
 	local line
 	line=$(grep -E "^${key}=" .env | tail -n 1 || true)
 	line=${line#"${key}="}
+	line=${line#"${line%%[![:blank:]]*}"}
 	case "$line" in
-	\"*\")
+	\"*\"*)
 		line=${line#\"}
-		line=${line%\"}
+		line=${line%%\"*}
 		;;
-	\'*\')
+	\'*\'*)
 		line=${line#\'}
-		line=${line%\'}
+		line=${line%%\'*}
+		;;
+	*)
+		line=${line%% #*}
+		line=${line%"${line##*[![:space:]]}"}
 		;;
 	esac
 	printf '%s' "$line"

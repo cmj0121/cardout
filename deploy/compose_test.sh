@@ -1407,6 +1407,25 @@ while read -r key value; do
 	[ "$value" = "$want" ] || fail "$name is set to $value, want $want"
 done <<<"$env_passed"
 
+# .env is read as compose reads it: an unquoted value loses the blanks around it and ends at a
+# comment that follows a blank inside it, a quoted one ends at its closing quote. Each form is the
+# public URL, which make up prints and compose renders into the command line.
+env_forms=('http://a.example # comment' 'http://a.example#fragment' '"http://a.example # kept"'
+	'"http://a.example" # comment' "'http://a.example' # comment" "'http://a.example # kept'"
+	'http://a.example   ' '  http://a.example' $'http://a.example\t# kept' '"http://a.example"#comment'
+	'http://a.example #' '"http://a.example"   ' ' # no comment')
+env_wants=('http://a.example' 'http://a.example#fragment' 'http://a.example # kept'
+	'http://a.example' 'http://a.example' 'http://a.example # kept'
+	'http://a.example' 'http://a.example' $'http://a.example\t# kept' 'http://a.example'
+	'http://a.example' 'http://a.example' '# no comment')
+for i in "${!env_forms[@]}"; do
+	setup "env-file-form-$i"
+	printf 'CARDOUT_PUBLIC_URL=%s\n' "${env_forms[$i]}" >"$repo/.env"
+	run_up || fail "exit $?: $(cat "$FAKE/out")"
+	got=$(sed -n 's/^CardOut is ready at //p' "$FAKE/out")
+	[ "$got" = "${env_wants[$i]}" ] || fail "CARDOUT_PUBLIC_URL=${env_forms[$i]} read as \"$got\", want \"${env_wants[$i]}\""
+done
+
 # The rendered compose file and the adapted Caddyfile need the real docker (or caddy);
 # a copy without .env or compose.override.yaml keeps the local setup out of it.
 cfg="$work/cfg"
@@ -1423,6 +1442,22 @@ if docker compose version >/dev/null 2>&1; then
 	got=$(compose_config | proxy_ports) || fail "compose config failed"
 	[ "$got" = '[{"mode": "ingress", "host_ip": "127.0.0.1", "target": 8080, "published": "8080", "protocol": "tcp"}]' ] ||
 		fail "not published on loopback by default: $got"
+
+	# What compose itself makes of the .env forms above, so the expectations there are its own.
+	envcfg="$work/envcfg"
+	mkdir -p "$envcfg"
+	cp "$root/deploy/compose.yaml" "$envcfg/compose.yaml"
+	for i in "${!env_forms[@]}"; do
+		case_name="env-file-form-$i-compose"
+		printf 'CARDOUT_PUBLIC_URL=%s\n' "${env_forms[$i]}" >"$envcfg/.env"
+		got=$(env -i PATH="$PATH" HOME="$HOME" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
+			docker compose -f "$envcfg/compose.yaml" config --format json | python3 -c '
+import json, sys
+command = json.load(sys.stdin)["services"]["cardout-blue"]["command"]
+print(command[command.index("--public-url") + 1])') || fail "compose config failed"
+		[ "$got" = "${env_wants[$i]}" ] ||
+			fail "compose reads CARDOUT_PUBLIC_URL=${env_forms[$i]} as \"$got\", the case expects \"${env_wants[$i]}\""
+	done
 
 	case_name=bind-set
 	got=$(compose_config CARDOUT_HOST_BIND=0.0.0.0 CARDOUT_HOST_PORT=18080 | proxy_ports) ||
