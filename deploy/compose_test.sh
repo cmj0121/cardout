@@ -215,6 +215,7 @@ before() {
 	b=$(grep -n -- "$2" "$FAKE/log" | head -n 1 | cut -d: -f1)
 	[ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]
 }
+ready_probe="exec -T cardout-green wget -qO- http://127.0.0.1:8080/readyz"
 snapshot_call="run --rm --no-deps --pull never -T cardout-blue snapshot --dir /data/snapshots --keep"
 
 setup fresh
@@ -553,6 +554,30 @@ logged "start id-cardout-blue" || fail "cardout-blue was not started again"
 [ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was not removed"
 grep -q "nothing to migrate back" "$FAKE/out" || fail "no unchanged schema message: $(cat "$FAKE/out")"
 logged "migrate down-to" && fail "migrated down a schema the new version left alone"
+[ "$(grep -c "$ready_probe" "$FAKE/log")" = 120 ] || fail "want 60 s of /readyz probes by default, got $(grep -c "$ready_probe" "$FAKE/log")"
+
+# CARDOUT_READY_WAIT is how many seconds the new color gets to answer /readyz, two probes a
+# second: on a switch, and through the proxy on a first start.
+setup ready-wait proxy cardout-blue
+touch "$FAKE/never-ready/cardout-green"
+run_up CARDOUT_READY_WAIT=3 && fail "make up succeeded"
+[ "$(grep -c "$ready_probe" "$FAKE/log")" = 6 ] || fail "want 6 probes in 3 s, got $(grep -c "$ready_probe" "$FAKE/log")"
+running cardout-blue || fail "cardout-blue was not started again"
+
+setup ready-wait-env-file
+touch "$FAKE/never-ready/cardout-blue"
+echo "CARDOUT_READY_WAIT=04" >"$repo/.env"
+run_up && fail "make up succeeded"
+grep -q "CardOut did not become ready" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ "$(grep -c "^curl " "$FAKE/log")" = 8 ] || fail "want 8 probes in 4 s, got $(grep -c "^curl " "$FAKE/log")"
+
+for wait in 0 soon 1.5; do
+	setup "ready-wait-invalid-$wait" proxy cardout-blue
+	run_up CARDOUT_READY_WAIT="$wait" && fail "make up accepted CARDOUT_READY_WAIT=$wait"
+	grep -q "make up: CARDOUT_READY_WAIT must be a whole number of seconds, 1 or more" "$FAKE/out" ||
+		fail "no message: $(cat "$FAKE/out")"
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+done
 
 # .env and the files in secrets/ hold credentials: make up names each one its group or
 # others may read, and starts all the same.

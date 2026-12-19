@@ -181,6 +181,24 @@ warn_modes() {
 	done
 }
 
+# ready_tries prints how many half-second probes the color being started gets to answer
+# /readyz: CARDOUT_READY_WAIT seconds, or 60. $1 is the make target, for the message.
+ready_tries() {
+	local wait
+	wait=$(env_file_value CARDOUT_READY_WAIT)
+	case "$wait" in
+	"") wait=60 ;;
+	*[!0-9]*) wait=0 ;;
+	*) wait=$((10#$wait)) ;;
+	esac
+	if [ "$wait" -lt 1 ]; then
+		echo "make $1: CARDOUT_READY_WAIT must be a whole number of seconds, 1 or more; nothing was changed" >&2
+		return 1
+	fi
+	printf '%s' "$((wait * 2))"
+}
+ready_wait=""
+
 # Work an interrupted or failed run must undo: a temp file to remove, a color to drop,
 # the schema version to migrate back to, a stopped container to start again and the color
 # it is, whose /readyz is then awaited.
@@ -479,7 +497,7 @@ switch_to() {
 	cleanup_start=$old_id
 	cleanup_old=$old
 	compose stop -t 20 "$old" >/dev/null
-	if ! wait_exec "$new" 8080 /readyz '"status":"ready"' 120; then
+	if ! wait_exec "$new" 8080 /readyz '"status":"ready"' "$ready_wait"; then
 		fail_ready
 	fi
 	if ! wait_url "$(ready_url)" 60; then
@@ -500,7 +518,7 @@ fresh_blue() {
 	# --remove-orphans drops the single cardout service of the old compose file, which
 	# would otherwise keep host port 8080 and stop the proxy from starting.
 	compose up -d --no-build --remove-orphans "${services[@]}"
-	if ! wait_url "$(ready_url)" 120; then
+	if ! wait_url "$(ready_url)" "$ready_wait"; then
 		echo "make up: CardOut did not become ready" >&2
 		exit 1
 	fi
@@ -630,6 +648,7 @@ write_record() {
 
 cmd_up() {
 	check_pg_password
+	ready_wait=$(ready_tries up) || exit 1
 	warn_modes
 	local version commit image
 	version=$(build_version)
