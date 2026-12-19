@@ -1238,6 +1238,21 @@ setup pg-set
 run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass || fail "exit $?: $(cat "$FAKE/out")"
 grep -q "POSTGRES_PASSWORD" "$FAKE/out" && fail "warned on a set password"
 
+# An environment variable set to nothing is final for compose, which then runs its default:
+# SQLite, and the SQLite file for the DSN.
+setup pg-driver-empty-env
+echo 'CARDOUT_DB_DRIVER=postgres' >"$repo/.env"
+run_up CARDOUT_DB_DRIVER= || fail "exit $?: $(cat "$FAKE/out")"
+logged "--profile pg" && fail "started the pg profile past an empty CARDOUT_DB_DRIVER"
+logged "$snapshot_call 5" || fail "no SQLite snapshot on an empty CARDOUT_DB_DRIVER: $(cat "$FAKE/log")"
+
+setup pg-dsn-empty-env postgres proxy cardout-blue
+printf '%s\n' CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=postgres://cardout:s3cret-pass@postgres:5432/cardout" >"$repo/.env"
+run_up CARDOUT_DB_DSN= || fail "exit $?: $(cat "$FAKE/out")"
+logged "pg_dump" && fail "dumped the compose database past an empty CARDOUT_DB_DSN"
+running cardout-green || fail "cardout-green is not running"
+
 setup sqlite-no-warning
 run_up || fail "exit $?"
 grep -q "POSTGRES_PASSWORD" "$FAKE/out" && fail "warned without the pg profile"

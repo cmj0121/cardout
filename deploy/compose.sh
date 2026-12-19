@@ -62,9 +62,20 @@ env_file_value() {
 	printf '%s' "$line"
 }
 
+# compose_value prints the setting $1 as compose resolves it: an environment variable set to
+# nothing is final, and .env is not read then.
+compose_value() {
+	local key=$1
+	if [ "${!key+x}" ]; then
+		printf '%s' "${!key}"
+		return
+	fi
+	env_file_value "$key"
+}
+
 db_driver() {
 	local driver
-	driver=$(env_file_value CARDOUT_DB_DRIVER)
+	driver=$(compose_value CARDOUT_DB_DRIVER)
 	if [ -z "$driver" ]; then
 		driver=sqlite
 	fi
@@ -91,14 +102,9 @@ public_url() {
 	printf '%s' "$url"
 }
 
-# host_bind is the address compose publishes on, or nothing for its loopback default. An
-# environment variable set to nothing is final, as it is for compose: .env is not read then.
+# host_bind is the address compose publishes on, or nothing for its loopback default.
 host_bind() {
-	if [ "${CARDOUT_HOST_BIND+x}" ]; then
-		printf '%s' "$CARDOUT_HOST_BIND"
-		return
-	fi
-	env_file_value CARDOUT_HOST_BIND
+	compose_value CARDOUT_HOST_BIND
 }
 
 # public_loopback passes when the public URL's host is this host's loopback: localhost, a
@@ -380,7 +386,7 @@ snapshot_keep() {
 # db_host prints the host CARDOUT_DB_DSN names, from a URL or a keyword/value string.
 db_host() {
 	local dsn host
-	dsn=$(env_file_value CARDOUT_DB_DSN)
+	dsn=$(compose_value CARDOUT_DB_DSN)
 	case "$dsn" in
 	*://*)
 		host=${dsn#*://}
