@@ -26,7 +26,7 @@ cat >"$work/stub/docker" <<'EOF'
 # PostgreSQL: dump-bad and dump-cut fail listing and reading an archive, dump-foreign lists another
 # application's; objects holds how many objects the database has (none without it), objects-fail
 # fails counting them, restore-fail and interrupt-restore stop pg_restore, and restored holds
-# what it read. docker-root holds the directory docker info names.
+# what it read. role-missing is a server without the role. docker-root holds the directory docker info names.
 set -u
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
 # interrupt sends TERM to compose.sh, past the command substitution that may run docker.
@@ -164,6 +164,13 @@ exec)
 		*"createdb "*)
 			cat >/dev/null
 			[ ! -e "$FAKE/objects" ]
+			;;
+		*"psql -X -U cardout -d postgres "*)
+			sql=$(cat)
+			case "$sql" in
+			*pg_roles*) [ -e "$FAKE/role-missing" ] && echo 0 || echo 1 ;;
+			*) exit 1 ;;
+			esac
 			;;
 		*"psql -X -U "*" -d dbname=cardout options=-csearch_path=pg_catalog "*)
 			cat >/dev/null
@@ -1633,6 +1640,23 @@ grep -q "warning: CARDOUT_DB_DSN connects as the superuser cardout" "$FAKE/out" 
 setup restore-pg-no-user postgres proxy
 run_env "${pg_env[@]}" CARDOUT_DB_DSN=postgres://postgres/cardout bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restored as no one"
 grep -q "CARDOUT_DB_DSN names no user" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+
+# A new host starts PostgreSQL only with the settings its volume is set up with, once.
+for unset in CARDOUT_APP_DB_PASSWORD POSTGRES_PASSWORD; do
+	setup "restore-pg-without-$unset"
+	run_env "${pg_app[@]}" "$unset=" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restored without $unset"
+	grep -q "^make restore: $unset is unset" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	logged " up -d" && fail "PostgreSQL was started: $(cat "$FAKE/log")"
+done
+
+# A server without the role is named, with commands that create it.
+setup restore-pg-role-missing postgres proxy
+touch "$FAKE/role-missing"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restored without the role"
+grep -qF 'PostgreSQL has no login role "cardout_app", which CARDOUT_DB_DSN connects as; nothing was changed' "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+grep -qxF "  deploy/compose.sh dc --profile pg exec -T postgres sh /docker-entrypoint-initdb.d/10-cardout-app.sh </dev/null" "$FAKE/out" ||
+	fail "no command creates the role: $(cat "$FAKE/out")"
+[ -e "$FAKE/restored" ] && fail "restored without the role"
 
 setup restore-pg-down
 run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" || fail "exit $?: $(cat "$FAKE/out")"

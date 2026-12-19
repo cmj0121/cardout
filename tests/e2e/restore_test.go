@@ -251,17 +251,18 @@ func TestComposeRestore(t *testing.T) {
 		}
 		serve(true, appDSN()).Stop()
 	}
-	// printed returns the indented commands in err, the output of a failed run.
-	printed := func(err error) []string {
+	// printed returns the indented commands in err, the output of a failed run, of which there are want.
+	printed := func(err error, want int) []string {
 		t.Helper()
 		var commands []string
 		for line := range strings.Lines(err.Error()) {
-			if command, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), "  "); ok {
+			if command, ok := strings.CutPrefix(strings.TrimRight(line, "\n"), "  "); ok &&
+				(strings.HasPrefix(command, "deploy/compose.sh ") || strings.HasPrefix(command, "make ")) {
 				commands = append(commands, command)
 			}
 		}
-		if len(commands) != 4 {
-			t.Fatalf("want 4 commands, got %q in:\n%v", commands, err)
+		if len(commands) != want {
+			t.Fatalf("want %d commands, got %q in:\n%v", want, commands, err)
 		}
 		return commands
 	}
@@ -302,7 +303,7 @@ func TestComposeRestore(t *testing.T) {
 		c.must(ctx, t, script, "dc", "exec", "-T", "postgres", "psql", "-U", "cardout", "-d", "cardout", "-v", "ON_ERROR_STOP=1", "-c", sql)
 	}
 	// The first three printed commands set the database aside and make an empty one.
-	commands := printed(err)
+	commands := printed(err, 4)
 
 	// A dump with a statement only a superuser may run, which restoring as one would run.
 	psql("CREATE FUNCTION planted() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END'")
@@ -410,7 +411,17 @@ esac
 	if err == nil || !strings.Contains(err.Error(), "migrate down-to 5 failed") {
 		t.Fatalf("a failed down migration: %v", err)
 	}
-	paste(printed(err)...)
+	paste(printed(err, 4)...)
 	check("first")
 
+	// On a server without the role make restore prints the commands that create it.
+	psql("ALTER ROLE cardout_app RENAME TO gone")
+	_, err = c.run(ctx, "make", "restore", "FILE="+dumps[0])
+	if err == nil || !strings.Contains(err.Error(), `no login role "cardout_app"`) {
+		t.Fatalf("a restore without the role: %v", err)
+	}
+	paste(printed(err, 2)...)
+	if got := query(appDSN(), "SELECT current_user::text WHERE NOT (SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user)"); len(got) != 1 {
+		t.Errorf("the printed commands made %v", got)
+	}
 }

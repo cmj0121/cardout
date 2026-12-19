@@ -98,7 +98,7 @@ ready_url() {
 	printf 'http://%s:%s/readyz' "$host" "$(host_port)"
 }
 
-# check_pg_password stops make up before anything is built or started when the pg profile
+# check_pg_password stops make $1 before anything is built or started when the pg profile
 # would run on a missing or placeholder password. compose.yaml gives postgres no default
 # password and the image refuses an empty one, so a missing password always stops it;
 # CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 lets the placeholder through, with a warning, for a
@@ -114,14 +114,14 @@ check_pg_password() {
 	*) return 0 ;;
 	esac
 	if [ -n "$password" ] && [ "$(env_file_value CARDOUT_ALLOW_WEAK_PG_PASSWORD)" = "1" ]; then
-		echo "make up: warning: POSTGRES_PASSWORD is the placeholder change-me; starting anyway because CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 (local development only)" >&2
+		echo "make $1: warning: POSTGRES_PASSWORD is the placeholder change-me; starting anyway because CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 (local development only)" >&2
 		return 0
 	fi
-	cat >&2 <<'MSG'
-make up: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was started.
-make up: set POSTGRES_PASSWORD=<password> in .env, and use the same password in CARDOUT_DB_DSN.
-make up: on a pg-data-19 volume that already exists, also run ALTER ROLE cardout PASSWORD '<password>' in psql.
-make up: for a local development database only, CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 starts on change-me anyway.
+	cat >&2 <<MSG
+make $1: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was started.
+make $1: set POSTGRES_PASSWORD=<password> in .env, and use the same password in CARDOUT_DB_DSN.
+make $1: on a pg-data-19 volume that already exists, also run ALTER ROLE cardout PASSWORD '<password>' in psql.
+make $1: for a local development database only, CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 starts on change-me anyway.
 MSG
 	exit 1
 }
@@ -438,7 +438,7 @@ service_mode() {
 	[ "$(compose_value CARDOUT_MODE)" = "service" ]
 }
 
-# check_pg_role stops make up before anything is built or started when the compose PostgreSQL
+# check_pg_role stops make $1 before anything is built or started when the compose PostgreSQL
 # would not get the role CardOut is meant to connect as, or service mode would run on the
 # wrong one. The postgres container creates cardout_app with CARDOUT_APP_DB_PASSWORD when it
 # sets up a new volume, and only then, so a missing or placeholder password stops whatever
@@ -452,19 +452,19 @@ check_pg_role() {
 	fi
 	case "$(compose_value CARDOUT_APP_DB_PASSWORD)" in
 	"" | change-me)
-		cat >&2 <<'MSG'
-make up: CARDOUT_APP_DB_PASSWORD is unset or the placeholder change-me, so nothing was started.
-make up: the postgres container creates the role cardout_app with it when it sets up a new volume, and only then.
-make up: set CARDOUT_APP_DB_PASSWORD=<password> in .env; to connect as cardout_app, use the same password in CARDOUT_DB_DSN.
+		cat >&2 <<MSG
+make $1: CARDOUT_APP_DB_PASSWORD is unset or the placeholder change-me, so nothing was started.
+make $1: the postgres container creates the role cardout_app with it when it sets up a new volume, and only then.
+make $1: set CARDOUT_APP_DB_PASSWORD=<password> in .env; to connect as cardout_app, use the same password in CARDOUT_DB_DSN.
 MSG
 		exit 1
 		;;
 	esac
 	if service_mode && [ "$(db_user)" = "cardout" ] && [ "$(compose_value CARDOUT_ALLOW_RLS_BYPASS)" != "1" ]; then
-		cat >&2 <<'MSG'
-make up: CARDOUT_MODE=service would connect to PostgreSQL as cardout, a superuser that skips the row-level security between workspaces, so nothing was started.
-make up: connect as cardout_app instead: use cardout_app and the password in CARDOUT_APP_DB_PASSWORD in CARDOUT_DB_DSN.
-make up: CARDOUT_ALLOW_RLS_BYPASS=1 starts on the superuser anyway.
+		cat >&2 <<MSG
+make $1: CARDOUT_MODE=service would connect to PostgreSQL as cardout, a superuser that skips the row-level security between workspaces, so nothing was started.
+make $1: connect as cardout_app instead: use cardout_app and the password in CARDOUT_APP_DB_PASSWORD in CARDOUT_DB_DSN.
+make $1: CARDOUT_ALLOW_RLS_BYPASS=1 starts on the superuser anyway.
 MSG
 		exit 1
 	fi
@@ -898,8 +898,8 @@ write_record() {
 }
 
 cmd_up() {
-	check_pg_password
-	check_pg_role
+	check_pg_password up
+	check_pg_role up
 	check_pg_name
 	check_admins
 	ready_wait=$(ready_tries up) || exit 1
@@ -1229,6 +1229,12 @@ check_dump() {
 	compose exec -T postgres pg_restore -f /dev/null <"$1"
 }
 
+# admin_sql runs the SQL on its input as the superuser, in the database postgres: cardout_app owns
+# the database cardout, and could leave code or settings in it for a superuser to run.
+admin_sql() {
+	compose exec -T postgres psql -X -U cardout -d postgres -v ON_ERROR_STOP=1 -At "$@"
+}
+
 # count_objects prints how many relations, functions and schemas of its own the compose
 # PostgreSQL database holds; 0 is a new volume's. PostgreSQL reserves the names pg_*. It runs as
 # the role $1, and the search_path it connects with wins over one set in the database.
@@ -1241,6 +1247,33 @@ SELECT (SELECT pg_catalog.count(*) FROM pg_catalog.pg_class WHERE relnamespace I
 	+ (SELECT pg_catalog.count(*) FROM pg_catalog.pg_proc WHERE pronamespace IN (SELECT oid FROM own))
 	+ (SELECT pg_catalog.count(*) FROM own WHERE nspname <> 'public');
 SQL
+}
+
+# check_role stops make restore when the compose PostgreSQL has no login role $1, as a volume set
+# up before CARDOUT_APP_DB_PASSWORD was set. The init script creates it on such a volume too; up
+# first gives the container the script and the password in .env.
+check_role() {
+	local found
+	found=$(admin_sql -v role="$1" <<<"SELECT pg_catalog.count(*) FROM pg_catalog.pg_roles WHERE rolname = :'role' AND rolcanlogin") || found=""
+	case "$found" in
+	1) return 0 ;;
+	0) ;;
+	*)
+		echo "make restore: could not read the roles of PostgreSQL; nothing was changed" >&2
+		exit 1
+		;;
+	esac
+	echo "make restore: PostgreSQL has no login role \"$1\", which CARDOUT_DB_DSN connects as; nothing was changed" >&2
+	if [ "$1" = "cardout_app" ]; then
+		cat >&2 <<MSG
+make restore: create it, with the password in CARDOUT_APP_DB_PASSWORD, and run make restore again:
+  deploy/compose.sh dc --profile pg up -d --wait postgres </dev/null
+  deploy/compose.sh dc --profile pg exec -T postgres sh /docker-entrypoint-initdb.d/10-cardout-app.sh </dev/null
+MSG
+	else
+		echo "make restore: create it in psql with CREATE ROLE, make it the owner of the database cardout, and run make restore again" >&2
+	fi
+	exit 1
 }
 
 # restore_pg restores the dump $1, made by make backup or make up, into the compose PostgreSQL. It
@@ -1259,6 +1292,7 @@ restore_pg() {
 		ready_wait=$(ready_tries restore) || exit 1
 		start_pg restore "nothing was restored"
 	fi
+	check_role "$role"
 	if ! check_dump "$file"; then
 		echo "make restore: $file is not a complete pg_dump -Fc archive of a CardOut database; nothing was changed" >&2
 		exit 1
@@ -1314,6 +1348,9 @@ cmd_restore() {
 			echo "make restore: REPLACE_DAMAGED is for SQLite only" >&2
 			exit 1
 		fi
+		# A volume PostgreSQL sets up without CARDOUT_APP_DB_PASSWORD never gets cardout_app.
+		check_pg_password restore
+		check_pg_role restore
 		restore_pg "$file"
 		return
 	fi
