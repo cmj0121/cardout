@@ -1165,21 +1165,45 @@ grep -qxF "make rollback: $FAKE/snaps is writable by other users, so no dump in 
 grep -q "99990101" "$FAKE/out" && fail "a dump others could have planted was named: $(cat "$FAKE/out")"
 
 # make hands CONFIRM to compose.sh through the environment, from the root Makefile as from
-# deploy's: a quote, $(...) or backticks in it reach compose.sh as typed and run nothing.
+# deploy's: a quote, $(...), make's $(shell ...) or backticks in it reach compose.sh as typed and
+# run nothing.
 setup rollback-make-confirm-shell proxy cardout-green
 put_record
 cp "$src/Makefile" "$repo/deploy/Makefile"
 cp "$src/../Makefile" "$repo/Makefile"
 # shellcheck disable=SC2016
-typed='x"; touch pwned1; echo "$(touch pwned2)`touch pwned3`'
+typed='x"; touch pwned1; echo "$(touch pwned2)`touch pwned3`$(shell touch pwned4)$$'
 for dir in "$repo" "$repo/deploy"; do
 	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" \
-		make -C "$dir" rollback "CONFIRM=${typed//\$/\$\$}" >"$FAKE/out" 2>&1 && fail "make rollback succeeded in $dir"
+		make -C "$dir" rollback "CONFIRM=$typed" >"$FAKE/out" 2>&1 && fail "make rollback succeeded in $dir"
 	grep -qxF "make rollback: CONFIRM=$typed is not the previous image; nothing was changed" "$FAKE/out" ||
 		fail "CONFIRM did not arrive as typed from $dir: $(cat "$FAKE/out")"
 	[ -z "$(find "$repo" -name 'pwned*')" ] || fail "CONFIRM ran as shell from $dir: $(find "$repo" -name 'pwned*')"
 	unchanged
 done
+
+# The same for FILE, ON_CONFLICT and REPLACE_DAMAGED: a file so named is written and read.
+setup make-file-shell proxy cardout-blue
+cp "$src/Makefile" "$repo/deploy/Makefile"
+cp "$src/../Makefile" "$repo/Makefile"
+mkdir -p "$FAKE/files"
+run_make() {
+	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" make -C "$dir" "$@" >"$FAKE/out" 2>&1
+}
+for dir in "$repo" "$repo/deploy"; do
+	file="$FAKE/files/it's $typed"
+	run_make backup "FILE=$file" || fail "make backup in $dir: $(cat "$FAKE/out")"
+	[ -f "$file" ] || fail "no backup with the name typed from $dir: $(ls "$FAKE/files")"
+	run_make restore "FILE=$file" || fail "make restore in $dir: $(cat "$FAKE/out")"
+	grep -qF "restored $file;" "$FAKE/out" || fail "another file restored from $dir: $(cat "$FAKE/out")"
+	run_make import "FILE=$file" ON_CONFLICT=replace || fail "make import in $dir: $(cat "$FAKE/out")"
+	run_make export "FILE=$file.json" && [ -f "$file.json" ] || fail "make export in $dir: $(cat "$FAKE/out")"
+	run_make import "FILE=$file" "ON_CONFLICT=$typed" && fail "ON_CONFLICT accepted in $dir"
+	run_make restore "FILE=$file" "REPLACE_DAMAGED=$typed" && fail "REPLACE_DAMAGED accepted in $dir"
+	[ -z "$(find "$repo" -name 'pwned*')" ] || fail "a name ran as shell from $dir: $(find "$repo" -name 'pwned*')"
+	rm "$FAKE/files/"*
+done
+logged "import --file - --on-conflict=replace" || fail "ON_CONFLICT=replace not passed on"
 
 # Docker refuses a container with more CPUs than the host has: make up says which setting to
 # lower before it builds. Fractions count, and an unknown CPU count skips the check.

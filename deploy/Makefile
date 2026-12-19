@@ -2,8 +2,13 @@
 
 .PHONY: all clean test cover up down rollback export import backup restore
 
-# CONFIRM reaches compose.sh through the environment, so the shell never parses its value.
-export CONFIRM
+# These reach compose.sh through the environment and as typed: $(value) keeps make from expanding
+# a $ in them, and the recipes read them as "$$FILE", so the shell never parses them either.
+override CONFIRM := $(value CONFIRM)
+override FILE := $(value FILE)
+override ON_CONFLICT := $(value ON_CONFLICT)
+override REPLACE_DAMAGED := $(value REPLACE_DAMAGED)
+export CONFIRM FILE ON_CONFLICT REPLACE_DAMAGED
 
 all:				# nothing to prepare
 
@@ -24,13 +29,13 @@ rollback:			# go back to the version before the last make up; CONFIRM=<image> to
 	bash compose.sh rollback "$$CONFIRM"
 
 export:				# write the board to FILE
-	bash compose.sh export "$(FILE)"
+	bash compose.sh export "$$FILE"
 
 import:				# read FILE; ON_CONFLICT=replace to replace
-	bash compose.sh import "$(FILE)" "$(ON_CONFLICT)"
+	bash compose.sh import "$$FILE" "$$ON_CONFLICT"
 
 backup:				# copy the whole database to FILE
-	bash compose.sh backup "$(FILE)"
+	bash compose.sh backup "$$FILE"
 
 restore:			# restore the backup FILE; REPLACE_DAMAGED=1 over a damaged SQLite database
-	bash compose.sh restore "$(FILE)" "$(REPLACE_DAMAGED)"
+	bash compose.sh restore "$$FILE" "$$REPLACE_DAMAGED"

@@ -10,6 +10,13 @@ SUBDIR := cmd internal web skill tests deploy
 .PHONY: all clean test cover lint upgrade help $(SUBDIR)
 .PHONY: build run test-pg e2e stress up down rollback export import backup restore
 
+# make would expand a $ in these, and $(shell) with it, when it passes them to a recipe; deploy/Makefile
+# gets them as typed in MAKEFLAGS.
+override CONFIRM := $(value CONFIRM)
+override FILE := $(value FILE)
+override ON_CONFLICT := $(value ON_CONFLICT)
+override REPLACE_DAMAGED := $(value REPLACE_DAMAGED)
+
 all: $(SUBDIR) 		# default action
 	@[ -f .git/hooks/pre-commit ] || pre-commit install --install-hooks
 	@git config commit.template .git-commit-template
