@@ -26,7 +26,8 @@ cat >"$work/stub/docker" <<'EOF'
 # PostgreSQL: dump-bad and dump-cut fail listing and reading an archive, dump-foreign lists another
 # application's; objects holds how many objects the database has (none without it), objects-fail
 # fails counting them, restore-fail and interrupt-restore stop pg_restore, and restored holds
-# what it read. role-missing is a server without the role. docker-root holds the directory docker info names.
+# what it read. role-missing is a server without the role. plant names a path
+# that becomes a symlink to the directory elsewhere during a dump. docker-root holds the directory docker info names.
 set -u
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
 # interrupt sends TERM to compose.sh, past the command substitution that may run docker.
@@ -139,6 +140,7 @@ exec)
 		*"pg_dump "*)
 			[ -e "$FAKE/dump-fail" ] && exit 1
 			[ -e "$FAKE/dump-empty" ] && exit 0
+			[ -e "$FAKE/plant" ] && ln -s "$FAKE/elsewhere" "$(cat "$FAKE/plant")"
 			printf 'PGDMP'
 			;;
 		*"pg_restore --list")
@@ -1609,6 +1611,39 @@ for how in dump-fail dump-empty; do
 	run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/cardout.dump" && fail "backup succeeded"
 	grep -q "could not dump the database" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
 	[ -z "$(ls -A "$FAKE/backup")" ] || fail "backup left: $(ls -A "$FAKE/backup")"
+done
+
+# Others who may write to the directory could plant a file there between the check and the end.
+setup backup-dir-writable proxy cardout-blue
+mkdir -p "$FAKE/backup"
+chmod 1777 "$FAKE/backup"
+run_cmd backup "$FAKE/backup/cardout.db" && fail "backup into a directory others write to"
+grep -q "is writable by other users, so no backup was written there" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ -z "$(ls -A "$FAKE/backup")" ] || fail "backup left: $(ls -A "$FAKE/backup")"
+
+# A name taken while the backup ran is neither replaced nor followed, nor is a dangling symlink,
+# and a share without hard links gets its backup all the same.
+for links in yes no; do
+	setup "backup-planted-links-$links" postgres proxy cardout-blue
+	mkdir -p "$FAKE/backup" "$FAKE/elsewhere" "$FAKE/bin"
+	path="$work/stub:/usr/bin:/bin"
+	if [ "$links" = no ]; then
+		printf '#!/bin/sh\n[ "$1" = -n ] && exit 1\nexec /bin/ln "$@"\n' >"$FAKE/bin/ln"
+		chmod +x "$FAKE/bin/ln"
+		path="$FAKE/bin:$path"
+	fi
+	run_env "${pg_app[@]}" PATH="$path" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/good.dump" || fail "exit $?: $(cat "$FAKE/out")"
+	[ "$(ls -A "$FAKE/backup")" = good.dump ] && [ "$(cat "$FAKE/backup/good.dump")" = PGDMP ] || fail "backup left: $(ls -A "$FAKE/backup")"
+	echo "$FAKE/backup/bad.dump" >"$FAKE/plant"
+	run_env "${pg_app[@]}" PATH="$path" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/bad.dump" && fail "backup over a planted symlink"
+	grep -q "bad.dump was created meanwhile" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	[ -L "$FAKE/backup/bad.dump" ] && [ -z "$(ls -A "$FAKE/elsewhere")" ] || fail "the symlink was followed or replaced"
+	[ "$(ls -A "$FAKE/backup" | wc -l)" -eq 2 ] || fail "backup left: $(ls -A "$FAKE/backup")"
+	rm "$FAKE/plant"
+	rmdir "$FAKE/elsewhere"
+	: >"$FAKE/log"
+	run_env "${pg_app[@]}" PATH="$path" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/bad.dump" && fail "backup over a dangling symlink"
+	logged "pg_dump" && fail "dumped for a name that is taken"
 done
 
 echo PGDMP-archive >"$work/in.dump"

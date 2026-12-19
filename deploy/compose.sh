@@ -769,6 +769,12 @@ dump_pg() {
 	compose exec -T postgres pg_dump -U cardout -d cardout -Fc >"$1" && [ -s "$1" ]
 }
 
+# new_tmp creates, for this user alone, the file a dump is written to in the directory $1, and
+# prints its path.
+new_tmp() {
+	mktemp -- "$1/.cardout-tmp.XXXXXX"
+}
+
 # snapshot_pg dumps the compose PostgreSQL to the snapshot directory on the host before the
 # new build starts and migrates it, and keeps the newest CARDOUT_SNAPSHOT_KEEP dumps. With no
 # color running PostgreSQL is started alone for it; only a database without a schema yet has
@@ -808,9 +814,8 @@ snapshot_pg() {
 		echo "make up: $dir is writable by other users, so no dump was taken and $left; chmod 700 $dir" >&2
 		exit 1
 	fi
-	tmp=$(mktemp "$dir/.dump.XXXXXX")
+	tmp=$(new_tmp "$dir")
 	cleanup_tmp=$tmp
-	chmod 600 "$tmp"
 	if ! dump_pg "$tmp"; then
 		echo "make up: could not dump the database; $left" >&2
 		exit 1
@@ -1185,21 +1190,39 @@ stop_colors() {
 	compose stop -t 20 cardout-blue cardout-green >/dev/null 2>&1 || stop_failed=1
 }
 
+# publish gives the finished file $1 the name $2 unless something has it: a hard link neither
+# replaces a file nor follows a symlink. Some network shares have no hard links; there mv -n
+# leaves $1 where it is when the name is taken.
+publish() {
+	if ln -n -- "$1" "$2" 2>/dev/null; then
+		rm -f -- "$1"
+		return 0
+	fi
+	if [ -e "$2" ] || [ -L "$2" ]; then
+		return 1
+	fi
+	mv -n -- "$1" "$2" && [ ! -e "$1" ]
+}
+
 cmd_backup() {
-	local file=$1
+	local file=$1 dir
 	if [ -z "$file" ]; then
 		echo "make backup: set FILE=cardout-backup.db" >&2
 		exit 1
 	fi
 	require_own_db backup
-	if [ -e "$file" ]; then
+	if [ -e "$file" ] || [ -L "$file" ]; then
 		echo "make backup: $file already exists" >&2
 		exit 1
 	fi
+	dir=$(dirname -- "$file")
+	if ! dir_private "$dir"; then
+		echo "make backup: $dir is writable by other users, so no backup was written there; chmod go-w it, or name a FILE in another directory" >&2
+		exit 1
+	fi
 	local tmp
-	tmp=$(mktemp "${file}.XXXXXX")
+	tmp=$(new_tmp "$dir")
 	cleanup_tmp=$tmp
-	chmod 600 "$tmp"
 	local active
 	if [ "$(db_driver)" = "postgres" ]; then
 		if ! dump_pg "$tmp"; then
@@ -1211,9 +1234,11 @@ cmd_backup() {
 	else
 		compose run --rm --no-deps --pull never -T cardout-blue backup --file - >"$tmp"
 	fi
-	mv "$tmp" "$file"
+	if ! publish "$tmp" "$file"; then
+		echo "make backup: $file was created meanwhile or cannot be written; it was left as it is" >&2
+		exit 1
+	fi
 	cleanup_tmp=""
-	chmod 600 "$file"
 	echo "backed up $file" >&2
 }
 
