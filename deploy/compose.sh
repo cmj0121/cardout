@@ -471,6 +471,31 @@ MSG
 	fi
 }
 
+# check_admins stops make up before anything is built or started when service mode would
+# review each new repository with no one to approve it: CARDOUT_REPO_REVIEW is on there unless
+# it is 0, and CARDOUT_ADMINS, a comma-separated list, names no login. The server refuses to
+# start on that, but only once it is built; a CARDOUT_REPO_REVIEW that is neither 1 nor 0 is
+# left for it to refuse.
+check_admins() {
+	if ! service_mode; then
+		return 0
+	fi
+	case "$(compose_value CARDOUT_REPO_REVIEW)" in
+	"" | 1) ;;
+	*) return 0 ;;
+	esac
+	local admins
+	admins=$(compose_value CARDOUT_ADMINS)
+	if [ -n "${admins//[,[:space:]]/}" ]; then
+		return 0
+	fi
+	cat >&2 <<'MSG'
+make up: repository review is on but CARDOUT_ADMINS is empty: no one could approve a repository, so nothing was started.
+make up: set CARDOUT_ADMINS=<login> or CARDOUT_REPO_REVIEW=0 in .env.
+MSG
+	exit 1
+}
+
 # host_dir prints the host directory the setting $1 names, or the default $2, and creates
 # it for this user alone when it is missing.
 host_dir() {
@@ -862,6 +887,7 @@ write_record() {
 cmd_up() {
 	check_pg_password
 	check_pg_role
+	check_admins
 	ready_wait=$(ready_tries up) || exit 1
 	check_cpus
 	warn_modes

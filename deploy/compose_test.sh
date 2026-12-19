@@ -1363,6 +1363,65 @@ app_password_refused
 setup pg-role-sqlite
 run_up CARDOUT_MODE=service CARDOUT_ADMINS=octocat "$super_dsn" || fail "exit $?: $(cat "$FAKE/out")"
 
+# Service mode reviews each new repository unless CARDOUT_REPO_REVIEW=0, and the server refuses
+# to start on that with no CardOut admin: make up stops before the build.
+admins_refused() {
+	grep -q "repository review is on but CARDOUT_ADMINS is empty" "$FAKE/out" ||
+		fail "refusal does not say why: $(cat "$FAKE/out")"
+	grep -q "set CARDOUT_ADMINS=<login> or CARDOUT_REPO_REVIEW=0" "$FAKE/out" ||
+		fail "refusal does not say what to set: $(cat "$FAKE/out")"
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	return 0
+}
+
+setup admins-unset
+run_up CARDOUT_MODE=service && fail "make up started a review no one could approve"
+admins_refused
+
+setup admins-review-on
+run_up CARDOUT_MODE=service CARDOUT_REPO_REVIEW=1 && fail "make up started with CARDOUT_REPO_REVIEW=1 and no admin"
+admins_refused
+
+setup admins-blank
+run_up CARDOUT_MODE=service "CARDOUT_ADMINS= , ," && fail "make up took a list of no login for an admin"
+admins_refused
+
+setup admins-env-file
+printf 'CARDOUT_MODE=service\nCARDOUT_REPO_REVIEW=1\n' >"$repo/.env"
+run_up && fail "make up started on .env with no admin"
+admins_refused
+
+setup admins-env-file-comment
+printf 'CARDOUT_MODE=service # production\n' >"$repo/.env"
+run_up && fail "make up read the comment after CARDOUT_MODE as part of the mode"
+admins_refused
+
+setup admins-empty-env
+printf 'CARDOUT_ADMINS=octocat\n' >"$repo/.env"
+run_up CARDOUT_MODE=service CARDOUT_ADMINS= && fail "make up read .env past an empty CARDOUT_ADMINS"
+admins_refused
+
+setup admins-set
+run_up CARDOUT_MODE=service "CARDOUT_ADMINS= octocat, hubot" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue is not running"
+
+setup admins-set-env-file
+printf 'CARDOUT_MODE=service\nCARDOUT_ADMINS="octocat"\n' >"$repo/.env"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+
+setup admins-review-off
+run_up CARDOUT_MODE=service CARDOUT_REPO_REVIEW=0 || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue is not running"
+
+# Outside service mode the review is off whatever is set.
+setup admins-standalone
+run_up CARDOUT_REPO_REVIEW=1 || fail "exit $?: $(cat "$FAKE/out")"
+
+# The server names a value that is neither 1 nor 0 when it starts.
+setup admins-review-invalid
+run_up CARDOUT_MODE=service CARDOUT_REPO_REVIEW=yes || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "CARDOUT_ADMINS" "$FAKE/out" && fail "blamed CARDOUT_ADMINS for an invalid CARDOUT_REPO_REVIEW"
+
 setup sqlite-no-warning
 run_up || fail "exit $?"
 grep -q "POSTGRES_PASSWORD" "$FAKE/out" && fail "warned without the pg profile"
