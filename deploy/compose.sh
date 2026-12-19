@@ -266,6 +266,24 @@ host_dir() {
 	printf '%s' "$dir"
 }
 
+# build_version and build_commit name the build: the git description and the short commit,
+# each marked -dirty on uncommitted changes, or dev where git cannot tell.
+build_version() {
+	git describe --tags --always --dirty 2>/dev/null || echo dev
+}
+
+build_commit() {
+	local commit
+	if ! commit=$(git rev-parse --short HEAD 2>/dev/null); then
+		printf dev
+		return 0
+	fi
+	if ! git diff --quiet HEAD -- 2>/dev/null; then
+		commit+=-dirty
+	fi
+	printf '%s' "$commit"
+}
+
 # require_sqlite stops a backup or restore of PostgreSQL, which pg_dump and pg_restore cover.
 require_sqlite() {
 	if [ "$(db_driver)" != "sqlite" ]; then
@@ -504,10 +522,64 @@ snapshot_db() {
 	fi
 }
 
+# record_value prints the value of key $1 in the rollback record $2, or nothing.
+record_value() {
+	if [ -f "$2" ]; then
+		sed -n "s/^$1=//p" "$2" | tail -n 1
+	fi
+}
+
+# write_record notes the image now serving and its schema version for make rollback, and the
+# image and schema it replaced. A rebuild under the same tag keeps the previous pair, so a
+# rollback never points at the build it would leave. Only the current and the previous
+# image keep their tag. The new version already serves when this runs, so a record that
+# cannot be written is a warning, and the stale one is removed.
+write_record() {
+	local image=$1 dir file schema current previous_image previous_schema stale="" tmp
+	if ! dir=$(host_dir CARDOUT_STATE_DIR ./cardout-data/deploy 2>/dev/null); then
+		echo "make up: warning: could not create the state directory, so no rollback record was written" >&2
+		return 0
+	fi
+	file=$dir/rollback
+	if ! schema=$(schema_version); then
+		rm -f "$file" 2>/dev/null || true
+		echo "make up: warning: could not read the schema version, so no rollback record was written" >&2
+		return 0
+	fi
+	current=$(record_value current_image "$file")
+	previous_image=$(record_value previous_image "$file")
+	previous_schema=$(record_value previous_schema "$file")
+	if [ -n "$current" ] && [ "$current" != "$image" ]; then
+		stale=$previous_image
+		previous_image=$current
+		previous_schema=$(record_value current_schema "$file")
+	fi
+	if ! tmp=$(mktemp "$file.XXXXXX" 2>/dev/null); then
+		rm -f "$file" 2>/dev/null || true
+		echo "make up: warning: could not write to $dir, so no rollback record was written" >&2
+		return 0
+	fi
+	cleanup_tmp=$tmp
+	chmod 600 "$tmp"
+	printf '%s\n' "current_image=$image" "current_schema=$schema" \
+		"previous_image=$previous_image" "previous_schema=$previous_schema" \
+		"written=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$tmp"
+	mv "$tmp" "$file"
+	cleanup_tmp=""
+	if [ -n "$stale" ] && [ "$stale" != "$image" ] && [ "$stale" != "$previous_image" ]; then
+		docker rmi "$stale" >/dev/null 2>&1 || true
+	fi
+}
+
 cmd_up() {
 	check_pg_password
-	echo "make up: building cardout:local" >&2
-	docker build -t cardout:local -f deploy/Dockerfile .
+	local version commit image
+	version=$(build_version)
+	commit=$(build_commit)
+	image=cardout:$commit
+	echo "make up: building cardout:local, also tagged $image" >&2
+	docker build --build-arg "VERSION=$version" --build-arg "COMMIT=$commit" \
+		-t cardout:local -t "$image" -f deploy/Dockerfile .
 	snapshot_db
 	local blue=0 green=0
 	if running_service cardout-blue; then
@@ -537,6 +609,7 @@ cmd_up() {
 	else
 		switch_to cardout-green cardout-blue
 	fi
+	write_record "$image"
 	echo "CardOut is ready at $(public_url)"
 }
 

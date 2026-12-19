@@ -13,10 +13,11 @@ cat >"$work/stub/docker" <<'EOF'
 #!/bin/bash
 # Fake docker. State lives in $FAKE: running/<svc>, exists/<svc>,
 # health-fail/<svc>, never-ready/<svc>, interrupt-ready/<svc>, interrupt-stop/<svc>, interrupt-run,
-# interrupt-export, start-fail, stop-fail, snapshot-fail, dump-fail, dump-empty; every call is appended to $FAKE/log.
+# interrupt-export, start-fail, stop-fail, snapshot-fail, dump-fail, dump-empty, rmi-fail; every call is appended to $FAKE/log.
 # The schema: schema holds its version, migrates/<svc> the version <svc> migrates it to when it
 # starts, binary/<svc> the only version <svc> is ready on; version-fail and down-fail fail
-# migrate version and migrate down-to.
+# migrate version and migrate down-to, and version-fail-after holds how many migrate version
+# calls succeed before the rest fail.
 set -u
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
 # interrupt sends TERM to compose.sh, past the command substitution that may run docker.
@@ -42,6 +43,10 @@ ready() {
 case "$1" in
 build) exit 0 ;;
 update) exit 0 ;;
+rmi)
+	[ -e "$FAKE/rmi-fail" ] && exit 1
+	exit 0
+	;;
 start)
 	[ -e "$FAKE/start-fail" ] && exit 1
 	touch "$FAKE/running/${2#id-}"
@@ -119,6 +124,8 @@ run)
 	*" snapshot "*) [ -e "$FAKE/snapshot-fail" ] && exit 1 ;;
 	*" migrate version"*)
 		[ -e "$FAKE/version-fail" ] && exit 1
+		[ -e "$FAKE/version-fail-after" ] &&
+			[ "$(grep -c ' migrate version' "$FAKE/log")" -gt "$(cat "$FAKE/version-fail-after")" ] && exit 1
 		cat "$FAKE/schema"
 		;;
 	*" migrate down-to "*)
@@ -145,6 +152,20 @@ for svc in cardout-blue cardout-green; do
 done
 exit 7
 EOF
+cat >"$work/stub/git" <<'EOF'
+#!/bin/bash
+# Fake git: the commit is $FAKE/commit, the tree is dirty when $FAKE/dirty exists, and
+# $FAKE/no-git stands for a checkout git cannot read.
+[ -e "$FAKE/no-git" ] && exit 128
+dirty=""
+[ -e "$FAKE/dirty" ] && dirty=-dirty
+case "$*" in
+"describe --tags --always --dirty") echo "v1.2.3-4-g$(cat "$FAKE/commit")$dirty" ;;
+"rev-parse --short HEAD") cat "$FAKE/commit" ;;
+"diff --quiet HEAD --") [ -z "$dirty" ] ;;
+*) exit 1 ;;
+esac
+EOF
 printf '#!/bin/sh\nexit 0\n' >"$work/stub/sleep"
 chmod +x "$work/stub/"*
 
@@ -164,6 +185,7 @@ setup() {
 		"$FAKE/health-fail" "$FAKE/never-ready" "$FAKE/interrupt-ready" "$FAKE/interrupt-stop" \
 		"$FAKE/migrates" "$FAKE/binary"
 	echo 5 >"$FAKE/schema"
+	echo abc1234 >"$FAKE/commit"
 	cp "$src/compose.sh" "$repo/deploy/compose.sh"
 	echo ":8080 {}" >"$repo/deploy/caddy/Caddyfile"
 	: >"$FAKE/log"
@@ -303,6 +325,7 @@ running cardout-blue || fail "cardout-blue was stopped"
 logged "stop" && fail "something was stopped: $(cat "$FAKE/log")"
 logged " up -d" && fail "something was started: $(cat "$FAKE/log")"
 [ -z "$(ls -A "$repo/cardout-data/snapshots")" ] || fail "a failed dump left: $(ls -A "$repo/cardout-data/snapshots")"
+[ -e "$repo/cardout-data/deploy/rollback" ] && fail "a rollback record was written"
 
 setup dump-first-start
 run_up "${pg_env[@]}" || fail "exit $?: $(cat "$FAKE/out")"
@@ -338,6 +361,108 @@ setup dump-keyword-dsn postgres proxy cardout-blue
 run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
 	"CARDOUT_DB_DSN=host=postgres user=cardout password=s3cret-pass dbname=cardout" || fail "exit $?: $(cat "$FAKE/out")"
 logged "$dump_call" || fail "no dump for a keyword DSN on the compose database: $(cat "$FAKE/out")"
+
+# The build carries its version and commit and is tagged by commit beside cardout:local.
+setup build-tags
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+logged "docker build --build-arg VERSION=v1.2.3-4-gabc1234 --build-arg COMMIT=abc1234 -t cardout:local -t cardout:abc1234 -f deploy/Dockerfile \. " ||
+	fail "build not versioned: $(grep 'docker build' "$FAKE/log")"
+
+setup build-dirty
+touch "$FAKE/dirty"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+logged "build --build-arg VERSION=v1.2.3-4-gabc1234-dirty --build-arg COMMIT=abc1234-dirty -t cardout:local -t cardout:abc1234-dirty " ||
+	fail "dirty build not marked: $(grep 'docker build' "$FAKE/log")"
+
+setup build-no-git
+touch "$FAKE/no-git"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+logged "build --build-arg VERSION=dev --build-arg COMMIT=dev -t cardout:local -t cardout:dev " ||
+	fail "build without git: $(grep 'docker build' "$FAKE/log")"
+
+# The rollback record names the serving image and the one it replaced; a rebuild of the same
+# commit keeps the previous pair, and only the current and previous images keep their tag.
+record_is() {
+	local got
+	got=$(grep -v '^written=' "$record" | tr '\n' ' ')
+	[ "$got" = "$1 " ] || fail "record is: $got"
+}
+
+setup record
+record="$repo/cardout-data/deploy/rollback"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+record_is "current_image=cardout:abc1234 current_schema=5 previous_image= previous_schema="
+grep -qE '^written=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$record" || fail "no UTC time: $(cat "$record")"
+[ "$(mode "$record")" = "-rw-------" ] || fail "record mode: $(mode "$record")"
+[ "$(ls -A "$repo/cardout-data/deploy")" = "rollback" ] || fail "state directory holds: $(ls -A "$repo/cardout-data/deploy")"
+echo bbb2222 >"$FAKE/commit"
+echo 6 >"$FAKE/migrates/cardout-green"
+run_up || fail "second: exit $?: $(cat "$FAKE/out")"
+record_is "current_image=cardout:bbb2222 current_schema=6 previous_image=cardout:abc1234 previous_schema=5"
+logged "docker rmi" && fail "the previous image lost its tag: $(grep rmi "$FAKE/log")"
+touch "$FAKE/dirty"
+run_up || fail "dirty: exit $?: $(cat "$FAKE/out")"
+record_is "current_image=cardout:bbb2222-dirty current_schema=6 previous_image=cardout:bbb2222 previous_schema=6"
+logged "docker rmi cardout:abc1234 " || fail "the image before the previous one kept its tag"
+echo 7 >"$FAKE/migrates/cardout-green"
+run_up || fail "dirty again: exit $?: $(cat "$FAKE/out")"
+record_is "current_image=cardout:bbb2222-dirty current_schema=7 previous_image=cardout:bbb2222 previous_schema=6"
+[ "$(grep -c 'docker rmi' "$FAKE/log")" = 1 ] || fail "a rebuild of the same tag removed an image: $(grep rmi "$FAKE/log")"
+
+# Going back to the previous commit swaps the pair and removes neither image; a failing
+# docker rmi does not fail make up.
+setup record-swap proxy cardout-blue
+record="$FAKE/state/rollback"
+touch "$FAKE/rmi-fail"
+for commit in aaa1111 bbb2222 aaa1111; do
+	echo "$commit" >"$FAKE/commit"
+	run_up CARDOUT_STATE_DIR="$FAKE/state" || fail "$commit: exit $?: $(cat "$FAKE/out")"
+done
+record_is "current_image=cardout:aaa1111 current_schema=5 previous_image=cardout:bbb2222 previous_schema=5"
+logged "docker rmi" && fail "an image still in the record lost its tag: $(grep rmi "$FAKE/log")"
+echo ccc3333 >"$FAKE/commit"
+run_up CARDOUT_STATE_DIR="$FAKE/state" || fail "a failing docker rmi failed make up: $(cat "$FAKE/out")"
+logged "docker rmi cardout:bbb2222 " || fail "the oldest image kept its tag"
+
+# Once the new version serves, a record that cannot be written is a warning, not a failure,
+# and the record of the version before is not left to mislead make rollback.
+setup record-version-fails proxy cardout-blue
+record="$repo/cardout-data/deploy/rollback"
+mkdir -p "$repo/cardout-data/deploy"
+echo "current_image=cardout:old0000" >"$record"
+echo 1 >"$FAKE/version-fail-after"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-green || fail "the switch did not happen"
+grep -q "warning: could not read the schema version, so no rollback record was written" "$FAKE/out" ||
+	fail "no warning: $(cat "$FAKE/out")"
+[ -e "$record" ] && fail "a stale rollback record was kept"
+grep -q "CardOut is ready at" "$FAKE/out" || fail "not reported ready: $(cat "$FAKE/out")"
+
+setup record-state-dir-fails proxy cardout-blue
+echo file >"$FAKE/not-a-dir"
+run_up CARDOUT_STATE_DIR="$FAKE/not-a-dir/state" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-green || fail "the switch did not happen"
+grep -q "warning: could not create the state directory, so no rollback record was written" "$FAKE/out" ||
+	fail "no warning: $(cat "$FAKE/out")"
+grep -q "CardOut is ready at" "$FAKE/out" || fail "not reported ready: $(cat "$FAKE/out")"
+
+if [ "$(id -u)" -ne 0 ]; then
+	setup record-state-dir-read-only proxy cardout-blue
+	mkdir -p "$FAKE/state"
+	echo "current_image=cardout:old0000" >"$FAKE/state/rollback"
+	chmod 500 "$FAKE/state"
+	run_up CARDOUT_STATE_DIR="$FAKE/state" || fail "exit $?: $(cat "$FAKE/out")"
+	chmod 700 "$FAKE/state"
+	running cardout-green || fail "the switch did not happen"
+	grep -q "warning: could not write to $FAKE/state, so no rollback record was written" "$FAKE/out" ||
+		fail "no warning: $(cat "$FAKE/out")"
+fi
+
+setup record-failed-switch proxy cardout-blue
+record="$repo/cardout-data/deploy/rollback"
+touch "$FAKE/never-ready/cardout-green"
+run_up && fail "make up succeeded"
+[ -e "$record" ] && fail "a failed switch wrote a rollback record"
 
 setup host-port
 run_up CARDOUT_HOST_PORT=18080 || fail "exit $?"
