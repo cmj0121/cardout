@@ -206,7 +206,7 @@ setup() {
 		"$FAKE/migrates" "$FAKE/binary"
 	echo 5 >"$FAKE/schema"
 	echo abc1234 >"$FAKE/commit"
-	cp "$src/compose.sh" "$repo/deploy/compose.sh"
+	cp "$src/compose.sh" "$src/lib.sh" "$repo/deploy/"
 	echo ":8080 {}" >"$repo/deploy/caddy/Caddyfile"
 	: >"$FAKE/log"
 	local svc

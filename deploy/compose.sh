@@ -6,6 +6,7 @@
 set -euo pipefail
 
 cd "$(cd "$(dirname "$0")" && pwd)/.."
+. deploy/lib.sh
 
 # dc is docker compose on deploy/compose.yaml with the repository root as its project
 # directory, so .env, the project name and the volumes are the root's; the root's
@@ -27,60 +28,6 @@ if ! command -v curl >/dev/null 2>&1; then
 	echo "make: curl is required" >&2
 	exit 1
 fi
-
-# env_file_value prints the setting $1 from the environment or, when it is unset or empty
-# there, from .env, read as compose reads it: blanks around an unquoted value are dropped
-# with a comment that follows a blank, and a quoted value ends at its closing quote.
-env_file_value() {
-	local key=$1
-	local val=${!key-}
-	if [ -n "$val" ]; then
-		printf '%s' "$val"
-		return
-	fi
-	if [ ! -f .env ]; then
-		return
-	fi
-	local line
-	line=$(grep -E "^${key}=" .env | tail -n 1 || true)
-	line=${line#"${key}="}
-	line=${line#"${line%%[![:blank:]]*}"}
-	case "$line" in
-	\"*\"*)
-		line=${line#\"}
-		line=${line%%\"*}
-		;;
-	\'*\'*)
-		line=${line#\'}
-		line=${line%%\'*}
-		;;
-	*)
-		line=${line%% #*}
-		line=${line%"${line##*[![:space:]]}"}
-		;;
-	esac
-	printf '%s' "$line"
-}
-
-# compose_value prints the setting $1 as compose resolves it: an environment variable set to
-# nothing is final, and .env is not read then.
-compose_value() {
-	local key=$1
-	if [ "${!key+x}" ]; then
-		printf '%s' "${!key}"
-		return
-	fi
-	env_file_value "$key"
-}
-
-db_driver() {
-	local driver
-	driver=$(compose_value CARDOUT_DB_DRIVER)
-	if [ -z "$driver" ]; then
-		driver=sqlite
-	fi
-	printf '%s' "$driver"
-}
 
 host_port() {
 	local port
@@ -510,15 +457,6 @@ host_dir() {
 	printf '%s' "$dir"
 }
 
-# dir_private passes when the directory $1 is not writable by its group or others, who could
-# otherwise plant or replace the files make up and make rollback trust in it.
-dir_private() {
-	case "$(ls -ldL "$1" 2>/dev/null)" in
-	?????w* | ????????w*) return 1 ;;
-	esac
-	return 0
-}
-
 # valid_image passes when $1 is a tag make up builds: cardout:<commit>, cardout:<commit>-dirty
 # or cardout:dev. Nothing else read from the rollback record reaches a docker command.
 valid_image() {
@@ -768,12 +706,7 @@ snapshot_pg() {
 		return 0
 	fi
 	local keep schema dir tmp file
-	keep=$(snapshot_keep)
-	case "$keep" in
-	*[!0-9]*) keep=0 ;;
-	*) keep=$((10#$keep)) ;;
-	esac
-	if [ "$keep" -lt 1 ]; then
+	if ! keep=$(keep_count "$(snapshot_keep)"); then
 		echo "make up: CARDOUT_SNAPSHOT_KEEP must be a whole number of 1 or more; $left" >&2
 		exit 1
 	fi
