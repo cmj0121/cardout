@@ -2222,6 +2222,9 @@ run_init CARDOUT_APP_DB_PASSWORD= && fail "the init script passed on an empty pa
 grep -qx 'secrets/' "$root/.dockerignore" || { case_name=dockerignore; fail "secrets/ is in the build context"; }
 grep -qx 'compose.override.yaml' "$root/.dockerignore" ||
 	{ case_name=dockerignore; fail "compose.override.yaml is in the build context"; }
+for pattern in 'cardout-data/' '**/*.dump' '**/.cardout-tmp.*'; do
+	grep -qxF "$pattern" "$root/.dockerignore" || { case_name=dockerignore; fail "$pattern is in the build context"; }
+done
 
 # Every CARDOUT_* variable the binary reads must reach the container: the names are the string
 # literals of cmd/cardout, the keys those of x-cardout's environment in compose.yaml.
