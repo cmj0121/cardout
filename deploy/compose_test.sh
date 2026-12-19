@@ -226,6 +226,11 @@ run_cmd() {
 		bash "$repo/deploy/compose.sh" "$@" >"$FAKE/out" 2>&1
 }
 
+# run_env runs a command with the stubs and the settings given before it: run_env A=b bash ...
+run_env() {
+	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "$@" >"$FAKE/out" 2>&1
+}
+
 running() { [ -e "$FAKE/running/$1" ]; }
 logged() { grep -q -- "$1" "$FAKE/log"; }
 # before passes when the first log line matching $1 comes before the first matching $2.
@@ -1491,6 +1496,37 @@ mkdir -p "$FAKE/backup"
 env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" CARDOUT_DB_DRIVER=postgres \
 	bash "$repo/deploy/compose.sh" backup "$FAKE/backup/cardout.db" >"$FAKE/out" 2>&1 && fail "backup ran on postgres"
 grep -q "pg_dump" "$FAKE/out" || fail "no pg_dump hint: $(cat "$FAKE/out")"
+
+# make up dumps only the database cardout before an upgrade, so a DSN on another one stops it.
+# Without a name the server takes the user's.
+name_case=0
+while read -r want dsn; do
+	name_case=$((name_case + 1))
+	setup "db-name-$name_case" postgres proxy
+	rc=0
+	run_env "${pg_env[@]}" CARDOUT_DB_DSN="$dsn" bash "$repo/deploy/compose.sh" up || rc=$?
+	if [ "$want" = cardout ]; then
+		[ "$rc" -eq 0 ] || fail "$dsn refused: $(cat "$FAKE/out")"
+		continue
+	fi
+	[ "$rc" -ne 0 ] || fail "$dsn accepted"
+	grep -qF "make up: CARDOUT_DB_DSN connects to the database \"$want\"" "$FAKE/out" || fail "$dsn: $(cat "$FAKE/out")"
+	grep -qF "name cardout in CARDOUT_DB_DSN" "$FAKE/out" || fail "no way out named: $(cat "$FAKE/out")"
+	grep -q "s3cret" "$FAKE/out" && fail "the DSN's password was printed"
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+done <<'DSNS'
+board postgres://cardout_app:s3cret@postgres:5432/board
+board postgres://cardout_app:s3cret@postgres:5432/board?sslmode=disable
+board postgres://cardout_app:s3cret@postgres/cardout?sslmode=disable&dbname=board
+board host=postgres user=cardout_app password=s3cret dbname=board
+board host=postgres user=cardout dbname = 'board' password=s3cret
+cardout_app postgres://cardout_app:s3cret@postgres:5432
+cardout_app postgres://cardout_app:s3cret@postgres:5432/?sslmode=disable
+cardout_app host=postgres user=cardout_app password=s3cret
+cardout postgres://cardout:s3cret@postgres:5432
+cardout postgres://cardout_app:s3cret@postgres:5432/cardout?application_name=a/b
+cardout host=postgres user=cardout_app password=s3cret dbname='cardout' sslmode=disable
+DSNS
 
 setup restore proxy cardout-blue
 run_cmd restore "$board" || fail "exit $?: $(cat "$FAKE/out")"

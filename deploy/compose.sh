@@ -380,6 +380,55 @@ db_user() {
 	printf '%s' "$user"
 }
 
+# db_name prints the database CARDOUT_DB_DSN connects to, from a URL or a keyword/value string.
+# Without one the server takes the database named like the user, as PostgreSQL does.
+db_name() {
+	local dsn name="" query
+	dsn=$(compose_value CARDOUT_DB_DSN)
+	case "$dsn" in
+	*://*)
+		dsn=${dsn#*://}
+		case "${dsn%%\?*}" in
+		*/*)
+			name=${dsn%%\?*}
+			name=${name#*/}
+			;;
+		esac
+		case "$dsn" in
+		*\?*)
+			query=$(printf '%s\n' "${dsn#*\?}" | tr '&' '\n' | sed -nE 's/^(dbname|database)=//p' | tail -n 1)
+			name=${query:-$name}
+			;;
+		esac
+		;;
+	*)
+		name=$(printf '%s\n' "$dsn" | sed -E 's/[[:space:]]*=[[:space:]]*/=/g' | tr '[:space:]' '\n' |
+			sed -nE 's/^(dbname|database)=//p' | tail -n 1)
+		name=${name#[\'\"]}
+		name=${name%[\'\"]}
+		;;
+	esac
+	if [ -z "$name" ]; then
+		name=$(db_user)
+	fi
+	printf '%s' "$name"
+}
+
+# check_db_name stops make $1 when CardOut runs on another database of the compose PostgreSQL
+# than cardout, the one these scripts dump and restore: they would work on the wrong one. $2 is
+# what the operator can do instead, with %s for the database's name.
+check_db_name() {
+	local name
+	name=$(db_name)
+	if [ "$name" = "cardout" ]; then
+		return 0
+	fi
+	echo "make $1: CARDOUT_DB_DSN connects to the database \"$name\", and only cardout is dumped and restored here; nothing was changed" >&2
+	# shellcheck disable=SC2059
+	printf "make $1: $2\n" "$(printf '%q' "$name")" >&2
+	exit 1
+}
+
 # service_mode passes when the colors run in service mode, which compose.yaml takes from
 # CARDOUT_MODE.
 service_mode() {
@@ -415,6 +464,14 @@ make up: connect as cardout_app instead: use cardout_app and the password in CAR
 make up: CARDOUT_ALLOW_RLS_BYPASS=1 starts on the superuser anyway.
 MSG
 		exit 1
+	fi
+}
+
+# check_pg_name stops make up before anything is built or started when its pre-upgrade dump
+# would be of another database than the one CardOut runs on.
+check_pg_name() {
+	if [ "$(db_driver)" = "postgres" ] && [ "$(db_host)" = "postgres" ]; then
+		check_db_name up "name cardout in CARDOUT_DB_DSN; data already in %s must be moved there first with pg_dump and pg_restore"
 	fi
 }
 
@@ -820,6 +877,7 @@ write_record() {
 cmd_up() {
 	check_pg_password
 	check_pg_role
+	check_pg_name
 	check_admins
 	ready_wait=$(ready_tries up) || exit 1
 	check_cpus
