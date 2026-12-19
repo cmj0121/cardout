@@ -472,6 +472,59 @@ setup public-url
 run_up CARDOUT_HOST_PORT=18080 CARDOUT_PUBLIC_URL=https://cards.example.com || fail "exit $?"
 grep -q "ready at https://cards.example.com$" "$FAKE/out" || fail "wrong URL: $(tail -1 "$FAKE/out")"
 
+# Published on loopback by default, a public URL on another host is unreachable until
+# CARDOUT_HOST_BIND says where to publish: make up says so, and only then.
+bind_warning="make up: warning: published on 127.0.0.1 only; set CARDOUT_HOST_BIND to the address your proxy or clients reach"
+setup bind-warning
+run_up CARDOUT_PUBLIC_URL=https://cards.example.com || fail "exit $?: $(cat "$FAKE/out")"
+grep -qxF "$bind_warning" "$FAKE/out" || fail "no bind warning: $(cat "$FAKE/out")"
+grep -q "ready at https://cards.example.com$" "$FAKE/out" || fail "wrong URL: $(tail -1 "$FAKE/out")"
+
+setup bind-warning-env-file
+echo 'CARDOUT_PUBLIC_URL="https://user@cards.example.com:8443/board"' >"$repo/.env"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+grep -qxF "$bind_warning" "$FAKE/out" || fail "no bind warning from .env: $(cat "$FAKE/out")"
+
+setup bind-warning-lookalike
+run_up CARDOUT_PUBLIC_URL=http://127.example.com || fail "exit $?: $(cat "$FAKE/out")"
+grep -qxF "$bind_warning" "$FAKE/out" || fail "a name starting with 127. read as loopback: $(cat "$FAKE/out")"
+
+setup bind-warning-bound
+run_up CARDOUT_PUBLIC_URL=https://cards.example.com CARDOUT_HOST_BIND=0.0.0.0 || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "CARDOUT_HOST_BIND" "$FAKE/out" && fail "bind warning with the bind set: $(cat "$FAKE/out")"
+
+setup bind-warning-bound-env-file
+printf '%s\n' CARDOUT_PUBLIC_URL=https://cards.example.com CARDOUT_HOST_BIND=192.0.2.10 >"$repo/.env"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "CARDOUT_HOST_BIND" "$FAKE/out" && fail "bind warning with the bind set in .env: $(cat "$FAKE/out")"
+logged "curl http://192.0.2.10:8080/readyz" || fail "readiness not probed on the .env address"
+
+setup bind-warning-empty-env-file
+printf '%s\n' CARDOUT_PUBLIC_URL=https://cards.example.com CARDOUT_HOST_BIND= >"$repo/.env"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+grep -qxF "$bind_warning" "$FAKE/out" || fail "no bind warning for an empty bind in .env: $(cat "$FAKE/out")"
+
+# An empty variable in the environment wins over .env, as it does for compose: loopback.
+setup bind-warning-empty-env
+printf '%s\n' CARDOUT_PUBLIC_URL=https://cards.example.com CARDOUT_HOST_BIND=192.0.2.10 >"$repo/.env"
+run_up CARDOUT_HOST_BIND= || fail "exit $?: $(cat "$FAKE/out")"
+grep -qxF "$bind_warning" "$FAKE/out" || fail "no bind warning for an empty bind over .env: $(cat "$FAKE/out")"
+logged "curl http://127.0.0.1:8080/readyz" || fail "readiness not probed on loopback: $(cat "$FAKE/log")"
+logged "curl http://192.0.2.10" && fail "readiness probed on the .env address compose does not use"
+
+setup bind-warning-unset-url
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "CARDOUT_HOST_BIND" "$FAKE/out" && fail "bind warning without a public URL: $(cat "$FAKE/out")"
+
+n=0
+for url in http://localhost:8080 http://LOCALHOST http://board.localhost:8080/x http://127.0.0.1:8080 \
+	http://127.8.9.10 "http://[::1]:8080" "http://user@[::1]/"; do
+	n=$((n + 1))
+	setup "bind-warning-loopback-$n"
+	run_up CARDOUT_PUBLIC_URL="$url" || fail "exit $?: $(cat "$FAKE/out")"
+	grep -q "CARDOUT_HOST_BIND" "$FAKE/out" && fail "bind warning for the loopback $url: $(cat "$FAKE/out")"
+done
+
 setup switch proxy cardout-blue
 run_up || fail "exit $?: $(cat "$FAKE/out")"
 running cardout-green || fail "cardout-green is not running"
@@ -790,13 +843,13 @@ proxy_ports() { python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdi
 if docker compose version >/dev/null 2>&1; then
 	case_name=bind-unset
 	got=$(compose_config | proxy_ports) || fail "compose config failed"
-	[ "$got" = '[{"mode": "ingress", "target": 8080, "published": "8080", "protocol": "tcp"}]' ] ||
-		fail "default publish changed: $got"
+	[ "$got" = '[{"mode": "ingress", "host_ip": "127.0.0.1", "target": 8080, "published": "8080", "protocol": "tcp"}]' ] ||
+		fail "not published on loopback by default: $got"
 
 	case_name=bind-set
-	got=$(compose_config CARDOUT_HOST_BIND=127.0.0.1 CARDOUT_HOST_PORT=18080 | proxy_ports) ||
+	got=$(compose_config CARDOUT_HOST_BIND=0.0.0.0 CARDOUT_HOST_PORT=18080 | proxy_ports) ||
 		fail "compose config failed"
-	[ "$got" = '[{"mode": "ingress", "host_ip": "127.0.0.1", "target": 8080, "published": "18080", "protocol": "tcp"}]' ] ||
+	[ "$got" = '[{"mode": "ingress", "host_ip": "0.0.0.0", "target": 8080, "published": "18080", "protocol": "tcp"}]' ] ||
 		fail "bind not applied: $got"
 
 	# Every service is capped in memory, CPU and processes; the colors and postgres from .env.

@@ -83,11 +83,52 @@ public_url() {
 	printf '%s' "$url"
 }
 
+# host_bind is the address compose publishes on, or nothing for its loopback default. An
+# environment variable set to nothing is final, as it is for compose: .env is not read then.
+host_bind() {
+	if [ "${CARDOUT_HOST_BIND+x}" ]; then
+		printf '%s' "$CARDOUT_HOST_BIND"
+		return
+	fi
+	env_file_value CARDOUT_HOST_BIND
+}
+
+# public_loopback passes when the public URL's host is this host's loopback: localhost, a
+# name under .localhost, 127.0.0.0/8 or ::1.
+public_loopback() {
+	local host
+	host=$(public_url | tr '[:upper:]' '[:lower:]')
+	host=${host#*://}
+	host=${host%%[/?#]*}
+	host=${host##*@}
+	case "$host" in
+	\[*)
+		host=${host#\[}
+		host=${host%%\]*}
+		;;
+	*) host=${host%%:*} ;;
+	esac
+	case "$host" in
+	localhost | *.localhost | ::1) return 0 ;;
+	127.*[!0-9.]*) return 1 ;;
+	127.*) return 0 ;;
+	esac
+	return 1
+}
+
+# warn_bind says when the public URL is on another host while compose publishes on loopback
+# only: make up would report ready, and nothing outside this host could reach it.
+warn_bind() {
+	if [ -z "$(host_bind)" ] && ! public_loopback; then
+		echo "make up: warning: published on 127.0.0.1 only; set CARDOUT_HOST_BIND to the address your proxy or clients reach" >&2
+	fi
+}
+
 # ready_url is the proxy's /readyz on the published address: CARDOUT_HOST_BIND, or
-# loopback when the port is published on every interface.
+# loopback, where compose publishes by default.
 ready_url() {
 	local host
-	host=$(env_file_value CARDOUT_HOST_BIND)
+	host=$(host_bind)
 	case "$host" in
 	"") host=127.0.0.1 ;;
 	\[*) ;;
@@ -610,6 +651,7 @@ cmd_up() {
 		switch_to cardout-green cardout-blue
 	fi
 	write_record "$image"
+	warn_bind
 	echo "CardOut is ready at $(public_url)"
 }
 
