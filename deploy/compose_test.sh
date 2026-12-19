@@ -1386,6 +1386,37 @@ logged "compose --project-directory . -f deploy/compose.yaml ps --status running
 
 root="$(cd "$src/.." && pwd)"
 
+# The init script of the postgres image, against a stub psql that records its arguments and
+# the SQL on its input: psql reads the password from its environment, so it is in neither, and
+# the script fails without a password or when psql does.
+case_name=app-role-init
+init="$src/postgres/10-cardout-app.sh"
+[ -x "$init" ] || fail "deploy/postgres/10-cardout-app.sh is not executable"
+mkdir -p "$work/init"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"$OUT/args"\ncat >"$OUT/sql"\n[ ! -e "$OUT/psql-fail" ]\n' >"$work/init/psql"
+chmod +x "$work/init/psql"
+run_init() {
+	rm -f "$work/init/args" "$work/init/sql"
+	env -i PATH="$work/init:/usr/bin:/bin" OUT="$work/init" POSTGRES_USER=cardout POSTGRES_DB=cardout "$@" \
+		sh "$init" >"$work/init/out" 2>&1
+}
+run_init "CARDOUT_APP_DB_PASSWORD=p'ss word" || fail "exit $?: $(cat "$work/init/out")"
+grep -q "ss word" "$work/init/args" && fail "the password is in psql's arguments: $(cat "$work/init/args")"
+grep -qx "ON_ERROR_STOP=1" "$work/init/args" || fail "psql goes on after an error: $(cat "$work/init/args")"
+grep -qx '\\getenv app_password CARDOUT_APP_DB_PASSWORD' "$work/init/sql" ||
+	fail "psql does not read the password from its environment: $(cat "$work/init/sql")"
+grep -qx "CREATE ROLE cardout_app LOGIN PASSWORD :'app_password' NOSUPERUSER NOBYPASSRLS;" "$work/init/sql" ||
+	fail "role not created as a bound login: $(cat "$work/init/sql")"
+grep -qx "ALTER DATABASE cardout OWNER TO cardout_app;" "$work/init/sql" || fail "database not given to the role"
+grep -q "ss word" "$work/init/sql" && fail "the password is in the SQL text"
+touch "$work/init/psql-fail"
+run_init CARDOUT_APP_DB_PASSWORD=app-pass && fail "the init script passed though psql failed"
+rm -f "$work/init/psql-fail"
+run_init && fail "the init script passed without a password"
+[ -e "$work/init/args" ] && fail "psql ran without a password"
+grep -q "CARDOUT_APP_DB_PASSWORD is empty" "$work/init/out" || fail "no message: $(cat "$work/init/out")"
+run_init CARDOUT_APP_DB_PASSWORD= && fail "the init script passed on an empty password"
+
 grep -qx 'secrets/' "$root/.dockerignore" || { case_name=dockerignore; fail "secrets/ is in the build context"; }
 grep -qx 'compose.override.yaml' "$root/.dockerignore" ||
 	{ case_name=dockerignore; fail "compose.override.yaml is in the build context"; }
@@ -1520,6 +1551,25 @@ proxy 268435456 1 128"
 	case_name=pg-password-set
 	got=$(compose_config POSTGRES_PASSWORD=s3cret-pass | pg_password) || fail "compose config failed"
 	[ "$got" = "s3cret-pass" ] || fail "POSTGRES_PASSWORD not passed to postgres: $got"
+
+	# Postgres mounts the init script that creates the app role, read-only, and gets that
+	# role's password; no color does.
+	case_name=app-role-wiring
+	got=$(compose_config CARDOUT_APP_DB_PASSWORD=app-pass | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+pg = services["postgres"]
+for v in pg["volumes"]:
+    if v["target"] == "/docker-entrypoint-initdb.d":
+        print("mount", v["type"], v["source"].split("/deploy/")[-1], v.get("read_only"))
+print("postgres", pg["environment"].get("CARDOUT_APP_DB_PASSWORD"))
+for color in ("cardout-blue", "cardout-green"):
+    print(color, services[color]["environment"].get("CARDOUT_APP_DB_PASSWORD"))') || fail "compose config failed"
+	want="mount bind postgres True
+postgres app-pass
+cardout-blue None
+cardout-green None"
+	[ "$got" = "$want" ] || fail "init script or its password not wired to postgres alone: $got"
 
 	# The settings compose gives no default reach both colors as set, and empty (which the
 	# server reads as unset, so its own default applies) when .env leaves them out.
