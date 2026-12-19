@@ -1941,6 +1941,9 @@ grep -q "REPLACE_DAMAGED is for SQLite only" "$FAKE/out" || fail "no message: $(
 hook=https://hooks.example.com/services/T0/B0/s3cret
 # run_backup runs it into $FAKE/off with the settings given.
 run_backup() { run_env CARDOUT_BACKUP_DIR="$FAKE/off" "$@" bash "$repo/deploy/backup.sh"; }
+# make_off makes that directory with the file that marks it, and job_files lists the others in it.
+make_off() { mkdir -p "$FAKE/off" && touch "$FAKE/off/.cardout-backup"; }
+job_files() { ls -A "$FAKE/off" | grep -vx '\.cardout-backup' || true; }
 job_name='cardout-[0-9]{8}T[0-9]{6}Z'
 # alerted passes when the one alert says $1, with the webhook URL in curl's input alone.
 alerted() {
@@ -1952,12 +1955,12 @@ alerted() {
 
 for driver in sqlite postgres; do
 	setup "job-$driver" postgres proxy cardout-blue
-	mkdir -p "$FAKE/off"
+	make_off
 	vars=(CARDOUT_DB_DRIVER=sqlite) ext=db
 	[ "$driver" = postgres ] && vars=("${pg_app[@]}") ext=dump
 	run_backup "${vars[@]}" CARDOUT_ALERT_SLACK_WEBHOOK="$hook" || fail "exit $?: $(cat "$FAKE/out")"
-	[ "$(ls -A "$FAKE/off" | grep -cE "^$job_name\.$ext\$")" = 1 ] && [ "$(ls -A "$FAKE/off" | wc -l)" -eq 1 ] ||
-		fail "want one .$ext backup, got: $(ls -A "$FAKE/off")"
+	[ "$(job_files | grep -cE "^$job_name\.$ext\$")" = 1 ] && [ "$(job_files | wc -l)" -eq 1 ] ||
+		fail "want one .$ext backup, got: $(job_files)"
 	[ "$(mode "$(echo "$FAKE/off"/*)")" = "-rw-------" ] || fail "mode: $(mode "$(echo "$FAKE/off"/*)")"
 	[ -e "$FAKE/alert-args" ] && fail "a good backup alerted"
 done
@@ -1965,50 +1968,58 @@ done
 # Pruning counts both kinds, leaves every file the job did not name, and never removes the new
 # backup, even when a file has a later date.
 setup job-keep proxy cardout-blue
-mkdir -p "$FAKE/off/cardout-20250101T000000Z.db"
+make_off
+mkdir "$FAKE/off/cardout-20250101T000000Z.db"
 for day in 01 02 03; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.db"; done
 echo old >"$FAKE/off/cardout-20260104T000000Z.dump"
 echo old >"$FAKE/off/cardout-20990101T000000Z.db"
 for mine in cardout-mine.db cardout-20260101T000000Z.db.bak cardout-20260101T000000Z-schema5.dump notes.txt; do echo mine >"$FAKE/off/$mine"; done
 ln -s notes.txt "$FAKE/off/cardout-20260101T000001Z.db"
 run_backup CARDOUT_BACKUP_KEEP=03 || fail "exit $?: $(cat "$FAKE/out")"
-got=$(ls "$FAKE/off" | sed -E "s/^cardout-20(2[6-9]|[3-8][0-9])(0[2-9]|1[0-2])[0-9]{2}T[0-9]{6}Z\.db\$/new/" | sort | tr '\n' ' ')
+got=$(job_files | sed -E "s/^cardout-20(2[6-9]|[3-8][0-9])(0[2-9]|1[0-2])[0-9]{2}T[0-9]{6}Z\.db\$/new/" | sort | tr '\n' ' ')
 want=$(printf '%s\n' cardout-20250101T000000Z.db cardout-20260101T000000Z-schema5.dump cardout-20260101T000000Z.db.bak \
 	cardout-20260101T000001Z.db cardout-20260104T000000Z.dump cardout-20990101T000000Z.db cardout-mine.db new notes.txt | sort | tr '\n' ' ')
 [ "$got" = "$want" ] || fail "want $want, got $got"
 
 setup job-keep-default proxy cardout-blue
-mkdir -p "$FAKE/off"
+make_off
 for day in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.db"; done
 run_backup || fail "exit $?: $(cat "$FAKE/out")"
-[ "$(ls "$FAKE/off" | wc -l)" -eq 14 ] || fail "want 14 kept by default, got: $(ls "$FAKE/off")"
+[ "$(job_files | wc -l)" -eq 14 ] || fail "want 14 kept by default, got: $(job_files)"
 
 setup job-fails postgres proxy cardout-blue
-mkdir -p "$FAKE/off"
+make_off
 for day in 01 02 03; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.dump"; done
 touch "$FAKE/dump-fail"
 run_backup "${pg_app[@]}" CARDOUT_BACKUP_KEEP=1 CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed without a backup"
-[ "$(ls -A "$FAKE/off" | wc -l)" -eq 3 ] || fail "a failed job changed the backups: $(ls -A "$FAKE/off")"
+[ "$(job_files | wc -l)" -eq 3 ] || fail "a failed job changed the backups: $(job_files)"
 alerted "no backup was written; see the log of the job"
 
 # A dump that could not be restored, as of an empty database, alerts and prunes nothing.
 setup job-dump-foreign postgres proxy cardout-blue
-mkdir -p "$FAKE/off"
+make_off
 for day in 01 02 03; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.dump"; done
 touch "$FAKE/dump-foreign"
 run_backup "${pg_app[@]}" CARDOUT_BACKUP_KEEP=1 CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed on a useless dump"
-[ "$(ls -A "$FAKE/off" | wc -l)" -eq 3 ] || fail "a failed job changed the backups: $(ls -A "$FAKE/off")"
+[ "$(job_files | wc -l)" -eq 3 ] || fail "a failed job changed the backups: $(job_files)"
 alerted "no backup was written; see the log of the job"
 
-setup job-fails-alert-fails postgres proxy cardout-blue
+# An unmounted share is an empty directory: without the marker file nothing is written.
+setup job-dir-unmarked proxy cardout-blue
 mkdir -p "$FAKE/off"
+run_backup CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job wrote to a directory without the marker"
+[ -z "$(ls -A "$FAKE/off")" ] || fail "a backup was written: $(ls -A "$FAKE/off")"
+alerted "CARDOUT_BACKUP_DIR holds no file \.cardout-backup; mount the share, or if this is the right directory create the file once with touch"
+
+setup job-fails-alert-fails postgres proxy cardout-blue
+make_off
 touch "$FAKE/dump-fail" "$FAKE/alert-fail"
 run_backup "${pg_app[@]}" CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed without a backup"
 grep -q "could not post the alert to Slack" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
 grep -q "s3cret" "$FAKE/out" && fail "the webhook URL leaked"
 
 setup job-fails-bad-webhook postgres proxy cardout-blue
-mkdir -p "$FAKE/off"
+make_off
 touch "$FAKE/dump-fail"
 run_backup "${pg_app[@]}" CARDOUT_ALERT_SLACK_WEBHOOK=$'https://a.example/s3cret"\noutput = "x' && fail "the job passed without a backup"
 [ -e "$FAKE/alert-args" ] && fail "curl ran on a URL with a quote"
@@ -2016,10 +2027,10 @@ grep -q "s3cret" "$FAKE/out" && fail "the webhook URL leaked"
 
 for keep in 0 00 many -1 18446744073709551617; do
 	setup "job-keep-invalid-$keep" proxy cardout-blue
-	mkdir -p "$FAKE/off"
+	make_off
 	echo old >"$FAKE/off/cardout-20260101T000000Z.db"
 	run_backup CARDOUT_BACKUP_KEEP="$keep" CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "CARDOUT_BACKUP_KEEP=$keep accepted"
-	[ "$(ls -A "$FAKE/off")" = "cardout-20260101T000000Z.db" ] || fail "backups changed: $(ls -A "$FAKE/off")"
+	[ "$(job_files)" = "cardout-20260101T000000Z.db" ] || fail "backups changed: $(job_files)"
 	alerted "CARDOUT_BACKUP_KEEP must be a whole number of 1 or more"
 done
 
@@ -2035,16 +2046,17 @@ run_backup CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed without i
 alerted "CARDOUT_BACKUP_DIR is not a directory; create it, or mount it"
 
 setup job-dir-writable proxy cardout-blue
-mkdir -p "$FAKE/off"
+make_off
 chmod 770 "$FAKE/off"
 run_backup CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job used a directory others write to"
-[ -z "$(ls -A "$FAKE/off")" ] || fail "a backup was written: $(ls -A "$FAKE/off")"
+[ -z "$(job_files)" ] || fail "a backup was written: $(job_files)"
 alerted "CARDOUT_BACKUP_DIR is writable by other users; chmod 700 it"
 
 # The same filesystem as Docker's data is a warning, not a failure; df is a stub for another one.
 for where in same other unknown; do
 	setup "job-disk-$where" proxy cardout-blue
-	mkdir -p "$FAKE/off" "$FAKE/docker-data" "$FAKE/bin"
+	make_off
+	mkdir -p "$FAKE/docker-data" "$FAKE/bin"
 	[ "$where" = unknown ] || echo "$FAKE/docker-data" >"$FAKE/docker-root"
 	path="$work/stub:/usr/bin:/bin"
 	if [ "$where" = other ]; then

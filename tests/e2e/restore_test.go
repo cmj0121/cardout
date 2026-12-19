@@ -113,6 +113,9 @@ func TestComposeRestore(t *testing.T) {
 	if err := os.Mkdir(backups, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(backups, ".cardout-backup"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	c.write(t, ".env", strings.Join([]string{
 		"CARDOUT_DB_DRIVER=postgres",
 		"POSTGRES_PASSWORD=" + superPass,

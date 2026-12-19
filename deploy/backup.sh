@@ -1,8 +1,9 @@
 #!/bin/bash
 # The scheduled backup of the compose deployment, run by deploy/systemd/cardout-backup.timer:
 # writes cardout-<UTC>.db (SQLite) or .dump (PostgreSQL) to CARDOUT_BACKUP_DIR through
-# compose.sh backup and keeps the newest CARDOUT_BACKUP_KEEP (14) of them. Any failure exits
-# non-zero and, with CARDOUT_ALERT_SLACK_WEBHOOK set, posts one line there.
+# compose.sh backup and keeps the newest CARDOUT_BACKUP_KEEP (14) of them. The directory must
+# hold the file .cardout-backup. Any failure exits non-zero and, with CARDOUT_ALERT_SLACK_WEBHOOK
+# set, posts one line there.
 set -euo pipefail
 umask 077
 
@@ -76,6 +77,10 @@ fi
 # Not created when missing: that would hide a disk or share that is not mounted.
 if [ ! -d "$dir" ]; then
 	fail "CARDOUT_BACKUP_DIR is not a directory; create it, or mount it"
+fi
+# An unmounted share is often an empty directory, and the backup would land on this host's disk.
+if [ ! -f "$dir/.cardout-backup" ]; then
+	fail "CARDOUT_BACKUP_DIR holds no file .cardout-backup; mount the share, or if this is the right directory create the file once with touch"
 fi
 if ! dir_private "$dir"; then
 	fail "CARDOUT_BACKUP_DIR is writable by other users; chmod 700 it"
