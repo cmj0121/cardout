@@ -4,6 +4,7 @@ package notify
 
 import (
 	"context"
+	"database/sql"
 	"sync"
 
 	"github.com/cmj0121/cardout/internal/app/logctx"
@@ -155,6 +156,12 @@ func (n *notifying) republish(ctx context.Context, key, what string) {
 
 func (n *notifying) Ready(ctx context.Context) error {
 	return n.st.Ready(ctx)
+}
+
+func (n *notifying) Stats() sql.DBStats { return n.st.Stats() }
+
+func (n *notifying) TableRows(ctx context.Context) (map[string]int64, error) {
+	return n.st.TableRows(ctx)
 }
 
 func (n *notifying) Close() error {

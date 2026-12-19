@@ -57,6 +57,7 @@ func New(logger zerolog.Logger, assets fs.FS, st store.Store, opts ...Option) ht
 	b := notify.NewBroker(logger, streamCaps)
 	waiters := new(atomic.Int64)
 	met := ops.NewMetrics(b, o.drain, waiters)
+	met.Database(st, logger)
 	r.Use(ops.RequestID(logger, trusted), ops.RequestLog(logger), met.Middleware(), gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, err any) {
 		reqctx.Log(c.Request.Context(), &logger).Error().
 			Interface("panic", err).
