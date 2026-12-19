@@ -1654,6 +1654,32 @@ for links in yes no; do
 	logged "pg_dump" && fail "dumped for a name that is taken"
 done
 
+# The temp files killed runs left are removed after a day, and nothing named otherwise is.
+old_tmp() {
+	local name
+	for name in .cardout-tmp.aB3dE6 .cardout-tmp.long123 .cardout-tmp.x .dump.aB3dE6 cardout.db.backup; do
+		echo mine >"$1/$name"
+		touch -t 202601010000 "$1/$name"
+	done
+	echo new >"$1/.cardout-tmp.nEw123"
+}
+kept=".cardout-tmp.long123 .cardout-tmp.nEw123 .cardout-tmp.x .dump.aB3dE6 cardout.db.backup"
+setup sweep-backup proxy cardout-blue
+mkdir -p "$FAKE/backup"
+old_tmp "$FAKE/backup"
+run_cmd backup "$FAKE/backup/z.db" || fail "exit $?: $(cat "$FAKE/out")"
+[ "$(ls -A "$FAKE/backup" | LC_ALL=C sort | xargs)" = "$kept z.db" ] || fail "left: $(ls -A "$FAKE/backup")"
+
+setup sweep-snapshots postgres proxy cardout-blue
+mkdir -p "$FAKE/snaps"
+old_tmp "$FAKE/snaps"
+touch "$FAKE/dump-fail"
+run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" && fail "make up succeeded without a dump"
+[ -e "$FAKE/snaps/.cardout-tmp.aB3dE6" ] || fail "a failed dump removed files"
+rm "$FAKE/dump-fail"
+run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" || fail "exit $?: $(cat "$FAKE/out")"
+[ "$(ls -A "$FAKE/snaps" | grep -vE "^$dump_name\$" | LC_ALL=C sort | xargs)" = "$kept" ] || fail "left: $(ls -A "$FAKE/snaps")"
+
 echo PGDMP-archive >"$work/in.dump"
 for what in backup restore; do
 	setup "$what-pg-external" proxy cardout-blue

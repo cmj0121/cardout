@@ -775,9 +775,20 @@ dump_pg() {
 }
 
 # new_tmp creates, for this user alone, the file a dump is written to in the directory $1, and
-# prints its path.
+# prints its path. No one else names files so, which lets sweep_tmp remove them.
 new_tmp() {
 	mktemp -- "$1/.cardout-tmp.XXXXXX"
+}
+
+# sweep_tmp removes the files of new_tmp that killed runs left in the directory $1 over a day ago.
+sweep_tmp() {
+	local old ours='^\.cardout-tmp\.[A-Za-z0-9]{6}$'
+	for old in "$1"/.cardout-tmp.*; do
+		if [[ ${old##*/} =~ $ours ]] && [ -f "$old" ] && [ ! -L "$old" ] &&
+			[ -n "$(find "$old" -mmin +1440 2>/dev/null)" ]; then
+			rm -f -- "$old" || true
+		fi
+	done
 }
 
 # snapshot_pg dumps the compose PostgreSQL to the snapshot directory on the host before the
@@ -833,6 +844,7 @@ snapshot_pg() {
 	for ((i = 0; i < ${#dumps[@]} - keep; i++)); do
 		rm -f "${dumps[$i]}"
 	done
+	sweep_tmp "$dir"
 }
 
 # snapshot_db saves the database before the new build starts and migrates it, while the
@@ -1244,6 +1256,7 @@ cmd_backup() {
 		exit 1
 	fi
 	cleanup_tmp=""
+	sweep_tmp "$dir"
 	echo "backed up $file" >&2
 }
 
