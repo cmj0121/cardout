@@ -764,9 +764,13 @@ start_pg() {
 }
 
 # dump_pg writes an archive of the compose PostgreSQL to the file $1, and fails when pg_dump
-# does or when it wrote nothing.
+# does or when what it wrote could not be restored, as a dump of an empty database.
 dump_pg() {
-	compose exec -T postgres pg_dump -U cardout -d cardout -Fc >"$1" && [ -s "$1" ]
+	compose exec -T postgres pg_dump -U cardout -d cardout -Fc >"$1" && [ -s "$1" ] || return 1
+	if ! check_dump "$1"; then
+		echo "the dump is not a complete archive of a CardOut database" >&2
+		return 1
+	fi
 }
 
 # new_tmp creates, for this user alone, the file a dump is written to in the directory $1, and
@@ -1226,7 +1230,7 @@ cmd_backup() {
 	local active
 	if [ "$(db_driver)" = "postgres" ]; then
 		if ! dump_pg "$tmp"; then
-			echo "make backup: could not dump the database, so $file was not written; PostgreSQL must be running" >&2
+			echo "make backup: could not dump the database, so $file was not written; PostgreSQL must be running and hold a CardOut database" >&2
 			exit 1
 		fi
 	elif active=$(active_color); then

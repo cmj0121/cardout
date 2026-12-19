@@ -407,6 +407,14 @@ running cardout-blue || fail "cardout-blue was stopped"
 [ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
 [ -z "$(ls -A "$repo/cardout-data/snapshots")" ] || fail "an empty dump left: $(ls -A "$repo/cardout-data/snapshots")"
 
+setup dump-foreign postgres proxy cardout-blue
+mkdir -p "$FAKE/snaps"
+echo old >"$FAKE/snaps/cardout-20260101T000000Z-schema4.dump"
+touch "$FAKE/dump-foreign"
+run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" CARDOUT_SNAPSHOT_KEEP=1 && fail "make up accepted a dump it could not restore"
+[ "$(ls -A "$FAKE/snaps")" = "cardout-20260101T000000Z-schema4.dump" ] || fail "dumps changed: $(ls -A "$FAKE/snaps")"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
+
 setup dump-fail postgres proxy cardout-blue
 touch "$FAKE/dump-fail"
 run_up "${pg_env[@]}" && fail "make up succeeded without a dump"
@@ -1604,7 +1612,7 @@ logged "exec -T postgres pg_dump -U cardout -d cardout -Fc sum=" || fail "no pg_
 [ "$(mode "$FAKE/backup/cardout.dump")" = "-rw-------" ] || fail "backup mode: $(mode "$FAKE/backup/cardout.dump")"
 logged " stop " && fail "a backup stopped something"
 
-for how in dump-fail dump-empty; do
+for how in dump-fail dump-empty dump-bad dump-cut dump-foreign; do
 	setup "backup-pg-$how" postgres proxy cardout-blue
 	mkdir -p "$FAKE/backup"
 	touch "$FAKE/$how"
@@ -1840,6 +1848,15 @@ mkdir -p "$FAKE/off"
 for day in 01 02 03; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.dump"; done
 touch "$FAKE/dump-fail"
 run_backup "${pg_app[@]}" CARDOUT_BACKUP_KEEP=1 CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed without a backup"
+[ "$(ls -A "$FAKE/off" | wc -l)" -eq 3 ] || fail "a failed job changed the backups: $(ls -A "$FAKE/off")"
+alerted "no backup was written; see the log of the job"
+
+# A dump that could not be restored, as of an empty database, alerts and prunes nothing.
+setup job-dump-foreign postgres proxy cardout-blue
+mkdir -p "$FAKE/off"
+for day in 01 02 03; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.dump"; done
+touch "$FAKE/dump-foreign"
+run_backup "${pg_app[@]}" CARDOUT_BACKUP_KEEP=1 CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed on a useless dump"
 [ "$(ls -A "$FAKE/off" | wc -l)" -eq 3 ] || fail "a failed job changed the backups: $(ls -A "$FAKE/off")"
 alerted "no backup was written; see the log of the job"
 

@@ -344,6 +344,14 @@ func TestComposeRestore(t *testing.T) {
 	if got := query(superDSN(), relationsSQL); len(got) > 0 {
 		t.Errorf("a failed restore left %v", got)
 	}
+	// An empty database is no backup.
+	_, err = c.run(ctx, script, "backup", "empty.dump")
+	if err == nil || !strings.Contains(err.Error(), "not a complete archive of a CardOut database") {
+		t.Errorf("a dump of an empty database: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(c.dir, "empty.dump")); err == nil {
+		t.Error("a dump of an empty database was written")
+	}
 	half := "head -c $(($(wc -c <'" + dumps[0] + "') * 3 / 4)) '" + dumps[0] + "' | " +
 		"deploy/compose.sh dc exec -T postgres pg_restore -U cardout_app --no-owner -d cardout --single-transaction --exit-on-error"
 	if _, err := c.run(ctx, "bash", "-c", half); err == nil {
