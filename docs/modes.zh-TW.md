@@ -18,7 +18,7 @@ Standalone 是最簡單的 CardOut。伺服器在你的電腦上執行，只接�
 ## 公開模式
 
 公開模式讓搜尋引擎找得到你標為 `public` 的儲存庫（見[搜尋引擎](repo-rules.zh-TW.md#搜尋引擎)），
-看板、API 與 agent 工具則仍只留在本機。告訴伺服器它對外的 URL，它就可以監聽任何位址：
+看板、API 與 agent 工具則仍不對其他電腦開放。告訴伺服器它對外的 URL，它就可以監聽任何位址：
 
 ```sh
 cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
@@ -36,8 +36,21 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 | 其他路徑             | `404 not found`：看板、`/api/*`、`/mcp`、`/skill/*` 與 `/metrics`。                     |
 
 從其他電腦、`Host` 為公開 host 的任何用戶端，或帶有轉送 header（`X-Forwarded-For`、`X-Forwarded-Host`、
-`X-Forwarded-Proto`、`Forwarded` 或 `X-Real-IP`）的任何請求，只能以 `GET` 與 `HEAD` 存取上述路徑；
-以 loopback `Host` 連線且不帶這些 header 的本機用戶端仍可完整存取。
+`X-Forwarded-Proto`、`Forwarded` 或 `X-Real-IP`）的任何請求，只能以 `GET` 與 `HEAD` 存取上述路徑。
+
+這台 host 自己的 loopback 能否完整存取，取決於公開 URL：同一台 host 上的 proxy 若送出 loopback `Host` 且不帶轉送
+header，每位訪客看起來都像本機。在 service 模式以外由 `CARDOUT_LOCAL_OWNER` 決定（service 模式會忽略它並記錄警告）：
+
+| `CARDOUT_LOCAL_OWNER` | 帶 loopback `Host`、不帶轉送 header 的 loopback 用戶端                                |
+| --------------------- | ------------------------------------------------------------------------------------- |
+| 未設定                | 沒有公開 URL，或它是 loopback（`localhost`、`*.localhost`、`127.0.0.0/8`、`[::1]`）時 |
+|                       | 可完整存取；其他公開 URL 只能存取上述路徑。                                           |
+| `1`                   | 不論公開 URL 為何都可完整存取。只用於這台 host 上沒有 proxy 會隱藏訪客時。            |
+| `0`                   | 只能存取上述路徑。                                                                    |
+
+其他值會讓伺服器在啟動時停止。loopback 不是擁有者時，沒有人能存取看板、API、`/mcp` 或 `/metrics`，伺服器會在啟動時
+記錄一則說明此事的警告：要在公開 URL 後方使用看板，請改用 [service 模式](#service-模式)。
+
 檔案中的 URL 與入口頁面的 canonical 連結以 `--public-url` 開頭；未設定這個旗標時則使用請求的 `Host`。
 `<slug>` 是擁有該儲存庫的 workspace 的 slug，預設 workspace 為 `default`。小寫 hash 會轉址到大寫的
 `/w/<slug>/r/<HASH>`；未知或私有的 hash，或 `<slug>` 不是該儲存庫所屬的 workspace，都回應 `404`。
@@ -52,7 +65,7 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
   並且必須加上 `X-Forwarded-For` 等轉送 header（多數預設即會加上）。
   帶有這類 header 的請求只能存取上述路徑；伺服器從不採信 header 的值。
 - `private` 儲存庫不會出現在這些檔案與入口頁面中，但 `private` 不是存取控制。API 與 agent 工具之所以安全，
-  只因為它們只回應本機；看板的 [GitHub 登入](#github-登入)同樣只限本機，並不改變這一點。
+  只因為它們至多只回應本機；看板的 [GitHub 登入](#github-登入)同樣只限本機，並不改變這一點。
   要從其他電腦存取它們，請使用 [service 模式](#service-模式)。
 
 ## Service 模式
@@ -341,7 +354,20 @@ CardOut skill 在你的程式碼所在之處執行：也就是你自己的電腦
 | **github.com** | GitHub REST API。                                        | 有 GitHub access token 就能讀取。 |
 | **其他 host**  | 透過 `https` 使用 `git` 執行檔，最小化 fetch，不 clone。 | 無法讀取：伺服器不送出任何憑證。  |
 
-非 GitHub 的 host 需要伺服器所在的機器安裝 `git`。伺服器把 fetch 快取放在 `--data-dir` 指定的目錄，
+非 GitHub 的 host 需要伺服器所在的機器安裝 `git`，且必須位於公開網際網路上。在任何模式下，host 解析到私有或保留位址時，
+伺服器都以 `unsupported` 拒絕，並記錄
+`git host refused: private address; set CARDOUT_GIT_PRIVATE=1 to read repositories on a private network`。被拒絕的有：
+
+- `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、`fc00::/7` 與 `fec0::/10`；
+- 保留的 `192.0.0.0/24`、`192.0.2.0/24`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`240.0.0.0/4`、
+  `2001::/32` 與 `2001:db8::/32`；
+- 內含上述 IPv4 位址的 IPv6 位址（NAT64、6to4、ISATAP）。
+
+`CARDOUT_GIT_PRIVATE=1` 會允許它們，供你自己網路上的 git 伺服器使用；`0` 或未設定則拒絕，其他值會讓伺服器在啟動時停止。
+Loopback、link-local 與雲端 metadata 位址無論如何都會被拒絕。開啟之後，任何可以新增儲存庫的人都能讓伺服器連到那個網路，
+所以 `CARDOUT_GIT_HOSTS` 請只列必要的 host。
+
+伺服器把 fetch 快取放在 `--data-dir` 指定的目錄，
 預設為目前目錄下的 `cardout-data`，建立時只有擁有者能讀取。伺服器無法讀取儲存庫時，agent 會傳送它自己讀到的規則，
 而在伺服器能再次讀取之前，不會計入任何 merge 檢查。
 
@@ -421,6 +447,7 @@ CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
 | `CARDOUT_GITHUB_CLIENT_ID`     | App 的 client ID。須與 secret 一起設定；只設其一會讓伺服器停止。 |
 | `CARDOUT_GITHUB_CLIENT_SECRET` | App 的 client secret，讀取後即從伺服器的環境變數中移除。         |
 | `CARDOUT_GITHUB_CALLBACK_URL`  | 選填：在 app 上註冊的 callback URL。預設值見下文。               |
+| `CARDOUT_GITHUB_SCOPE`         | 選填：`repo`（預設）或 `public_repo`。見下文。                   |
 | `CARDOUT_SECRET`               | 必要：帳號 token 以它加密。開啟登入卻沒有它，伺服器會停止。      |
 
 Callback URL 必須與 OAuth App 上註冊的完全一致。預設為 `http://127.0.0.1:<port>/auth/github/callback`，
@@ -448,7 +475,13 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
 
 `repo` 的權限比讀取更大，但在 OAuth App 上沒有更窄、又能讀取私有儲存庫的 scope：GitHub 沒有針對私有儲存庫的唯讀 scope，
 `public_repo` 只涵蓋公開儲存庫（而且同樣可寫入）。伺服器需要它讀取你匯入的私有儲存庫的內容、分支與 commit，
-**From GitHub** 需要它列出這些儲存庫；伺服器從不用它寫入儲存庫。若要給看板更少的權限，請改用 GitHub App 登入
+**From GitHub** 需要它列出這些儲存庫；伺服器只用它寫入 [issue 同步](api.zh-TW.md#同步到-issue)的留言與關閉。
+
+`CARDOUT_GITHUB_SCOPE=public_repo` 以 `public_repo` 取代 `repo`。登入便無法讀取私有儲存庫，所以請為每個私有儲存庫設定
+自己的 token，或連結 GitHub App installation。它只影響新的登入：先前儲存的 token 會保有 `repo`，直到該使用者再次登入。
+`repo` 與 `public_repo` 以外的值會讓伺服器在啟動時停止。
+
+若要給看板更少的權限、又能讀取私有儲存庫，請改用 GitHub App 登入
 （見 [以 App 的 client ID 登入](#以-app-的-client-id-登入)）：GitHub 會忽略 App 要求的 scope，它的使用者 token
 只能存取 App 的權限（contents 與 metadata 的讀取）及其安裝範圍所允許的內容。
 
@@ -742,9 +775,18 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
   [`PGPASSFILE`](https://www.postgresql.org/docs/current/libpq-pgpass.html)，不要放在 shell 環境變數中。
 - 連線 10 秒後放棄，因此無法連上的資料庫會讓伺服器在啟動時停止，而不是卡住。DSN 中非零的 `connect_timeout`（秒）可覆寫此值；
   `connect_timeout=0` 視同未設定。
-- 伺服器最多保持 10 個連線，其中最多 5 個閒置，閒置 5 分鐘的連線會被關閉。
+- 伺服器最多保持 10 個連線，其中最多 5 個閒置；閒置 5 分鐘的連線會被關閉，滿 30 分鐘的連線會被換掉。以下設定可以更改；
+  leader lock 另外占用一個連線。
 - 對同一儲存庫的寫入會鎖定該儲存庫，因此會逐一進行，與 SQLite 檔案相同。對不同儲存庫的寫入則平行進行。
   等待 lock 超過 30 秒的寫入會放棄，並以 `503` 與錯誤代碼 `busy` 回應；請重試。
+
+| 變數                       | 值                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------- |
+| `CARDOUT_DB_MAX_OPEN`      | 最多開啟的連線數；1 以上的整數，預設 `10`。                                           |
+| `CARDOUT_DB_MAX_IDLE`      | 其中保持閒置的數量；從 0 到 `CARDOUT_DB_MAX_OPEN`，預設 `5`，開啟數更小時則與它相同。 |
+| `CARDOUT_DB_CONN_LIFETIME` | 連線滿多久後換掉，例如預設的 `30m`；`0` 表示不限。                                    |
+
+`serve`、`export` 與 `import` 會讀取它們。不正確的值會讓指令停止；在 SQLite 上，正確的值會被忽略並記錄警告。
 
 切換儲存方式會從空的資料庫開始：CardOut 不會把 card 從 SQLite 複製到 PostgreSQL。伺服器不會在升級資料表前備份
 資料庫：請先備份（見[備份與還原](#備份與還原)）；SQLite volume 則由 `make up` 自動留一份 snapshot。
@@ -1022,7 +1064,7 @@ pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 - 版本 20 之前發出的 OAuth access token 是 session；它們隨升級結束，agent 需以 `/mcp` 重新登入。owner email 之前
   （版本 5）的 session 也會結束。
 - Rate limit 預設開啟（每個憑證每分鐘 600 個請求）；負載重的 script 請調高 `CARDOUT_RATE_LIMIT_TOKEN`，或設為 `0`。
-  在 service 模式以外，loopback 用戶端從不受限。
+  在 service 模式以外，被視為本機的用戶端從不受限。
 - 儲存庫照舊以自己的 token 或連結的登入讀取，不需要 GitHub App。只有帳號是該儲存庫所屬 workspace 的成員，或 `default`
   沒有成員時，才會借用它的登入；把成員加入 `default` 之後，連結到非成員登入的私有儲存庫，請給它自己的 token，或連結
   GitHub App installation。
@@ -1054,7 +1096,8 @@ workspace（`#/w/<slug>/board`）。只有 `default` 的伺服器不顯示切換
 伺服器有多個 workspace 時，以及在 `default` 以外註冊儲存庫時，儲存庫 URL（來自看板、API 或 `repo_register`）必須是
 `CARDOUT_GIT_HOSTS` 其中之一；其他 host 會在伺服器讀取任何內容之前回 `invalid`，並列出允許的 host。workspace 匯入也受同樣的 host 限制；
 `default` 以外、host 不被允許的儲存庫（例如在匯入檢查 host 之前匯入的），伺服器不會讀取，而是以該原因標為無法讀取。這可避免某個
-workspace 的成員讓伺服器連到內部位址。只有 `default` 的伺服器沿用原本的 URL 規則，自架的 git 伺服器照常可用；
+workspace 的成員讓伺服器連到他任選的 host；位於私有網路的 host 另外也會被拒絕（見
+[伺服器如何讀取你的程式碼](#伺服器如何讀取你的程式碼)）。只有 `default` 的伺服器沿用原本的 URL 規則，自架的 git 伺服器照常可用；
 建立第二個 workspace 之前，請先把它的 host 加入 `CARDOUT_GIT_HOSTS`。翻閱 GitHub API 的分頁時，只會跟隨 API
 本身 host 上的連結。
 
@@ -1063,8 +1106,8 @@ token）的請求在 token 自己的 workspace，bearer token 的請求，以及
 在 PostgreSQL 上，版本 17 為儲存庫、card、活動紀錄、規則、規則紀錄與執行報告加上 row-level security：
 每個請求的交易都會設定 `app.workspace_id`，PostgreSQL 便會隱藏其他 workspace 的資料列，即使查詢忘了過濾也一樣。
 merge check 與 issue sync 會列出所有 workspace 的儲存庫，再在各自的 workspace 中處理每一個。superuser 或具
-`BYPASSRLS` 的 role 會略過這些 policy，伺服器以這種 role 連線時會在啟動時記錄警告：請給 CardOut 一個擁有自身資料表
-的專用 role；`pg` profile 的 `POSTGRES_USER` 是 superuser，並不符合。步驟見[非 superuser 的 role](#非-superuser-的-role)。
+`BYPASSRLS` 的 role 會略過這些 policy，所以 service 模式會拒絕以它啟動：請給 CardOut 一個擁有自身資料表的專用 role，
+見[非 superuser 的 role](#非-superuser-的-role)。
 SQLite 沒有 row-level security，也只有 `default`。
 
 版本 16 加入 workspace 的成員；`down-to 15` 會刪除它們，請只在建立 workspace 之前這麼做。`down-to 16` 會移除
@@ -1128,8 +1171,8 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 `Retry-After`。service 模式下，因缺少或錯誤的憑證而回 `401` 的請求也計入其位址，因此猜 token 會在位址額度用完後
 得到 `429`。IPv6 位址與同一個 `/64` 的其他位址共用一份額度。開始 GitHub 登入（`/auth/github/login`）限制更緊：在這份額度內
 每個位址每分鐘 20 次，且每個位址最多保留 4 個進行中的登入（先丟掉自己最舊的），因此不斷開始登入的用戶端不會擠掉別人的登入。probe 與看板本身的檔案一律不受限制；在 service 模式以外，
-本機用戶端也不受限制：loopback peer、不是請求公開 URL 的 host，且在公開模式下沒有帶 forwarding header，因此同一台
-host 上的 proxy 仍受限制。在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy 加在 `X-Forwarded-For` 的最後一個。
+本機用戶端也不受限制：loopback 是擁有者時（見[公開模式](#公開模式)），不是請求公開 URL 的 host、且沒有帶 forwarding
+header 的 loopback peer。在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy 加在 `X-Forwarded-For` 的最後一個。
 管理員路由只接受在看板上登入的管理員，不接受 bearer 或 agent token，每次管理員操作都寫入稽核紀錄（見[稽核紀錄](api.zh-TW.md#稽核紀錄)）。
 
 ### CardOut 管理員
@@ -1450,21 +1493,31 @@ Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助；映像檔每
 ## Metrics
 
 `/metrics` 以文字格式向 `GET` 與 `HEAD` 提供 [Prometheus](https://prometheus.io) metrics。它一律啟用，且只回應
-loopback 用戶端；其他電腦會得到 `404`，公開模式下也是如此。同一台電腦上的 scraper 必須送出伺服器 port 上的
+loopback 用戶端，且僅限 loopback 是擁有者時（見[公開模式](#公開模式)）；其他一律得到 `404`。同一台電腦上的 scraper 必須送出伺服器 port 上的
 `127.0.0.1`、`localhost` 或 `[::1]` 作為 `Host`，以 `127.0.0.1:8080` 為 target 即符合。
 在 [service 模式](#service-模式)下，它回應任何送出 bearer token 的用戶端（包括 loopback 用戶端），其餘一律 `401`；
 在 Prometheus 中，請以 `credentials_file` 把 scrape job 的 `authorization` 設為該 token。
 
-| Metric                                  | 衡量內容                                                             |
-| --------------------------------------- | -------------------------------------------------------------------- |
-| `go_*`、`process_*`                     | Go runtime 與行程。                                                  |
-| `cardout_build_info`                    | 一律為 `1`；label `version` 與 `commit` 標示建置版本。               |
-| `cardout_http_requests_total`           | 已服務的請求，依 `method`、`route`（route template）與 `code` 分類。 |
-| `cardout_http_request_duration_seconds` | 依 `method` 與 `route` 的延遲；不含事件串流與 `GET /mcp`。           |
-| `cardout_sse_streams`                   | 開啟中的事件串流。                                                   |
-| `cardout_mcp_waiters`                   | 進行中的 MCP `card_wait` 呼叫。                                      |
-| `cardout_merge_checks_total`            | 儲存庫讀取與 merge check，依 `result`：`ok`、`unreadable`、`error`。 |
-| `cardout_draining`                      | 伺服器開始[停止](#停止)後為 `1`，否則為 `0`。                        |
+| Metric                                   | 衡量內容                                                             |
+| ---------------------------------------- | -------------------------------------------------------------------- |
+| `go_*`、`process_*`                      | Go runtime 與行程。                                                  |
+| `cardout_build_info`                     | 一律為 `1`；label `version` 與 `commit` 標示建置版本。               |
+| `cardout_http_requests_total`            | 已服務的請求，依 `method`、`route`（route template）與 `code` 分類。 |
+| `cardout_http_request_duration_seconds`  | 依 `method` 與 `route` 的延遲；不含事件串流與 `GET /mcp`。           |
+| `cardout_sse_streams`                    | 開啟中的事件串流。                                                   |
+| `cardout_mcp_waiters`                    | 進行中的 MCP `card_wait` 呼叫。                                      |
+| `cardout_merge_checks_total`             | 儲存庫讀取與 merge check，依 `result`：`ok`、`unreadable`、`error`。 |
+| `cardout_draining`                       | 伺服器開始[停止](#停止)後為 `1`，否則為 `0`。                        |
+| `cardout_db_connections`                 | 資料庫連線池的連線，依 `state`：`in_use`、`idle`。                   |
+| `cardout_db_max_open_connections`        | 連線池最多開啟的數量（`CARDOUT_DB_MAX_OPEN`；SQLite 為 1）。         |
+| `cardout_db_wait_count_total`            | 查詢等待連線的次數。                                                 |
+| `cardout_db_wait_duration_seconds_total` | 查詢等待連線的秒數。持續上升時請調高 `CARDOUT_DB_MAX_OPEN`。         |
+| `cardout_table_rows`                     | 只會增長的資料表的列數，依 `table`：`audit_log`、`activity`。        |
+|                                          | 最多每 10 分鐘讀取一次；在 PostgreSQL 上為估計值。                   |
+| `cardout_github_api_errors_total`        | 失敗的 GitHub API 請求，依 `class`：`rate_limited`、`unauthorized`、 |
+|                                          | `not_found`、`server`、`network`、`other`。                          |
+| `cardout_github_rate_limit_pauses_total` | 因 GitHub rate limit 而開始的暫停次數。                              |
+| `cardout_admin_alert_failures_total`     | 放棄送出的[通知](#通知)，依 `channel`：`slack`、`telegram`。         |
 
 被 loopback 或 `Host` 檢查拒絕的請求不會計入，`/metrics` 本身也不計入。
 

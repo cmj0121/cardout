@@ -46,9 +46,14 @@ The same holds for the settings that have a default: `CARDOUT_WORKSPACES_PER_USE
 ([Workspaces](../docs/modes.md#workspaces)), `CARDOUT_ADMINS`, `CARDOUT_GRACE_DAYS` and the three
 `CARDOUT_RATE_LIMIT_*` ([Plans and rate limits](../docs/modes.md#plans-and-rate-limits)), `CARDOUT_REPO_REVIEW`
 ([Reviewing new repositories](../docs/modes.md#reviewing-new-repositories)), `CARDOUT_GITHUB_URL` and
-`CARDOUT_GITHUB_API_URL` for a GitHub Enterprise Server, and `CARDOUT_LOG_FORMAT` ([Logs](../docs/modes.md#logs)).
-`compose.yaml` passes each of them from `.env` to the container, and one left unset or empty keeps its default;
-[`.env.example`](../.env.example) lists them all.
+`CARDOUT_GITHUB_API_URL` for a GitHub Enterprise Server, `CARDOUT_GITHUB_SCOPE`
+([GitHub sign-in](../docs/modes.md#github-sign-in)), `CARDOUT_GIT_PRIVATE`
+([Where your code is read](../docs/modes.md#where-your-code-is-read)), `CARDOUT_LOCAL_OWNER`
+([Public mode](../docs/modes.md#public-mode)), the PostgreSQL pool's `CARDOUT_DB_MAX_OPEN`, `CARDOUT_DB_MAX_IDLE` and
+`CARDOUT_DB_CONN_LIFETIME` ([Storage](../docs/modes.md#storage)), and `CARDOUT_LOG_FORMAT`
+([Logs](../docs/modes.md#logs)). `compose.yaml` passes each of them from `.env` to the container, and one left unset or
+empty keeps its default; [`.env.example`](../.env.example) lists them all. The settings of the Compose deployment
+itself, such as its limits and directories, are in [Host settings](../docs/modes.md#host-settings).
 
 ## Stopping takes up to 14 seconds
 

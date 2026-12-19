@@ -46,9 +46,14 @@ client 位址與 scheme。Caddy 前方還有 TLS 終端時，請把它列入 `CA
 （[Workspace](../docs/modes.zh-TW.md#workspace)）、`CARDOUT_ADMINS`、`CARDOUT_GRACE_DAYS` 與三個
 `CARDOUT_RATE_LIMIT_*`（[方案與 rate limit](../docs/modes.zh-TW.md#方案與-rate-limit)）、`CARDOUT_REPO_REVIEW`
 （[審核新的儲存庫](../docs/modes.zh-TW.md#審核新的儲存庫)）、GitHub Enterprise Server 用的
-`CARDOUT_GITHUB_URL` 與 `CARDOUT_GITHUB_API_URL`，以及 `CARDOUT_LOG_FORMAT`（[日誌](../docs/modes.zh-TW.md#日誌)）。
-`compose.yaml` 會把它們從 `.env` 逐一傳入 container，未設定或留空的維持預設值；
-[`.env.example`](../.env.example) 列出全部。
+`CARDOUT_GITHUB_URL` 與 `CARDOUT_GITHUB_API_URL`、`CARDOUT_GITHUB_SCOPE`
+（[GitHub 登入](../docs/modes.zh-TW.md#github-登入)）、`CARDOUT_GIT_PRIVATE`
+（[伺服器如何讀取你的程式碼](../docs/modes.zh-TW.md#伺服器如何讀取你的程式碼)）、`CARDOUT_LOCAL_OWNER`
+（[公開模式](../docs/modes.zh-TW.md#公開模式)）、PostgreSQL 連線池的 `CARDOUT_DB_MAX_OPEN`、`CARDOUT_DB_MAX_IDLE` 與
+`CARDOUT_DB_CONN_LIFETIME`（[儲存](../docs/modes.zh-TW.md#儲存)），以及 `CARDOUT_LOG_FORMAT`
+（[日誌](../docs/modes.zh-TW.md#日誌)）。`compose.yaml` 會把它們從 `.env` 逐一傳入 container，未設定或留空的維持預設值；
+[`.env.example`](../.env.example) 列出全部。Compose 部署本身的設定，例如資源上限與目錄，見
+[Host 設定](../docs/modes.zh-TW.md#host-設定)。
 
 ## 停止最多需要 14 秒
 

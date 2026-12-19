@@ -16,8 +16,8 @@ backlog. Because card keys carry a repository hash, one server can hold the card
 ## Public mode
 
 Public mode lets search engines find the repositories you mark `public` (see
-[Search engines](repo-rules.md#search-engines)), while the board, the API and the agent tools stay local. Give the
-server the URL it is reached at, and it may listen on any address:
+[Search engines](repo-rules.md#search-engines)), while the board, the API and the agent tools stay closed to other machines.
+Give the server the URL it is reached at, and it may listen on any address:
 
 ```sh
 cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
@@ -36,8 +36,22 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 
 Only `GET` and `HEAD` of those paths reach the server from another machine, from any client whose `Host`
 is the public host, or from any request that carries a forwarding header (`X-Forwarded-For`, `X-Forwarded-Host`,
-`X-Forwarded-Proto`, `Forwarded` or `X-Real-IP`). Local clients that use a loopback `Host` and send none of those
-headers keep full access.
+`X-Forwarded-Proto`, `Forwarded` or `X-Real-IP`).
+
+Whether this host's own loopback keeps full access depends on the public URL, because a proxy on the same host that
+sends a loopback `Host` and no forwarding header makes every visitor look local. `CARDOUT_LOCAL_OWNER` decides it,
+outside service mode (which ignores it with a warning):
+
+| `CARDOUT_LOCAL_OWNER` | A loopback client with a loopback `Host` and no forwarding header                          |
+| --------------------- | ------------------------------------------------------------------------------------------ |
+| unset                 | Full access without a public URL or with a loopback one (`localhost`, `*.localhost`,       |
+|                       | `127.0.0.0/8`, `[::1]`). With any other public URL, the paths above only.                  |
+| `1`                   | Full access, whatever the public URL. Only where no proxy on this host hides its visitors. |
+| `0`                   | The paths above only.                                                                      |
+
+Any other value stops the server at start. When loopback is not the owner, nobody reaches the board, the API, `/mcp`
+or `/metrics`, and the server logs a warning that says so at start: for a board behind a public URL, use
+[service mode](#service-mode).
 
 URLs in the files and the entry page's canonical link start with `--public-url`; without the flag they use the
 request's `Host`. `<slug>` is the slug of the workspace that owns the repository, `default` for the default
@@ -56,7 +70,7 @@ Rules for `--public-url`:
   requests for other hosts, and must add a forwarding header such as `X-Forwarded-For` (most do by default).
   Requests that carry one are limited to the paths above; the server never trusts the header's value.
 - A `private` repository is kept out of the files and its entry page, but `private` is not access control. The
-  API and the agent tools are safe only because they answer the local machine alone; the board's
+  API and the agent tools are safe only because they answer the local machine at most; the board's
   [GitHub sign-in](#github-sign-in) is local-only too, and it does not change that. To reach them from other
   machines, use [service mode](#service-mode).
 
@@ -372,7 +386,20 @@ the commits that land there, for the [merge check](lifecycle.md#merged-comes-fro
 | **github.com** | The GitHub REST API.                           | Readable with a GitHub access token. |
 | **Any other**  | `git` over `https`: a minimal fetch, no clone. | Not readable: no credentials sent.   |
 
-A non-GitHub host needs `git` installed on the server's machine. The server keeps its fetch caches in the directory
+A non-GitHub host needs `git` installed on the server's machine, and must be on the public internet. In every mode the
+server refuses a host that resolves to a private or reserved address, as `unsupported`, and logs
+`git host refused: private address; set CARDOUT_GIT_PRIVATE=1 to read repositories on a private network`. Refused are:
+
+- `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `fc00::/7` and `fec0::/10`;
+- the reserved `192.0.0.0/24`, `192.0.2.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `240.0.0.0/4`,
+  `2001::/32` and `2001:db8::/32`;
+- an IPv6 address that carries one of these IPv4 addresses (NAT64, 6to4, ISATAP).
+
+`CARDOUT_GIT_PRIVATE=1` allows them, for a git server on your own network; `0` or unset refuses them, and any other
+value stops the server at start. Loopback, link-local and cloud metadata addresses stay refused either way. With it
+on, anyone who may add a repository can make the server connect to that network, so keep `CARDOUT_GIT_HOSTS` narrow.
+
+The server keeps its fetch caches in the directory
 given with `--data-dir`, `cardout-data` in the current directory by default, created readable only by its owner.
 When the server cannot read a repository, the agent sends the rules it read itself, and no merge check is counted
 until the server can read it again.
@@ -458,6 +485,7 @@ CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
 | `CARDOUT_GITHUB_CLIENT_ID`     | The app's client ID. Set with the secret; one alone stops the server.       |
 | `CARDOUT_GITHUB_CLIENT_SECRET` | The app's client secret, removed from the server's environment once read.   |
 | `CARDOUT_GITHUB_CALLBACK_URL`  | Optional: the callback URL registered on the app. The default is below.     |
+| `CARDOUT_GITHUB_SCOPE`         | Optional: `repo`, the default, or `public_repo`. See below.                 |
 | `CARDOUT_SECRET`               | Required: it seals the account tokens. Sign-in without it stops the server. |
 
 The callback URL must match the one registered on the OAuth App exactly. Its default is
@@ -490,10 +518,17 @@ sign-in link expired; start it again.
 `repo` is broader than reading, but on an OAuth App nothing narrower reads a private repository: GitHub has no
 read-only scope for them, and `public_repo` covers public repositories only (with write access too). The server
 needs it to read the contents, branches and commits of the private repositories you import, and **From GitHub**
-needs it to list them; it never writes to a repository with it. To give the board less, sign in through a GitHub
-App instead (see [Sign-in with the App's client ID](#sign-in-with-the-apps-client-id)): GitHub ignores the scopes
-an App asks for, and its user token reaches only what the App's permissions (read access to contents and metadata)
-and its installations allow.
+needs it to list them; its only writes with it are the comments and closes of the [issue sync](api.md#issue-sync).
+
+`CARDOUT_GITHUB_SCOPE=public_repo` asks for `public_repo` instead of `repo`. A sign-in then reads no private
+repository, so give each private one a token of its own or a GitHub App installation. It changes new sign-ins only: a
+token stored before keeps `repo` until its user signs in again. Any value but `repo` and `public_repo` stops the server
+at start.
+
+To give the board less and still read private repositories, sign in through a GitHub App instead (see
+[Sign-in with the App's client ID](#sign-in-with-the-apps-client-id)): GitHub ignores the scopes an App asks for, and
+its user token reaches only what the App's permissions (read access to contents and metadata) and its installations
+allow.
 
 With sign-in on, the board loads your avatar from `https://avatars.githubusercontent.com`, the one outside address
 its content policy allows. The policy also lets forms submit only to the server itself (`form-action 'self'`; the
@@ -823,10 +858,20 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
   [`PGPASSFILE`](https://www.postgresql.org/docs/current/libpq-pgpass.html), rather than in the shell environment.
 - Connecting gives up after 10 seconds, so an unreachable database stops the server at start instead of hanging.
   A nonzero `connect_timeout` in the DSN, in seconds, overrides it; `connect_timeout=0` is treated as unset.
-- The server keeps up to 10 connections open, 5 of them idle, and closes one idle for 5 minutes.
+- The server keeps up to 10 connections open, 5 of them idle, closes one idle for 5 minutes and replaces one 30
+  minutes old. The settings below change that; the leader lock holds one connection more.
 - Writes to one repository take a lock on it, so they happen one at a time, as they do in the SQLite file. Writes to
   different repositories run in parallel. A write that waits more than 30 seconds for a lock gives up and answers
   `503` with the error code `busy`; retry it.
+
+| Variable                   | Value                                                                            |
+| -------------------------- | -------------------------------------------------------------------------------- |
+| `CARDOUT_DB_MAX_OPEN`      | Most connections open; a whole number of 1 or more, default `10`.                |
+| `CARDOUT_DB_MAX_IDLE`      | How many stay idle; from 0 to `CARDOUT_DB_MAX_OPEN`, default `5` or that number. |
+| `CARDOUT_DB_CONN_LIFETIME` | The age at which one is replaced, such as `30m`, the default; `0` for no limit.  |
+
+`serve`, `export` and `import` read them. A bad value stops the command; on SQLite a good one is ignored with a
+warning.
 
 Switching storage starts from an empty database: CardOut does not copy cards from SQLite to PostgreSQL. The server
 does not back the database up before it upgrades the tables: take a backup first (see
@@ -1134,7 +1179,7 @@ while `default` is the only workspace:
 - OAuth access tokens issued before version 20 were sessions; they end with the upgrade, and the agent signs in
   again with `/mcp`. Sessions from before owner emails (version 5) end too.
 - Rate limits are on by default (600 requests per minute per credential); raise `CARDOUT_RATE_LIMIT_TOKEN` for a
-  heavy script, or set it to `0`. Outside service mode, loopback clients are never limited.
+  heavy script, or set it to `0`. Outside service mode, clients trusted as local are never limited.
 - Repositories keep reading with their own token or a linked sign-in, and no GitHub App is needed. A sign-in is
   borrowed only while its account is a member of the repository's workspace, or `default` has no members; once you
   add members to `default`, give a private repository linked to a non-member's sign-in a token of its own, or link a
@@ -1173,7 +1218,8 @@ URL (from the board, the API or `repo_register`) must name one of `CARDOUT_GIT_H
 `invalid`, naming the hosts allowed, before the server reads anything from it. A workspace import is held to the
 same hosts, and a repository outside `default` whose host is not allowed, such as one imported before the import
 checked it, is marked unreadable with that reason instead of read. That keeps one workspace's members from pointing
-the server at an internal address. A server with only `default` keeps the usual URL rules, so a
+the server at a host of their choice; one on a private network is refused besides (see
+[Where your code is read](#where-your-code-is-read)). A server with only `default` keeps the usual URL rules, so a
 self-hosted git server still works there; add its host to `CARDOUT_GIT_HOSTS` before creating a second workspace.
 Paging through the GitHub API follows only links on the API's own host.
 
@@ -1183,9 +1229,8 @@ OAuth access token too) in the token's own, and the bearer token's, and every ag
 and run reports: each request's transaction sets `app.workspace_id`, and PostgreSQL then hides every other
 workspace's rows even from a query that forgets to filter them. The merge check and the issue sync list every
 workspace's repositories and then work on each within its own. A superuser, or a role with `BYPASSRLS`, skips the
-policies, and the server logs a warning at start when it connects as one: give CardOut a role of its own that owns
-its tables, as the `pg` profile's `POSTGRES_USER` does not (it is a superuser). The steps are in
-[A non-superuser role](#a-non-superuser-role). SQLite has no row-level security and only `default`.
+policies, so service mode refuses to start on one: give CardOut a role of its own that owns its tables, as
+[A non-superuser role](#a-non-superuser-role) shows. SQLite has no row-level security and only `default`.
 
 Version 16 adds the workspaces' members; `down-to 15` drops them, so do it only before creating a workspace.
 `down-to 16` drops the row-level security.
@@ -1261,8 +1306,8 @@ address shares one budget with the rest of its `/64`. Starting a GitHub sign-in 
 tighter, to 20 a minute per address within that budget, and an address keeps at most 4 sign-ins in flight (its
 oldest goes first), so one client starting sign-ins over and over never drops another's. The probes and the board's
 own files are never limited, nor, outside service mode, is a local client: a loopback peer that does not ask for the
-public URL's host and, in public mode, sends no forwarding header, so a proxy on the same host is limited. Behind a
-trusted proxy (`--trusted-proxy`) an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes
+public URL's host and sends no forwarding header, while loopback is the owner (see [Public mode](#public-mode)). Behind
+a trusted proxy (`--trusted-proxy`) an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes
 take only an admin signed in on the board, never the bearer or an agent token, and each admin action is written to
 the audit log (see [Audit log](api.md#audit-log)).
 
@@ -1634,21 +1679,32 @@ not handed over. A restart and a failover lose the same things, and none needs r
 ## Metrics
 
 `/metrics` serves [Prometheus](https://prometheus.io) metrics in the text format to `GET` and `HEAD`. It is always
-on and answers loopback clients only; other machines get `404`, in public mode too. A scraper on the same machine
+on and answers loopback clients only, while loopback is the owner (see [Public mode](#public-mode)); others get `404`.
+A scraper on the same machine
 must send a `Host` of `127.0.0.1`, `localhost` or `[::1]` at the server's port, as a `127.0.0.1:8080` target does.
 In [service mode](#service-mode) it answers any client that sends the bearer token, loopback ones included, and
 `401` to the rest; in Prometheus, set the scrape job's `authorization` to the token with `credentials_file`.
 
-| Metric                                  | What it measures                                                        |
-| --------------------------------------- | ----------------------------------------------------------------------- |
-| `go_*`, `process_*`                     | The Go runtime and the process.                                         |
-| `cardout_build_info`                    | Always `1`; labels `version` and `commit` name the build.               |
-| `cardout_http_requests_total`           | Requests served, by `method`, `route` (route template) and `code`.      |
-| `cardout_http_request_duration_seconds` | Latency by `method` and `route`; excludes event streams and `GET /mcp`. |
-| `cardout_sse_streams`                   | Open event streams.                                                     |
-| `cardout_mcp_waiters`                   | MCP `card_wait` calls in progress.                                      |
-| `cardout_merge_checks_total`            | Repo reads and merge checks by `result`: `ok`, `unreadable`, `error`.   |
-| `cardout_draining`                      | `1` once the server has begun [stopping](#stopping), else `0`.          |
+| Metric                                   | What it measures                                                        |
+| ---------------------------------------- | ----------------------------------------------------------------------- |
+| `go_*`, `process_*`                      | The Go runtime and the process.                                         |
+| `cardout_build_info`                     | Always `1`; labels `version` and `commit` name the build.               |
+| `cardout_http_requests_total`            | Requests served, by `method`, `route` (route template) and `code`.      |
+| `cardout_http_request_duration_seconds`  | Latency by `method` and `route`; excludes event streams and `GET /mcp`. |
+| `cardout_sse_streams`                    | Open event streams.                                                     |
+| `cardout_mcp_waiters`                    | MCP `card_wait` calls in progress.                                      |
+| `cardout_merge_checks_total`             | Repo reads and merge checks by `result`: `ok`, `unreadable`, `error`.   |
+| `cardout_draining`                       | `1` once the server has begun [stopping](#stopping), else `0`.          |
+| `cardout_db_connections`                 | Connections of the database pool by `state`: `in_use`, `idle`.          |
+| `cardout_db_max_open_connections`        | The most the pool opens (`CARDOUT_DB_MAX_OPEN`; 1 on SQLite).           |
+| `cardout_db_wait_count_total`            | Times a query waited for a connection.                                  |
+| `cardout_db_wait_duration_seconds_total` | Seconds queries waited for one. Rising: raise `CARDOUT_DB_MAX_OPEN`.    |
+| `cardout_table_rows`                     | Rows of the tables that only grow, by `table`: `audit_log`, `activity`. |
+|                                          | Read at most every 10 minutes; an estimate on PostgreSQL.               |
+| `cardout_github_api_errors_total`        | Failed GitHub API requests by `class`: `rate_limited`, `unauthorized`,  |
+|                                          | `not_found`, `server`, `network`, `other`.                              |
+| `cardout_github_rate_limit_pauses_total` | Pauses begun on a GitHub rate limit.                                    |
+| `cardout_admin_alert_failures_total`     | [Alerts](#alerts) given up, by `channel`: `slack`, `telegram`.          |
 
 Requests refused by the loopback or `Host` checks are not counted, and neither is `/metrics` itself.
 
