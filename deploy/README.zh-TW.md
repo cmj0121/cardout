@@ -32,7 +32,7 @@
 client 位址與 scheme。Caddy 前方還有 TLS 終端時，請把它列入 `CARDOUT_PROXY_TRUSTED`：未設定時 Caddy 回報
 `X-Forwarded-Proto: http`，CardOut 因此不送 HSTS，也無法開始登入。公開 URL 為 `https` 時，CardOut 的 cookie 無論如何都
 帶有 `Secure`，並在第一個看起來是純 http 的請求時記錄一則指出 `CARDOUT_PROXY_TRUSTED` 的警告。
-`CARDOUT_HOST_BIND` 只在一個 host 位址上發佈：`127.0.0.1`（loopback）適合筆電，`::1` 這類 IPv6 literal 也可以。
+它在 `127.0.0.1` 上發佈，除非 `CARDOUT_HOST_BIND` 指定其他 host 位址；`::1` 這類 IPv6 literal 也可以。
 
 兩者都從環境變數讀取設定，從不使用 flag，因此 secret 不會出現在行程列表中：
 `CARDOUT_SECRET`（至少 32 bytes，例如 `openssl rand -hex 32`）、`CARDOUT_DB_DRIVER`（`sqlite` 為預設值，

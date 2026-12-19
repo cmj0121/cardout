@@ -975,55 +975,41 @@ though. So CardOut needs a role that:
 
 - logs in, and is neither `SUPERUSER` nor `BYPASSRLS`;
 - owns the database, so it may create tables in its `public` schema: the server creates and upgrades its tables at
-  start as the role in `CARDOUT_DB_DSN`;
-- owns every table and function already in that database, so the policies bind it and later upgrades may change
-  them.
+  start as the role in `CARDOUT_DB_DSN`, and so owns them.
 
-The `pg` profile's `POSTGRES_USER` (`cardout`) does not fit. The image creates the database cluster with it, which
-makes it a superuser, so it skips the policies. Keep it as the administrator for `psql`, backups and upgrades, and
-give CardOut a role of its own, here `cardout_app`:
+In service mode the server checks the role before it migrates anything, and refuses to start when the policies do not
+bind it, or when it cannot tell. `CARDOUT_ALLOW_RLS_BYPASS=1` starts anyway with a warning; `0` or unset refuses, and
+any other value stops the server in every mode. The other modes only log the warning.
 
-1. Stop every CardOut server; with Compose, `deploy/compose.sh dc stop cardout-blue cardout-green`.
-2. As the administrator, connected to CardOut's database, create the role and hand it the database, its tables and
-   its functions. Pick a password with no characters that need escaping in a URL, such as one from
-   `openssl rand -hex 24`. On a new, empty database the loops find nothing, and the server creates the tables as
-   `cardout_app` on its first start:
+**With Compose** the role is made for you. When the `postgres` service sets up a new `pg-data-19` volume, it creates
+`cardout_app` with the password in `CARDOUT_APP_DB_PASSWORD` and gives it the database `cardout`. Connect as it:
 
-   ```sh
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -v ON_ERROR_STOP=1 <<'SQL'
-   CREATE ROLE cardout_app LOGIN PASSWORD '<app password>' NOSUPERUSER NOBYPASSRLS;
-   ALTER DATABASE cardout OWNER TO cardout_app;
-   DO $$
-   DECLARE o record;
-   BEGIN
-       FOR o IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
-           EXECUTE format('ALTER TABLE public.%I OWNER TO cardout_app', o.tablename);
-       END LOOP;
-       FOR o IN SELECT oid::regprocedure AS fn FROM pg_proc WHERE pronamespace = 'public'::regnamespace LOOP
-           EXECUTE format('ALTER FUNCTION %s OWNER TO cardout_app', o.fn);
-       END LOOP;
-   END $$;
-   SQL
-   ```
+```sh
+CARDOUT_APP_DB_PASSWORD=<app password>
+CARDOUT_DB_DSN=postgres://cardout_app:<app password>@postgres:5432/cardout?sslmode=disable
+```
 
-   Outside Compose, run the same SQL with `psql` as a superuser, connected to CardOut's database. Each table's
-   sequences move with it. `REASSIGN OWNED BY cardout` does not work here: the cluster was created with `cardout`, so
-   it also owns system objects, which cannot move.
+Pick a password with nothing to escape in a URL, such as one from `openssl rand -hex 24`. It has no default, and
+`make up` refuses to start while it is unset or `change-me`, also when the volume exists already. Only the `postgres`
+container gets the variable; CardOut has the password from the DSN. The administrator `cardout` (`POSTGRES_PASSWORD`)
+is a superuser: keep it for `psql` and backups. `make up` refuses service mode on it too, unless
+`CARDOUT_ALLOW_RLS_BYPASS=1`.
 
-3. Point `CARDOUT_DB_DSN` in `.env` at the new role. `POSTGRES_PASSWORD` stays the administrator's:
+The volume is set up once, so a password changed in `.env` later must be changed in the database as well:
 
-   ```sh
-   CARDOUT_DB_DSN=postgres://cardout_app:<app password>@postgres:5432/cardout?sslmode=disable
-   ```
+```sh
+deploy/compose.sh dc --profile pg exec postgres psql -U cardout -d postgres -c '\password cardout_app'
+```
 
-   Outside Compose, use your database's host instead of `postgres`.
+**On a PostgreSQL of your own**, create the role and an empty database for it as a superuser, and name both in
+`CARDOUT_DB_DSN`:
 
-4. Start the server, with Compose `CARDOUT_DB_DRIVER=postgres make up`. It no longer logs
-   `the database role is a superuser or has BYPASSRLS`. To check the role by hand,
-   `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'cardout_app'` shows `f` for both.
+```sql
+CREATE ROLE cardout_app LOGIN PASSWORD '<app password>' NOSUPERUSER NOBYPASSRLS;
+CREATE DATABASE cardout OWNER cardout_app;
+```
 
-Back up and restore as [Backup and restore](#backup-and-restore) shows: `pg_dump` as `cardout_app` needs
-`--enable-row-security`, and a restore as the administrator needs `--role cardout_app`.
+To check a role, `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'cardout_app'` shows `f` for both.
 
 ### Backup and restore
 
@@ -1817,15 +1803,19 @@ copy, which has no file capabilities, and keeps `read_only`, `cap_drop: ALL` and
 before it listens on 8080: `flock` on `<dsn>.leader.lock` for SQLite, and `pg_advisory_lock` on a dedicated
 connection for PostgreSQL. Until it holds the lock it listens only on 8081, where `/healthz` is 200 and `/readyz`
 is 503. Caddy retries a closed 8080 for 40 seconds (`lb_try_duration`) and checks `/readyz` with `Host:
-127.0.0.1:8080`, so a switch does not hand the client a 503 from the process that is not the writer. It forwards
+127.0.0.1:8080`, so a switch does not hand the client a 503 from the process that is not the writer. A request held
+longer, as during a long migration, gets a `502`; `CARDOUT_READY_WAIT` does not change that. Caddy probes every
+500 ms and drops a color after three failed probes in a row, so one slow answer does not take the only color away. It
+forwards
 the request `Host` with its port. The guard allows the listen port inside the container (`127.0.0.1:8080` or
 `localhost:8080`), so `make up` probes with that `Host` even when `CARDOUT_HOST_PORT` is not 8080. A browser on
 another published port needs `CARDOUT_PUBLIC_URL` set to that origin.
 
-By default the port is published on every IPv4 and IPv6 address of the host. On a laptop, set
-`CARDOUT_HOST_BIND=127.0.0.1` so only the machine itself reaches it. `CARDOUT_HOST_BIND` takes any host address,
-an IPv6 literal such as `::1` included, and `make up` checks readiness on it; `CARDOUT_HOST_PORT` stays the port
-number. Every service keeps its log in
+By default the port is published on `127.0.0.1`, so only the machine itself reaches it: a TLS proxy on the same host
+does, other hosts do not. To let them in, set `CARDOUT_HOST_BIND` to the host address they reach, or to `0.0.0.0` for
+every IPv4 address; an IPv6 literal such as `::1` works too. `make up` checks readiness on that address, and warns when
+it is unset while `CARDOUT_PUBLIC_URL` is not loopback; behind a proxy on the same host, set it to `127.0.0.1` to say
+that this is meant. `CARDOUT_HOST_PORT` stays the port number. Every service keeps its log in
 Docker's `json-file` driver, rotated at 10 MB with three files kept.
 
 Caddy trusts no peer by default: it sets `X-Forwarded-For` to the connecting address and `X-Forwarded-Proto` to the
@@ -1843,8 +1833,24 @@ place`. If the check passes, it stops the old color. The old process drains, clo
 lock. The new process then opens 8080. If that `/readyz` does not pass, `make up` prints `make up: new version did
 not become ready; rolling back to the previous version` and rolls back on its own (see [Rollback](#rollback)): it
 removes the new color, migrates the schema back to the version the previous color runs on, and starts that color
-again. After a successful switch the new color's restart policy is `unless-stopped`. Before it starts the new color, on
-SQLite, `make up` keeps a snapshot of the database in the volume (see [Backup and restore](#backup-and-restore)).
+again. After a successful switch the new color's restart policy is `unless-stopped`. Before it starts the new color,
+`make up` saves the database (see [Backup and restore](#backup-and-restore)). To go back after a switch that worked,
+see [Rollback](#rollback).
+
+Before it builds, `make up` stops, with nothing started or changed, when:
+
+- `CARDOUT_DB_DRIVER` is `postgres` and `POSTGRES_PASSWORD` is unset or `change-me`, even when the DSN names a
+  PostgreSQL elsewhere, since the bundled `postgres` service starts with it too;
+- on the bundled PostgreSQL, `CARDOUT_APP_DB_PASSWORD` is unset or `change-me`, the DSN names another database than
+  `cardout`, or service mode would connect as the superuser `cardout` (see
+  [A non-superuser role](#a-non-superuser-role));
+- in service mode, new repositories are reviewed and `CARDOUT_ADMINS` is empty (see
+  [Reviewing new repositories](#reviewing-new-repositories));
+- `CARDOUT_READY_WAIT` is not a whole number of 1 or more, or a CPU limit is more than the host has;
+- a backup, or another `make up`, `make rollback` or `make restore`, is running.
+
+It warns, and goes on, for each of `.env` and the files in `secrets/` that the group or others may read:
+`make up: warning: .env is readable by other users; chmod 600 .env`.
 
 If `make up`, `make import` or `make export` fails or is interrupted (Ctrl-C or `SIGTERM`), it puts things back
 before it exits: it removes the new color, starts the color that was serving, and deletes the export's temporary
@@ -1909,45 +1915,77 @@ Behind a TLS proxy, `CARDOUT_TRUSTED_PROXY` takes the comma-separated ranges the
 Docker network's; compose cannot add `--trusted-proxy` only when it is set, so the server reads the variable in
 service mode, and ignores it in public mode.
 
-The container gets only `CARDOUT_SECRET`, `CARDOUT_DB_DRIVER`, `CARDOUT_DB_DSN`, `CARDOUT_TOKEN`, `CARDOUT_OWNER`,
-`CARDOUT_TRUSTED_PROXY` and the `CARDOUT_GITHUB_*` variables from that environment, not the whole `.env`. The GitHub
+The container gets only the variables that `x-cardout.environment` in `deploy/compose.yaml` lists, which are all the
+server reads, and not the whole `.env`: the passwords of PostgreSQL stay out of it, but for the one in the DSN. The GitHub
 sign-in variables reach it in both modes. In public mode the container listens on `0.0.0.0`, so the server skips
 sign-in with a warning; the client ID and secret must still be set together, and need `CARDOUT_SECRET`. It runs
 with a read-only root filesystem (`/tmp` is a tmpfs, `/data` the volume), every Linux capability dropped and
 `no-new-privileges`.
 
-To use PostgreSQL, the `pg` profile adds a `postgres:19.0-alpine3.24` service. Set these in `.env`, then start it:
+#### Host settings
+
+`make`, the backup job and Compose itself read these from the environment or `.env`; the server never sees them.
+Write them in `.env` as plain `KEY=value` lines, since the scripts read no `export`, `${VAR}`, escapes or values over
+several lines.
+
+| Setting                          | Default                    | What it is                                          |
+| -------------------------------- | -------------------------- | --------------------------------------------------- |
+| `CARDOUT_HOST_BIND`              | `127.0.0.1`                | The host address the port is published on.          |
+| `CARDOUT_HOST_PORT`              | `8080`                     | The published port.                                 |
+| `CARDOUT_PROXY_TRUSTED`          | none                       | Space-separated ranges of a proxy before Caddy.     |
+| `CARDOUT_MEM_LIMIT`              | `1g`                       | Memory of one color.                                |
+| `CARDOUT_CPUS`                   | `2`                        | CPUs of one color.                                  |
+| `CARDOUT_PIDS_LIMIT`             | `512`                      | Processes of one color, its `git` ones included.    |
+| `CARDOUT_PG_MEM_LIMIT`           | `1g`                       | Memory of `postgres`.                               |
+| `CARDOUT_PG_CPUS`                | `2`                        | CPUs of `postgres`.                                 |
+| `CARDOUT_READY_WAIT`             | `60`                       | Seconds to wait for a new version's `/readyz`.      |
+| `CARDOUT_SNAPSHOT_DIR`           | `./cardout-data/snapshots` | Where `make up` dumps PostgreSQL before an upgrade. |
+| `CARDOUT_SNAPSHOT_KEEP`          | `5`                        | How many of those copies stay, on SQLite too.       |
+| `CARDOUT_STATE_DIR`              | `./cardout-data/deploy`    | Where the record for `make rollback` is.            |
+| `CARDOUT_BACKUP_DIR`             | none, required by the job  | Where the [nightly backup][nightly] writes.         |
+| `CARDOUT_BACKUP_KEEP`            | `14`                       | How many nightly backups stay.                      |
+| `POSTGRES_PASSWORD`              | none                       | The password of the administrator `cardout`.        |
+| `CARDOUT_APP_DB_PASSWORD`        | none                       | The password of `cardout_app`.                      |
+| `CARDOUT_ALLOW_WEAK_PG_PASSWORD` | off                        | `1` lets `POSTGRES_PASSWORD` be `change-me`.        |
+
+[nightly]: ../deploy/README.md#nightly-backup-of-the-compose-deployment
+
+Both colors run while `make up` switches, so the host needs twice the limits of one. The proxy and the number of
+processes of `postgres` have fixed limits. The defaults are starting values: watch `docker stats` under your own load.
+Raise `CARDOUT_READY_WAIT` when a migration takes longer than a minute, since `make up` otherwise takes the new version
+for failed; it also lengthens the waits for `/healthz`, for `postgres` and for the previous version after a failure.
+
+`make up` also reads `CARDOUT_MODE`, `CARDOUT_PUBLIC_URL`, `CARDOUT_ADMINS`, `CARDOUT_REPO_REVIEW`,
+`CARDOUT_ALLOW_RLS_BYPASS` and the two `CARDOUT_DB_*` that choose the database, for the checks above.
+
+#### PostgreSQL in Compose
+
+To use PostgreSQL, the `pg` profile adds a `postgres:19.0-alpine3.24` service. Set these in `.env`, then run `make up`:
 
 ```sh
 CARDOUT_DB_DRIVER=postgres
-CARDOUT_DB_DSN=postgres://cardout:<password>@postgres:5432/cardout?sslmode=disable
-POSTGRES_PASSWORD=<password>
-```
-
-```sh
-CARDOUT_DB_DRIVER=postgres make up
+CARDOUT_DB_DSN=postgres://cardout_app:<app password>@postgres:5432/cardout?sslmode=disable
+CARDOUT_APP_DB_PASSWORD=<app password>
+POSTGRES_PASSWORD=<another password>
 ```
 
 `make up` adds the `pg` profile only when `CARDOUT_DB_DRIVER` is `postgres` (the shell value wins over `.env`).
 `make down` always includes that profile and the `green` profile, and still keeps the volumes.
 
-`POSTGRES_PASSWORD` has no default: set your own before you use the profile, and use the same one in the DSN.
-Unset, compose passes postgres an empty password, which the image refuses to initialize a database with. While it
-is unset or `change-me`, `make up` stops before it builds or starts anything, exits non-zero and says what to set:
+Neither password has a default. `CARDOUT_APP_DB_PASSWORD` is the one in the DSN: it belongs to `cardout_app`, the role
+CardOut connects as (see [A non-superuser role](#a-non-superuser-role)). `POSTGRES_PASSWORD` belongs to the
+administrator `cardout`, a superuser. While either is unset or `change-me`, `make up` stops before it builds or starts
+anything, exits non-zero and says what to set. The database must be named `cardout`, the one `make up`, `make backup`
+and `make restore` dump and restore.
 
-```text
-make up: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was started.
-make up: set POSTGRES_PASSWORD=<password> in .env, and use the same password in CARDOUT_DB_DSN.
-```
+With a DSN on a PostgreSQL elsewhere, the `postgres` service starts all the same and `POSTGRES_PASSWORD` is still
+needed; `CARDOUT_APP_DB_PASSWORD` and the database name are not checked.
 
 For a throwaway local development database only, `CARDOUT_ALLOW_WEAK_PG_PASSWORD=1` (in the shell or `.env`) lets
-`make up` start on `change-me` anyway with a warning. It does not start postgres with no password at all. Any other
+`make up` start with `POSTGRES_PASSWORD` at `change-me` anyway, with a warning. It does not start postgres with no
+password at all, and does not cover `CARDOUT_APP_DB_PASSWORD`. Any other
 value, or none, keeps the refusal. Never set it on a server that
 others use.
-
-That DSN connects as `POSTGRES_USER`, a superuser, which skips the row-level security between workspaces. Before
-the server serves anyone else, give CardOut a role of its own (see [A non-superuser role](#a-non-superuser-role) and
-the [Production checklist](#production-checklist)).
 
 The profile keeps its data in the `pg-data-19` volume. PostgreSQL 18 and later keep data under
 `/var/lib/postgresql/<major>/docker`, so the volume is mounted at `/var/lib/postgresql`.

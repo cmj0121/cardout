@@ -31,8 +31,8 @@ scheme from the trusted proxy's headers. With a TLS terminator in front of Caddy
 unset, Caddy reports `X-Forwarded-Proto: http`, so CardOut sends no HSTS and sign-in does not start. CardOut keeps
 its cookies `Secure` under an `https` public URL either way, and logs one warning naming `CARDOUT_PROXY_TRUSTED` on
 the first request it sees as plain http.
-`CARDOUT_HOST_BIND` publishes it on one host address only: `127.0.0.1` (loopback) suits a laptop, and an IPv6
-literal such as `::1` also works.
+It is published on `127.0.0.1` unless `CARDOUT_HOST_BIND` names another host address; an IPv6 literal such as `::1`
+also works.
 
 Both read settings from the environment, never flags, so the secret stays out of the process list:
 `CARDOUT_SECRET` (at least 32 bytes, e.g. `openssl rand -hex 32`), `CARDOUT_DB_DRIVER` (`sqlite`, the default,
