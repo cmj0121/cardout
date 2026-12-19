@@ -409,6 +409,68 @@ db_host() {
 	printf '%s' "$host"
 }
 
+# db_user prints the user CARDOUT_DB_DSN connects as, from a URL or a keyword/value string.
+db_user() {
+	local dsn user=""
+	dsn=$(compose_value CARDOUT_DB_DSN)
+	case "$dsn" in
+	*://*)
+		dsn=${dsn#*://}
+		dsn=${dsn%%[/?]*}
+		case "$dsn" in
+		*@*)
+			user=${dsn%@*}
+			user=${user%%:*}
+			;;
+		esac
+		;;
+	*)
+		user=$(printf '%s\n' "$dsn" | tr ' ' '\n' | sed -n 's/^user=//p' | tail -n 1)
+		user=${user#[\'\"]}
+		user=${user%[\'\"]}
+		;;
+	esac
+	printf '%s' "$user"
+}
+
+# service_mode passes when the colors run in service mode, which compose.yaml takes from
+# CARDOUT_MODE.
+service_mode() {
+	[ "$(compose_value CARDOUT_MODE)" = "service" ]
+}
+
+# check_pg_role stops make up before anything is built or started when the compose PostgreSQL
+# would not get the role CardOut is meant to connect as, or service mode would run on the
+# wrong one. The postgres container creates cardout_app with CARDOUT_APP_DB_PASSWORD when it
+# sets up a new volume, and only then, so a missing or placeholder password stops whatever
+# CARDOUT_DB_DSN connects as. In service mode the superuser cardout stops too: it skips the
+# row-level security between workspaces, which the server refuses, but only once it is built;
+# CARDOUT_ALLOW_RLS_BYPASS=1 lets it through, as it does in the server. A database on another
+# host is left to the server's own check.
+check_pg_role() {
+	if [ "$(db_driver)" != "postgres" ] || [ "$(db_host)" != "postgres" ]; then
+		return 0
+	fi
+	case "$(compose_value CARDOUT_APP_DB_PASSWORD)" in
+	"" | change-me)
+		cat >&2 <<'MSG'
+make up: CARDOUT_APP_DB_PASSWORD is unset or the placeholder change-me, so nothing was started.
+make up: the postgres container creates the role cardout_app with it when it sets up a new volume, and only then.
+make up: set CARDOUT_APP_DB_PASSWORD=<password> in .env; to connect as cardout_app, use the same password in CARDOUT_DB_DSN.
+MSG
+		exit 1
+		;;
+	esac
+	if service_mode && [ "$(db_user)" = "cardout" ] && [ "$(compose_value CARDOUT_ALLOW_RLS_BYPASS)" != "1" ]; then
+		cat >&2 <<'MSG'
+make up: CARDOUT_MODE=service would connect to PostgreSQL as cardout, a superuser that skips the row-level security between workspaces, so nothing was started.
+make up: connect as cardout_app instead: use cardout_app and the password in CARDOUT_APP_DB_PASSWORD in CARDOUT_DB_DSN.
+make up: CARDOUT_ALLOW_RLS_BYPASS=1 starts on the superuser anyway.
+MSG
+		exit 1
+	fi
+}
+
 # host_dir prints the host directory the setting $1 names, or the default $2, and creates
 # it for this user alone when it is missing.
 host_dir() {
@@ -799,6 +861,7 @@ write_record() {
 
 cmd_up() {
 	check_pg_password
+	check_pg_role
 	ready_wait=$(ready_tries up) || exit 1
 	check_cpus
 	warn_modes

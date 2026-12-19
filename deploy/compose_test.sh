@@ -273,7 +273,7 @@ run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass || fail "exit $?
 logged " snapshot " && fail "snapshot taken on postgres"
 
 # PostgreSQL in the compose stack: an upgrade dumps it to the host before the new color starts.
-pg_env=(CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass
+pg_env=(CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass CARDOUT_APP_DB_PASSWORD=app-pass
 	"CARDOUT_DB_DSN=postgres://cardout:s3cret-pass@postgres:5432/cardout?sslmode=disable")
 dump_call="exec -T postgres pg_dump -U cardout -d cardout -Fc"
 dump_name='cardout-[0-9]{8}T[0-9]{6}Z-schema5\.dump'
@@ -439,7 +439,8 @@ for dsn in "postgres://cardout:pw@postgres:5432/cardout?application_name=a@b" \
 	"host='postgres' user=cardout dbname=cardout" 'host="postgres" user=cardout'; do
 	dsn_case=$((dsn_case + 1))
 	setup "dump-dsn-$dsn_case" postgres proxy cardout-blue
-	run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass "CARDOUT_DB_DSN=$dsn" || fail "exit $?: $(cat "$FAKE/out")"
+	run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass CARDOUT_APP_DB_PASSWORD=app-pass \
+		"CARDOUT_DB_DSN=$dsn" || fail "exit $?: $(cat "$FAKE/out")"
 	logged "$dump_call" || fail "no dump for $dsn: $(cat "$FAKE/out")"
 done
 
@@ -450,7 +451,7 @@ grep -q "no pre-upgrade dump is taken for an external database" "$FAKE/out" || f
 logged "pg_dump" && fail "dumped an external database"
 
 setup dump-keyword-dsn postgres proxy cardout-blue
-run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass CARDOUT_APP_DB_PASSWORD=app-pass \
 	"CARDOUT_DB_DSN=host=postgres user=cardout password=s3cret-pass dbname=cardout" || fail "exit $?: $(cat "$FAKE/out")"
 logged "$dump_call" || fail "no dump for a keyword DSN on the compose database: $(cat "$FAKE/out")"
 
@@ -1252,6 +1253,115 @@ printf '%s\n' CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
 run_up CARDOUT_DB_DSN= || fail "exit $?: $(cat "$FAKE/out")"
 logged "pg_dump" && fail "dumped the compose database past an empty CARDOUT_DB_DSN"
 running cardout-green || fail "cardout-green is not running"
+
+# The role on the compose PostgreSQL: service mode on the superuser stops before the build.
+svc_env=(CARDOUT_MODE=service CARDOUT_ADMINS=octocat CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass
+	CARDOUT_APP_DB_PASSWORD=app-pass)
+super_dsn="CARDOUT_DB_DSN=postgres://cardout:s3cret-pass@postgres:5432/cardout?sslmode=disable"
+app_dsn="CARDOUT_DB_DSN=postgres://cardout_app:app-pass@postgres:5432/cardout?sslmode=disable"
+role_refused() {
+	local line
+	for line in "as cardout, a superuser" "connect as cardout_app instead" \
+		"the password in CARDOUT_APP_DB_PASSWORD" "CARDOUT_ALLOW_RLS_BYPASS=1 starts on the superuser anyway"; do
+		grep -q -- "$line" "$FAKE/out" || fail "refusal lacks \"$line\": $(cat "$FAKE/out")"
+	done
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	return 0
+}
+
+setup pg-role-superuser
+run_up "${svc_env[@]}" "$super_dsn" && fail "make up started service mode on the superuser"
+role_refused
+
+setup pg-role-superuser-keywords
+run_up "${svc_env[@]}" "CARDOUT_DB_DSN=host=postgres user='cardout' password=s3cret-pass dbname=cardout" &&
+	fail "make up started service mode on the superuser of a keyword DSN"
+role_refused
+
+setup pg-role-superuser-env-file
+printf '%s\n' "${svc_env[@]}" "$super_dsn" >"$repo/.env"
+run_up && fail "make up started service mode on the superuser in .env"
+role_refused
+
+# A comment after the value is not part of it, as compose reads .env.
+setup pg-role-superuser-env-file-comment
+printf '%s\n' "${svc_env[@]}" "$super_dsn" | sed 's/^CARDOUT_MODE=service$/CARDOUT_MODE=service # production/' >"$repo/.env"
+grep -qx 'CARDOUT_MODE=service # production' "$repo/.env" || fail "the case lost its comment"
+run_up && fail "make up read the comment after CARDOUT_MODE as part of the mode"
+role_refused
+
+setup pg-role-superuser-allowed
+run_up "${svc_env[@]}" "$super_dsn" CARDOUT_ALLOW_RLS_BYPASS=1 || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue is not running"
+
+setup pg-role-superuser-allowed-not-one
+run_up "${svc_env[@]}" "$super_dsn" CARDOUT_ALLOW_RLS_BYPASS=yes &&
+	fail "make up started with CARDOUT_ALLOW_RLS_BYPASS=yes"
+role_refused
+
+# An environment variable set to nothing reaches the container empty, whatever .env says.
+setup pg-role-superuser-allowed-empty-env
+echo 'CARDOUT_ALLOW_RLS_BYPASS=1' >"$repo/.env"
+run_up "${svc_env[@]}" "$super_dsn" CARDOUT_ALLOW_RLS_BYPASS= && fail "make up read .env past an empty variable"
+role_refused
+
+setup pg-role-superuser-standalone
+run_up "${pg_env[@]}" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue is not running"
+
+# The server's own check covers a database on another host, which needs no app role of ours.
+setup pg-role-external
+run_up CARDOUT_MODE=service CARDOUT_ADMINS=octocat CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=postgres://cardout:s3cret-pass@db.example.com:5432/cardout" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue is not running"
+
+setup pg-role-app
+run_up "${svc_env[@]}" "$app_dsn" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue is not running"
+running postgres || fail "postgres is not running"
+
+# The postgres container creates cardout_app on a new volume only, so make up stops without
+# the password it creates it with, whatever role and mode CardOut would run on.
+app_password_refused() {
+	local line
+	for line in "CARDOUT_APP_DB_PASSWORD is unset or the placeholder change-me" \
+		"creates the role cardout_app with it when it sets up a new volume, and only then" \
+		"set CARDOUT_APP_DB_PASSWORD=<password> in .env"; do
+		grep -q -- "$line" "$FAKE/out" || fail "refusal lacks \"$line\": $(cat "$FAKE/out")"
+	done
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	return 0
+}
+for password in "" change-me; do
+	setup "pg-role-app-password-${password:-empty}"
+	run_up "${svc_env[@]}" "$app_dsn" CARDOUT_APP_DB_PASSWORD="$password" &&
+		fail "make up started on cardout_app with the password \"$password\""
+	app_password_refused
+
+	setup "pg-role-superuser-standalone-password-${password:-empty}"
+	run_up "${pg_env[@]}" CARDOUT_APP_DB_PASSWORD="$password" &&
+		fail "make up started a standalone install with the app password \"$password\""
+	app_password_refused
+done
+
+setup pg-role-app-password-unset
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass "$super_dsn" &&
+	fail "make up started a standalone install without the app password"
+app_password_refused
+
+setup pg-role-app-password-env-file
+printf '%s\n' "${pg_env[@]}" >"$repo/.env"
+run_up CARDOUT_APP_DB_PASSWORD= && fail "make up read .env past an empty CARDOUT_APP_DB_PASSWORD"
+app_password_refused
+
+# The weak-password flag is for POSTGRES_PASSWORD alone.
+setup pg-role-app-password-allow-weak
+run_up "${pg_env[@]}" CARDOUT_APP_DB_PASSWORD=change-me CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 &&
+	fail "CARDOUT_ALLOW_WEAK_PG_PASSWORD let the app role's placeholder through"
+app_password_refused
+
+setup pg-role-sqlite
+run_up CARDOUT_MODE=service CARDOUT_ADMINS=octocat "$super_dsn" || fail "exit $?: $(cat "$FAKE/out")"
 
 setup sqlite-no-warning
 run_up || fail "exit $?"
