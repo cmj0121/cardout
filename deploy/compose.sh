@@ -165,6 +165,22 @@ MSG
 	exit 1
 }
 
+# warn_modes names each of .env and the files in secrets/ that its group or others may read.
+warn_modes() {
+	local file
+	for file in .env secrets/* secrets/.[!.]*; do
+		if [ ! -f "$file" ]; then
+			continue
+		fi
+		# ls prints the mode alike on GNU and BSD, which stat does not; -L reads a link's target.
+		case "$(ls -ldL "$file" 2>/dev/null)" in
+		????r* | ???????r*)
+			echo "make up: warning: $file is readable by other users; chmod 600 $file" >&2
+			;;
+		esac
+	done
+}
+
 # Work an interrupted or failed run must undo: a temp file to remove, a color to drop,
 # the schema version to migrate back to, a stopped container to start again and the color
 # it is, whose /readyz is then awaited.
@@ -614,6 +630,7 @@ write_record() {
 
 cmd_up() {
 	check_pg_password
+	warn_modes
 	local version commit image
 	version=$(build_version)
 	commit=$(build_commit)

@@ -554,6 +554,40 @@ logged "start id-cardout-blue" || fail "cardout-blue was not started again"
 grep -q "nothing to migrate back" "$FAKE/out" || fail "no unchanged schema message: $(cat "$FAKE/out")"
 logged "migrate down-to" && fail "migrated down a schema the new version left alone"
 
+# .env and the files in secrets/ hold credentials: make up names each one its group or
+# others may read, and starts all the same.
+setup modes
+mkdir "$repo/secrets"
+touch "$repo/.env" "$repo/secrets/app.pem" "$repo/secrets/other key.pem" "$repo/secrets/own.pem"
+chmod 644 "$repo/.env"
+chmod 640 "$repo/secrets/app.pem"
+chmod 604 "$repo/secrets/other key.pem"
+chmod 600 "$repo/secrets/own.pem"
+echo token >"$repo/secrets/.token"
+chmod 644 "$repo/secrets/.token"
+mkdir "$repo/secrets/.cache"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+for file in .env secrets/app.pem "secrets/other key.pem"; do
+	grep -qxF "make up: warning: $file is readable by other users; chmod 600 $file" "$FAKE/out" ||
+		fail "no warning for $file: $(cat "$FAKE/out")"
+done
+grep -qxF "make up: warning: secrets/.token is readable by other users; chmod 600 secrets/.token" "$FAKE/out" ||
+	fail "no warning for a dotfile: $(cat "$FAKE/out")"
+grep -q "own.pem" "$FAKE/out" && fail "warned on a file only its owner reads: $(cat "$FAKE/out")"
+[ "$(grep -c "is readable by other users" "$FAKE/out")" = 4 ] || fail "want 4 warnings: $(cat "$FAKE/out")"
+
+setup modes-private
+mkdir "$repo/secrets"
+touch "$repo/.env" "$repo/secrets/app.pem"
+chmod 600 "$repo/.env"
+chmod 400 "$repo/secrets/app.pem"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "is readable by other users" "$FAKE/out" && fail "warned on private files: $(cat "$FAKE/out")"
+
+setup modes-none
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "is readable by other users" "$FAKE/out" && fail "warned without .env or secrets: $(cat "$FAKE/out")"
+
 # The new version migrated the schema and then failed /readyz: the schema goes back to the
 # version the previous binary expects, so it is ready again.
 setup rollback proxy cardout-blue
