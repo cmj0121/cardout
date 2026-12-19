@@ -14,7 +14,7 @@ cat >"$work/stub/docker" <<'EOF'
 # Fake docker. State lives in $FAKE: running/<svc>, exists/<svc>,
 # health-fail/<svc>, never-ready/<svc>, interrupt-ready/<svc>, interrupt-stop/<svc>, interrupt-run,
 # interrupt-export, start-fail, stop-fail, snapshot-fail, dump-fail, dump-empty, rmi-fail, tag-fail,
-# image-missing; volume-snapshot holds the newest snapshot in the data volume; ncpu
+# image-missing, pg-unready; volume-snapshot holds the newest snapshot in the data volume; ncpu
 # holds the host's CPU count, and without it docker info fails; every call is appended to
 # $FAKE/log.
 # The schema: schema holds its version, migrates/<svc> the version <svc> migrates it to when it
@@ -124,6 +124,7 @@ exec)
 			echo '{"cards":[]}'
 			;;
 		*"cardout backup --file -"*) printf 'SQLite format 3' ;;
+		*"pg_isready "*) [ -e "$FAKE/pg-unready" ] && exit 1 || exit 0 ;;
 		*"pg_dump "*)
 			[ -e "$FAKE/dump-fail" ] && exit 1
 			[ -e "$FAKE/dump-empty" ] && exit 0
@@ -345,11 +346,66 @@ logged " up -d" && fail "something was started: $(cat "$FAKE/log")"
 [ -z "$(ls -A "$repo/cardout-data/snapshots")" ] || fail "a failed dump left: $(ls -A "$repo/cardout-data/snapshots")"
 [ -e "$repo/cardout-data/deploy/rollback" ] && fail "a rollback record was written"
 
+# With no color running PostgreSQL is started alone and asked for its schema version: only a
+# database without a schema, a first start, has nothing to dump.
+pg_alone="up -d --no-build postgres "
+pg_probe="exec -T postgres pg_isready -q -h 127.0.0.1 -U cardout -d cardout"
+fresh_call="up -d --no-build --remove-orphans postgres proxy cardout-blue"
+
 setup dump-first-start
+echo 0 >"$FAKE/schema"
+echo 5 >"$FAKE/migrates/cardout-blue"
 run_up "${pg_env[@]}" || fail "exit $?: $(cat "$FAKE/out")"
+before "$pg_alone" "$pg_probe" || fail "postgres not started and awaited first: $(cat "$FAKE/log")"
+before "$pg_probe" " migrate version" || fail "schema read before postgres was ready: $(cat "$FAKE/log")"
 logged "pg_dump" && fail "dumped on a first start"
 grep -q "external database" "$FAKE/out" && fail "first start warned: $(cat "$FAKE/out")"
 running postgres || fail "postgres is not running"
+running cardout-blue || fail "cardout-blue is not running"
+[ -e "$repo/cardout-data/snapshots" ] && fail "a first start created the snapshot directory"
+
+# After make down, a crash or a stop, the database exists: it is dumped before blue migrates it.
+for was in down stopped; do
+	if [ "$was" = down ]; then setup dump-after-down; else setup dump-after-stopped postgres proxy; fi
+	echo 6 >"$FAKE/migrates/cardout-blue"
+	run_up "${pg_env[@]}" || fail "exit $?: $(cat "$FAKE/out")"
+	before "$pg_alone" "$pg_probe" || fail "postgres not started and awaited first: $(cat "$FAKE/log")"
+	before "$dump_call" "$fresh_call" || fail "no dump before blue migrates: $(cat "$FAKE/log")"
+	dumps="$repo/cardout-data/snapshots"
+	[ "$(ls -A "$dumps" | grep -cE "^$dump_name\$")" = 1 ] && [ "$(ls -A "$dumps" | wc -l)" -eq 1 ] ||
+		fail "want one dump named for schema 5, got: $(ls -A "$dumps")"
+	running cardout-blue || fail "cardout-blue is not running"
+done
+
+setup dump-after-down-fails
+touch "$FAKE/dump-fail"
+run_up "${pg_env[@]}" && fail "make up succeeded without a dump"
+grep -qx "make up: could not dump the database; CardOut was not started" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+logged "$fresh_call" && fail "something that migrates was started: $(cat "$FAKE/log")"
+[ -e "$FAKE/exists/cardout-blue" ] && fail "cardout-blue was started"
+
+setup dump-after-down-version-fails
+touch "$FAKE/version-fail"
+run_up "${pg_env[@]}" && fail "make up succeeded without the schema version"
+grep -qx "make up: could not read the schema version; CardOut was not started" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+logged "pg_dump" && fail "dumped without a schema version"
+[ -e "$FAKE/exists/cardout-blue" ] && fail "cardout-blue was started"
+
+setup dump-after-down-pg-unready
+touch "$FAKE/pg-unready"
+run_up "${pg_env[@]}" CARDOUT_READY_WAIT=2 && fail "make up succeeded without PostgreSQL"
+grep -qx "make up: PostgreSQL did not become ready, so no dump was taken; CardOut was not started" "$FAKE/out" ||
+	fail "no message: $(cat "$FAKE/out")"
+[ "$(grep -c "$pg_probe" "$FAKE/log")" = 4 ] || fail "want 4 probes in 2 s, got $(grep -c "$pg_probe" "$FAKE/log")"
+logged " migrate version" && fail "schema read from a database that is not ready"
+[ -e "$FAKE/exists/cardout-blue" ] && fail "cardout-blue was started"
+
+setup dump-external-first-start
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=postgres://cardout:pw@db.example.com:5432/cardout" || fail "exit $?: $(cat "$FAKE/out")"
+logged "$pg_alone" && fail "the compose postgres was started alone for an external database"
+logged "pg_dump" && fail "dumped an external database"
+grep -q "external database" "$FAKE/out" && fail "first start warned: $(cat "$FAKE/out")"
 
 setup dump-external proxy cardout-blue
 run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \

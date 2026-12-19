@@ -621,15 +621,40 @@ active_color() {
 	return 1
 }
 
-# snapshot_pg dumps the compose PostgreSQL to the snapshot directory on the host before a
-# running version is upgraded, and keeps the newest CARDOUT_SNAPSHOT_KEEP dumps. A first
-# start has nothing to dump, and a database on another host is its operator's to dump.
+# start_pg starts the compose PostgreSQL alone and waits until it accepts connections over
+# TCP, as CardOut reaches it; the socket the image's healthcheck probes also answers while
+# a new data directory is still being set up.
+start_pg() {
+	if ! compose up -d --no-build postgres >/dev/null; then
+		echo "make up: could not start PostgreSQL; CardOut was not started" >&2
+		exit 1
+	fi
+	local i=0
+	while [ "$i" -lt "$ready_wait" ]; do
+		if compose exec -T postgres pg_isready -q -h 127.0.0.1 -U cardout -d cardout >/dev/null 2>&1; then
+			return 0
+		fi
+		i=$((i + 1))
+		sleep 0.5
+	done
+	echo "make up: PostgreSQL did not become ready, so no dump was taken; CardOut was not started" >&2
+	exit 1
+}
+
+# snapshot_pg dumps the compose PostgreSQL to the snapshot directory on the host before the
+# new build starts and migrates it, and keeps the newest CARDOUT_SNAPSHOT_KEEP dumps. With no
+# color running PostgreSQL is started alone for it; only a database without a schema yet has
+# nothing to dump. A database on another host is its operator's to dump.
 snapshot_pg() {
+	local serving=1 left="the running version was left in place"
 	if ! running_service cardout-blue && ! running_service cardout-green; then
-		return 0
+		serving=0
+		left="CardOut was not started"
 	fi
 	if [ "$(db_host)" != "postgres" ]; then
-		echo "make up: warning: no pre-upgrade dump is taken for an external database" >&2
+		if [ "$serving" -eq 1 ]; then
+			echo "make up: warning: no pre-upgrade dump is taken for an external database" >&2
+		fi
 		return 0
 	fi
 	local keep schema dir tmp file
@@ -639,19 +664,28 @@ snapshot_pg() {
 	*) keep=$((10#$keep)) ;;
 	esac
 	if [ "$keep" -lt 1 ]; then
-		echo "make up: CARDOUT_SNAPSHOT_KEEP must be a whole number of 1 or more; the running version was left in place" >&2
+		echo "make up: CARDOUT_SNAPSHOT_KEEP must be a whole number of 1 or more; $left" >&2
 		exit 1
+	fi
+	if [ "$serving" -eq 0 ]; then
+		start_pg
 	fi
 	if ! schema=$(schema_version); then
-		echo "make up: could not read the schema version; the running version was left in place" >&2
+		echo "make up: could not read the schema version; $left" >&2
 		exit 1
 	fi
-	dir=$(host_dir CARDOUT_SNAPSHOT_DIR ./cardout-data/snapshots)
+	if [ "$serving" -eq 0 ] && [ "$schema" -eq 0 ]; then
+		return 0
+	fi
+	if ! dir=$(host_dir CARDOUT_SNAPSHOT_DIR ./cardout-data/snapshots); then
+		echo "make up: could not create the snapshot directory; $left" >&2
+		exit 1
+	fi
 	tmp=$(mktemp "$dir/.dump.XXXXXX")
 	cleanup_tmp=$tmp
 	chmod 600 "$tmp"
 	if ! compose exec -T postgres pg_dump -U cardout -d cardout -Fc >"$tmp" || [ ! -s "$tmp" ]; then
-		echo "make up: could not dump the database; the running version was left in place" >&2
+		echo "make up: could not dump the database; $left" >&2
 		exit 1
 	fi
 	file=$dir/cardout-$(date -u +%Y%m%dT%H%M%SZ)-schema$schema.dump
