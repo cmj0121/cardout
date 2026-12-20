@@ -7,8 +7,9 @@
 override CONFIRM := $(value CONFIRM)
 override FILE := $(value FILE)
 override ON_CONFLICT := $(value ON_CONFLICT)
+override RELEASE := $(value RELEASE)
 override REPLACE_DAMAGED := $(value REPLACE_DAMAGED)
-export CONFIRM FILE ON_CONFLICT REPLACE_DAMAGED
+export CONFIRM FILE ON_CONFLICT RELEASE REPLACE_DAMAGED
 
 all:				# nothing to prepare
 
@@ -19,8 +20,8 @@ test:				# test compose.sh against a stub docker
 
 cover:				# no coverage to measure
 
-up:				# build and start CardOut, or switch to the new build
-	bash compose.sh up
+up:				# build and start CardOut, or switch to the new build; RELEASE=X.Y.Z with CARDOUT_COMPOSE_FILE
+	bash compose.sh up "$$RELEASE"
 
 down:				# stop and remove containers, keep data volumes
 	bash compose.sh down
