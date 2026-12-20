@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests deploy/compose.sh against stub docker, curl and sleep, so no Docker is needed.
+# Tests deploy/compose.sh and deploy/backup.sh against stub docker, curl and sleep, so no Docker is needed.
 # The stub models the leader lock: a running color is ready only while it is the
 # only running color, unless it is marked never-ready or its binary expects another schema.
 set -euo pipefail
@@ -23,6 +23,13 @@ cat >"$work/stub/docker" <<'EOF'
 # starts, binary/<svc> the only version <svc> is ready on; version-fail and down-fail fail
 # migrate version and migrate down-to, and version-fail-after holds how many migrate version
 # calls succeed before the rest fail.
+# PostgreSQL: dump-bad and dump-cut fail listing and reading an archive, dump-foreign lists another
+# application's; objects holds how many objects the database has (none without it), objects-fail
+# fails counting them, restore-fail and interrupt-restore stop pg_restore, and restored holds
+# what it read. role-missing is a server without the role, aside names the database set aside,
+# aside-objects holds its objects, and no-db says there is no database cardout. plant names a path
+# that becomes a symlink to the directory elsewhere during a dump, and probe-lock has a dump note
+# in lock-held whether the checkout is locked. docker-root holds the directory docker info names.
 set -u
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
 # interrupt sends TERM to compose.sh, past the command substitution that may run docker.
@@ -49,6 +56,11 @@ case "$1" in
 build) exit 0 ;;
 update) exit 0 ;;
 info)
+	if [ "$3" = '{{.DockerRootDir}}' ]; then
+		[ -e "$FAKE/docker-root" ] || exit 1
+		cat "$FAKE/docker-root"
+		exit 0
+	fi
 	[ -e "$FAKE/ncpu" ] || exit 1
 	cat "$FAKE/ncpu"
 	exit 0
@@ -130,7 +142,64 @@ exec)
 		*"pg_dump "*)
 			[ -e "$FAKE/dump-fail" ] && exit 1
 			[ -e "$FAKE/dump-empty" ] && exit 0
+			[ -e "$FAKE/plant" ] && ln -s "$FAKE/elsewhere" "$(cat "$FAKE/plant")"
+			if [ -e "$FAKE/probe-lock" ]; then
+				exec 8<"$(cat "$FAKE/probe-lock")"
+				perl -MFcntl=:flock -e 'open(my $f, "<&=", 8) or die; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)' || touch "$FAKE/lock-held"
+			fi
 			printf 'PGDMP'
+			;;
+		*"pg_restore --list")
+			cat >/dev/null
+			[ -e "$FAKE/dump-bad" ] && exit 1
+			[ -e "$FAKE/dump-foreign" ] && echo "1; 0 1 TABLE DATA public other cardout" && exit 0
+			echo "1; 0 1 TABLE DATA public goose_db_version cardout"
+			;;
+		*"pg_restore -f /dev/null")
+			cat >/dev/null
+			[ -e "$FAKE/dump-cut" ] && exit 1 || exit 0
+			;;
+		*"pg_restore "*)
+			cat >"$FAKE/restored"
+			[ -e "$FAKE/interrupt-restore" ] && interrupt && exit 1
+			[ -e "$FAKE/restore-fail" ] && exit 1 || exit 0
+			;;
+		# like docker compose exec, these take whatever input they are left
+		*"ALTER DATABASE cardout RENAME TO "*)
+			cat >/dev/null
+			[ ! -e "$FAKE/no-db" ] || exit 1
+			[[ $* =~ cardout_aside_[0-9_]* ]] && echo "${BASH_REMATCH[0]}" >"$FAKE/aside"
+			[ ! -e "$FAKE/objects" ] || mv "$FAKE/objects" "$FAKE/aside-objects"
+			touch "$FAKE/no-db"
+			;;
+		*"createdb "*)
+			cat >/dev/null
+			rm "$FAKE/no-db"
+			;;
+		*"dropdb "*)
+			cat >/dev/null
+			[ ! -e "$FAKE/no-db" ] && touch "$FAKE/no-db"
+			;;
+		*"psql -X -U cardout -d postgres "*)
+			sql=$(cat)
+			case "$sql" in
+			*pg_roles*) [ -e "$FAKE/role-missing" ] && echo 0 || echo 1 ;;
+			*"LIMIT 1"*) cat "$FAKE/aside" 2>/dev/null || true ;;
+			*"IN ('cardout', :'aside')"*)
+				[ -e "$FAKE/no-db" ] || echo cardout
+				cat "$FAKE/aside" 2>/dev/null || true
+				;;
+			'ALTER DATABASE :"aside" RENAME TO cardout')
+				[ -e "$FAKE/no-db" ] && rm "$FAKE/no-db" "$FAKE/aside" || exit 1
+				[ ! -e "$FAKE/aside-objects" ] || mv "$FAKE/aside-objects" "$FAKE/objects"
+				;;
+			*) exit 1 ;;
+			esac
+			;;
+		*"psql -X -U "*" -d dbname=cardout options=-csearch_path=pg_catalog "*)
+			cat >/dev/null
+			[ -e "$FAKE/objects-fail" ] || [ -e "$FAKE/no-db" ] && exit 1
+			cat "$FAKE/objects" 2>/dev/null || echo 0
 			;;
 		*) exit 1 ;;
 		esac
@@ -162,7 +231,19 @@ esac
 EOF
 cat >"$work/stub/curl" <<'EOF'
 #!/bin/bash
-# Fake curl: the proxy answers once any color is ready.
+# Fake curl: the proxy answers once any color is ready. An alert, the one call that reads its
+# config from stdin, is kept in alert-args and alert-config and counted in alert-tries; it fails
+# when alert-fail exists, as often as the number in it or always.
+case "$*" in
+*"--config -"*)
+	printf '%s\n' "$@" >"$FAKE/alert-args"
+	cat >"$FAKE/alert-config"
+	echo try >>"$FAKE/alert-tries"
+	[ -e "$FAKE/alert-fail" ] || exit 0
+	times=$(cat "$FAKE/alert-fail")
+	[ -n "$times" ] && [ "$(wc -l <"$FAKE/alert-tries")" -gt "$times" ] && exit 0 || exit 22
+	;;
+esac
 echo "curl ${*: -1}" >>"$FAKE/log"
 for svc in cardout-blue cardout-green; do
 	[ -e "$FAKE/running/$svc" ] || continue
@@ -206,7 +287,7 @@ setup() {
 		"$FAKE/migrates" "$FAKE/binary"
 	echo 5 >"$FAKE/schema"
 	echo abc1234 >"$FAKE/commit"
-	cp "$src/compose.sh" "$repo/deploy/compose.sh"
+	cp "$src/compose.sh" "$src/backup.sh" "$src/lib.sh" "$repo/deploy/"
 	echo ":8080 {}" >"$repo/deploy/caddy/Caddyfile"
 	: >"$FAKE/log"
 	local svc
@@ -224,6 +305,23 @@ run_up() {
 run_cmd() {
 	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" \
 		bash "$repo/deploy/compose.sh" "$@" >"$FAKE/out" 2>&1
+}
+
+# run_env runs a command with the stubs and the settings given before it: run_env A=b bash ...
+run_env() {
+	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "$@" >"$FAKE/out" 2>&1
+}
+
+# run_printed runs the indented commands the last run printed, pasted as one block into a shell
+# in the repository root; put-back, which undoes the others, only when $1 is put-back.
+run_printed() {
+	local commands
+	commands=$(sed -n 's/^  //p' "$FAKE/out" | grep -v "compose.sh put-back " || true)
+	[ "${1:-}" != put-back ] || commands=$(sed -n 's/^  //p' "$FAKE/out" | grep "compose.sh put-back ")
+	cp "$src/Makefile" "$repo/deploy/Makefile"
+	cp "$src/../Makefile" "$repo/Makefile"
+	: >"$FAKE/log"
+	(cd "$repo" && run_env "${pg_env[@]}" bash -s <<<"$commands")
 }
 
 running() { [ -e "$FAKE/running/$1" ]; }
@@ -273,7 +371,7 @@ run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass || fail "exit $?
 logged " snapshot " && fail "snapshot taken on postgres"
 
 # PostgreSQL in the compose stack: an upgrade dumps it to the host before the new color starts.
-pg_env=(CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass
+pg_env=(CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass CARDOUT_APP_DB_PASSWORD=app-pass
 	"CARDOUT_DB_DSN=postgres://cardout:s3cret-pass@postgres:5432/cardout?sslmode=disable")
 dump_call="exec -T postgres pg_dump -U cardout -d cardout -Fc"
 dump_name='cardout-[0-9]{8}T[0-9]{6}Z-schema5\.dump'
@@ -336,6 +434,14 @@ running cardout-blue || fail "cardout-blue was stopped"
 [ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
 [ -z "$(ls -A "$repo/cardout-data/snapshots")" ] || fail "an empty dump left: $(ls -A "$repo/cardout-data/snapshots")"
 
+setup dump-foreign postgres proxy cardout-blue
+mkdir -p "$FAKE/snaps"
+echo old >"$FAKE/snaps/cardout-20260101T000000Z-schema4.dump"
+touch "$FAKE/dump-foreign"
+run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" CARDOUT_SNAPSHOT_KEEP=1 && fail "make up accepted a dump it could not restore"
+[ "$(ls -A "$FAKE/snaps")" = "cardout-20260101T000000Z-schema4.dump" ] || fail "dumps changed: $(ls -A "$FAKE/snaps")"
+[ -e "$FAKE/exists/cardout-green" ] && fail "cardout-green was started"
+
 setup dump-fail postgres proxy cardout-blue
 touch "$FAKE/dump-fail"
 run_up "${pg_env[@]}" && fail "make up succeeded without a dump"
@@ -396,7 +502,7 @@ logged "pg_dump" && fail "dumped without a schema version"
 setup dump-after-down-pg-unready
 touch "$FAKE/pg-unready"
 run_up "${pg_env[@]}" CARDOUT_READY_WAIT=2 && fail "make up succeeded without PostgreSQL"
-grep -qx "make up: PostgreSQL did not become ready, so no dump was taken; CardOut was not started" "$FAKE/out" ||
+grep -qx "make up: PostgreSQL did not become ready; CardOut was not started" "$FAKE/out" ||
 	fail "no message: $(cat "$FAKE/out")"
 [ "$(grep -c "$pg_probe" "$FAKE/log")" = 4 ] || fail "want 4 probes in 2 s, got $(grep -c "$pg_probe" "$FAKE/log")"
 logged " migrate version" && fail "schema read from a database that is not ready"
@@ -439,7 +545,8 @@ for dsn in "postgres://cardout:pw@postgres:5432/cardout?application_name=a@b" \
 	"host='postgres' user=cardout dbname=cardout" 'host="postgres" user=cardout'; do
 	dsn_case=$((dsn_case + 1))
 	setup "dump-dsn-$dsn_case" postgres proxy cardout-blue
-	run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass "CARDOUT_DB_DSN=$dsn" || fail "exit $?: $(cat "$FAKE/out")"
+	run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass CARDOUT_APP_DB_PASSWORD=app-pass \
+		"CARDOUT_DB_DSN=$dsn" || fail "exit $?: $(cat "$FAKE/out")"
 	logged "$dump_call" || fail "no dump for $dsn: $(cat "$FAKE/out")"
 done
 
@@ -450,7 +557,7 @@ grep -q "no pre-upgrade dump is taken for an external database" "$FAKE/out" || f
 logged "pg_dump" && fail "dumped an external database"
 
 setup dump-keyword-dsn postgres proxy cardout-blue
-run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass CARDOUT_APP_DB_PASSWORD=app-pass \
 	"CARDOUT_DB_DSN=host=postgres user=cardout password=s3cret-pass dbname=cardout" || fail "exit $?: $(cat "$FAKE/out")"
 logged "$dump_call" || fail "no dump for a keyword DSN on the compose database: $(cat "$FAKE/out")"
 
@@ -910,7 +1017,7 @@ env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "${pg_env[@]}" 
 newest="$FAKE/snaps/cardout-20260102T000000Z-schema5.dump"
 for line in "make rollback: migrate down-to 5 failed; CardOut stays stopped and nothing serves" \
 	"make rollback: the newest pre-upgrade dump is $newest" \
-	"make rollback: restore it with: make restore FILE=$newest" \
+	"  make restore FILE=$newest" \
 	"make rollback: then run make rollback CONFIRM=cardout:abc1234 again"; do
 	grep -qxF -- "$line" "$FAKE/out" || fail "no line \"$line\": $(cat "$FAKE/out")"
 done
@@ -919,6 +1026,17 @@ running cardout-blue && fail "cardout-blue was started"
 logged "docker tag" && fail "tagged after a failed down migration"
 logged "docker start" && fail "started after a failed down migration"
 cmp -s "$record" "$FAKE/record-before" || fail "the record changed"
+# The printed commands work as they are, with both colors stopped, and the rollback then finishes.
+echo 12 >"$FAKE/objects"
+run_printed || fail "exit $?: $(cat "$FAKE/out")"
+before "ALTER DATABASE cardout RENAME TO cardout_aside_[0-9_]* " "createdb -U cardout -O cardout_app cardout " ||
+	fail "the current database was not set aside first: $(cat "$FAKE/log")"
+cmp -s "$newest" "$FAKE/restored" || fail "the printed commands did not restore $newest"
+logged "docker start" && fail "the restore started a color"
+rm -f "$FAKE/down-fail"
+echo 5 >"$FAKE/schema"
+run_env "${pg_env[@]}" bash "$repo/deploy/compose.sh" rollback cardout:abc1234 || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "the previous version is not running after the restore"
 
 setup rollback-make-down-fails-no-dump postgres proxy cardout-green
 put_record
@@ -926,7 +1044,7 @@ touch "$FAKE/down-fail"
 env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" "${pg_env[@]}" \
 	bash "$repo/deploy/compose.sh" rollback cardout:abc1234 >"$FAKE/out" 2>&1 && fail "rollback succeeded"
 grep -qxF "make rollback: there is no pre-upgrade dump in ./cardout-data/snapshots" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
-grep -qxF "make rollback: restore a dump of your own with: make restore FILE=<dump>" "$FAKE/out" || fail "no restore command: $(cat "$FAKE/out")"
+grep -qxF "  make restore FILE=<dump>" "$FAKE/out" || fail "no restore command: $(cat "$FAKE/out")"
 [ -e "$repo/cardout-data/snapshots" ] && fail "a failed rollback created the snapshot directory"
 
 # No dump is taken of an external database, and make restore does not reach it.
@@ -1091,21 +1209,45 @@ grep -qxF "make rollback: $FAKE/snaps is writable by other users, so no dump in 
 grep -q "99990101" "$FAKE/out" && fail "a dump others could have planted was named: $(cat "$FAKE/out")"
 
 # make hands CONFIRM to compose.sh through the environment, from the root Makefile as from
-# deploy's: a quote, $(...) or backticks in it reach compose.sh as typed and run nothing.
+# deploy's: a quote, $(...), make's $(shell ...) or backticks in it reach compose.sh as typed and
+# run nothing.
 setup rollback-make-confirm-shell proxy cardout-green
 put_record
 cp "$src/Makefile" "$repo/deploy/Makefile"
 cp "$src/../Makefile" "$repo/Makefile"
 # shellcheck disable=SC2016
-typed='x"; touch pwned1; echo "$(touch pwned2)`touch pwned3`'
+typed='x"; touch pwned1; echo "$(touch pwned2)`touch pwned3`$(shell touch pwned4)$$'
 for dir in "$repo" "$repo/deploy"; do
 	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" \
-		make -C "$dir" rollback "CONFIRM=${typed//\$/\$\$}" >"$FAKE/out" 2>&1 && fail "make rollback succeeded in $dir"
+		make -C "$dir" rollback "CONFIRM=$typed" >"$FAKE/out" 2>&1 && fail "make rollback succeeded in $dir"
 	grep -qxF "make rollback: CONFIRM=$typed is not the previous image; nothing was changed" "$FAKE/out" ||
 		fail "CONFIRM did not arrive as typed from $dir: $(cat "$FAKE/out")"
 	[ -z "$(find "$repo" -name 'pwned*')" ] || fail "CONFIRM ran as shell from $dir: $(find "$repo" -name 'pwned*')"
 	unchanged
 done
+
+# The same for FILE, ON_CONFLICT and REPLACE_DAMAGED: a file so named is written and read.
+setup make-file-shell proxy cardout-blue
+cp "$src/Makefile" "$repo/deploy/Makefile"
+cp "$src/../Makefile" "$repo/Makefile"
+mkdir -p "$FAKE/files"
+run_make() {
+	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" make -C "$dir" "$@" >"$FAKE/out" 2>&1
+}
+for dir in "$repo" "$repo/deploy"; do
+	file="$FAKE/files/it's $typed"
+	run_make backup "FILE=$file" || fail "make backup in $dir: $(cat "$FAKE/out")"
+	[ -f "$file" ] || fail "no backup with the name typed from $dir: $(ls "$FAKE/files")"
+	run_make restore "FILE=$file" || fail "make restore in $dir: $(cat "$FAKE/out")"
+	grep -qF "restored $file;" "$FAKE/out" || fail "another file restored from $dir: $(cat "$FAKE/out")"
+	run_make import "FILE=$file" ON_CONFLICT=replace || fail "make import in $dir: $(cat "$FAKE/out")"
+	run_make export "FILE=$file.json" && [ -f "$file.json" ] || fail "make export in $dir: $(cat "$FAKE/out")"
+	run_make import "FILE=$file" "ON_CONFLICT=$typed" && fail "ON_CONFLICT accepted in $dir"
+	run_make restore "FILE=$file" "REPLACE_DAMAGED=$typed" && fail "REPLACE_DAMAGED accepted in $dir"
+	[ -z "$(find "$repo" -name 'pwned*')" ] || fail "a name ran as shell from $dir: $(find "$repo" -name 'pwned*')"
+	rm "$FAKE/files/"*
+done
+logged "import --file - --on-conflict=replace" || fail "ON_CONFLICT=replace not passed on"
 
 # Docker refuses a container with more CPUs than the host has: make up says which setting to
 # lower before it builds. Fractions count, and an unknown CPU count skips the check.
@@ -1238,6 +1380,189 @@ setup pg-set
 run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass || fail "exit $?: $(cat "$FAKE/out")"
 grep -q "POSTGRES_PASSWORD" "$FAKE/out" && fail "warned on a set password"
 
+# An environment variable set to nothing is final for compose, which then runs its default:
+# SQLite, and the SQLite file for the DSN.
+setup pg-driver-empty-env
+echo 'CARDOUT_DB_DRIVER=postgres' >"$repo/.env"
+run_up CARDOUT_DB_DRIVER= || fail "exit $?: $(cat "$FAKE/out")"
+logged "--profile pg" && fail "started the pg profile past an empty CARDOUT_DB_DRIVER"
+logged "$snapshot_call 5" || fail "no SQLite snapshot on an empty CARDOUT_DB_DRIVER: $(cat "$FAKE/log")"
+
+setup pg-dsn-empty-env postgres proxy cardout-blue
+printf '%s\n' CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=postgres://cardout:s3cret-pass@postgres:5432/cardout" >"$repo/.env"
+run_up CARDOUT_DB_DSN= || fail "exit $?: $(cat "$FAKE/out")"
+logged "pg_dump" && fail "dumped the compose database past an empty CARDOUT_DB_DSN"
+running cardout-green || fail "cardout-green is not running"
+
+# The role on the compose PostgreSQL: service mode on the superuser stops before the build.
+svc_env=(CARDOUT_MODE=service CARDOUT_ADMINS=octocat CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass
+	CARDOUT_APP_DB_PASSWORD=app-pass)
+super_dsn="CARDOUT_DB_DSN=postgres://cardout:s3cret-pass@postgres:5432/cardout?sslmode=disable"
+app_dsn="CARDOUT_DB_DSN=postgres://cardout_app:app-pass@postgres:5432/cardout?sslmode=disable"
+role_refused() {
+	local line
+	for line in "as cardout, a superuser" "connect as cardout_app instead" \
+		"the password in CARDOUT_APP_DB_PASSWORD" "CARDOUT_ALLOW_RLS_BYPASS=1 starts on the superuser anyway"; do
+		grep -q -- "$line" "$FAKE/out" || fail "refusal lacks \"$line\": $(cat "$FAKE/out")"
+	done
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	return 0
+}
+
+setup pg-role-superuser
+run_up "${svc_env[@]}" "$super_dsn" && fail "make up started service mode on the superuser"
+role_refused
+
+setup pg-role-superuser-keywords
+run_up "${svc_env[@]}" "CARDOUT_DB_DSN=host=postgres user='cardout' password=s3cret-pass dbname=cardout" &&
+	fail "make up started service mode on the superuser of a keyword DSN"
+role_refused
+
+setup pg-role-superuser-env-file
+printf '%s\n' "${svc_env[@]}" "$super_dsn" >"$repo/.env"
+run_up && fail "make up started service mode on the superuser in .env"
+role_refused
+
+# A comment after the value is not part of it, as compose reads .env.
+setup pg-role-superuser-env-file-comment
+printf '%s\n' "${svc_env[@]}" "$super_dsn" | sed 's/^CARDOUT_MODE=service$/CARDOUT_MODE=service # production/' >"$repo/.env"
+grep -qx 'CARDOUT_MODE=service # production' "$repo/.env" || fail "the case lost its comment"
+run_up && fail "make up read the comment after CARDOUT_MODE as part of the mode"
+role_refused
+
+setup pg-role-superuser-allowed
+run_up "${svc_env[@]}" "$super_dsn" CARDOUT_ALLOW_RLS_BYPASS=1 || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue is not running"
+
+setup pg-role-superuser-allowed-not-one
+run_up "${svc_env[@]}" "$super_dsn" CARDOUT_ALLOW_RLS_BYPASS=yes &&
+	fail "make up started with CARDOUT_ALLOW_RLS_BYPASS=yes"
+role_refused
+
+# An environment variable set to nothing reaches the container empty, whatever .env says.
+setup pg-role-superuser-allowed-empty-env
+echo 'CARDOUT_ALLOW_RLS_BYPASS=1' >"$repo/.env"
+run_up "${svc_env[@]}" "$super_dsn" CARDOUT_ALLOW_RLS_BYPASS= && fail "make up read .env past an empty variable"
+role_refused
+
+setup pg-role-superuser-standalone
+run_up "${pg_env[@]}" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue is not running"
+
+# The server's own check covers a database on another host, which needs no app role of ours.
+setup pg-role-external
+run_up CARDOUT_MODE=service CARDOUT_ADMINS=octocat CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass \
+	"CARDOUT_DB_DSN=postgres://cardout:s3cret-pass@db.example.com:5432/cardout" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue is not running"
+
+setup pg-role-app
+run_up "${svc_env[@]}" "$app_dsn" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue is not running"
+running postgres || fail "postgres is not running"
+
+# The postgres container creates cardout_app on a new volume only, so make up stops without
+# the password it creates it with, whatever role and mode CardOut would run on.
+app_password_refused() {
+	local line
+	for line in "CARDOUT_APP_DB_PASSWORD is unset or the placeholder change-me" \
+		"creates the role cardout_app with it when it sets up a new volume, and only then" \
+		"set CARDOUT_APP_DB_PASSWORD=<password> in .env"; do
+		grep -q -- "$line" "$FAKE/out" || fail "refusal lacks \"$line\": $(cat "$FAKE/out")"
+	done
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	return 0
+}
+for password in "" change-me; do
+	setup "pg-role-app-password-${password:-empty}"
+	run_up "${svc_env[@]}" "$app_dsn" CARDOUT_APP_DB_PASSWORD="$password" &&
+		fail "make up started on cardout_app with the password \"$password\""
+	app_password_refused
+
+	setup "pg-role-superuser-standalone-password-${password:-empty}"
+	run_up "${pg_env[@]}" CARDOUT_APP_DB_PASSWORD="$password" &&
+		fail "make up started a standalone install with the app password \"$password\""
+	app_password_refused
+done
+
+setup pg-role-app-password-unset
+run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=s3cret-pass "$super_dsn" &&
+	fail "make up started a standalone install without the app password"
+app_password_refused
+
+setup pg-role-app-password-env-file
+printf '%s\n' "${pg_env[@]}" >"$repo/.env"
+run_up CARDOUT_APP_DB_PASSWORD= && fail "make up read .env past an empty CARDOUT_APP_DB_PASSWORD"
+app_password_refused
+
+# The weak-password flag is for POSTGRES_PASSWORD alone.
+setup pg-role-app-password-allow-weak
+run_up "${pg_env[@]}" CARDOUT_APP_DB_PASSWORD=change-me CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 &&
+	fail "CARDOUT_ALLOW_WEAK_PG_PASSWORD let the app role's placeholder through"
+app_password_refused
+
+setup pg-role-sqlite
+run_up CARDOUT_MODE=service CARDOUT_ADMINS=octocat "$super_dsn" || fail "exit $?: $(cat "$FAKE/out")"
+
+# Service mode reviews each new repository unless CARDOUT_REPO_REVIEW=0, and the server refuses
+# to start on that with no CardOut admin: make up stops before the build.
+admins_refused() {
+	grep -q "repository review is on but CARDOUT_ADMINS is empty" "$FAKE/out" ||
+		fail "refusal does not say why: $(cat "$FAKE/out")"
+	grep -q "set CARDOUT_ADMINS=<login> or CARDOUT_REPO_REVIEW=0" "$FAKE/out" ||
+		fail "refusal does not say what to set: $(cat "$FAKE/out")"
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	return 0
+}
+
+setup admins-unset
+run_up CARDOUT_MODE=service && fail "make up started a review no one could approve"
+admins_refused
+
+setup admins-review-on
+run_up CARDOUT_MODE=service CARDOUT_REPO_REVIEW=1 && fail "make up started with CARDOUT_REPO_REVIEW=1 and no admin"
+admins_refused
+
+setup admins-blank
+run_up CARDOUT_MODE=service "CARDOUT_ADMINS= , ," && fail "make up took a list of no login for an admin"
+admins_refused
+
+setup admins-env-file
+printf 'CARDOUT_MODE=service\nCARDOUT_REPO_REVIEW=1\n' >"$repo/.env"
+run_up && fail "make up started on .env with no admin"
+admins_refused
+
+setup admins-env-file-comment
+printf 'CARDOUT_MODE=service # production\n' >"$repo/.env"
+run_up && fail "make up read the comment after CARDOUT_MODE as part of the mode"
+admins_refused
+
+setup admins-empty-env
+printf 'CARDOUT_ADMINS=octocat\n' >"$repo/.env"
+run_up CARDOUT_MODE=service CARDOUT_ADMINS= && fail "make up read .env past an empty CARDOUT_ADMINS"
+admins_refused
+
+setup admins-set
+run_up CARDOUT_MODE=service "CARDOUT_ADMINS= octocat, hubot" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue is not running"
+
+setup admins-set-env-file
+printf 'CARDOUT_MODE=service\nCARDOUT_ADMINS="octocat"\n' >"$repo/.env"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+
+setup admins-review-off
+run_up CARDOUT_MODE=service CARDOUT_REPO_REVIEW=0 || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue || fail "cardout-blue is not running"
+
+# Outside service mode the review is off whatever is set.
+setup admins-standalone
+run_up CARDOUT_REPO_REVIEW=1 || fail "exit $?: $(cat "$FAKE/out")"
+
+# The server names a value that is neither 1 nor 0 when it starts.
+setup admins-review-invalid
+run_up CARDOUT_MODE=service CARDOUT_REPO_REVIEW=yes || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "CARDOUT_ADMINS" "$FAKE/out" && fail "blamed CARDOUT_ADMINS for an invalid CARDOUT_REPO_REVIEW"
+
 setup sqlite-no-warning
 run_up || fail "exit $?"
 grep -q "POSTGRES_PASSWORD" "$FAKE/out" && fail "warned without the pg profile"
@@ -1302,11 +1627,487 @@ echo keep >"$FAKE/backup/cardout.db"
 run_cmd backup "$FAKE/backup/cardout.db" && fail "backup overwrote a file"
 [ "$(cat "$FAKE/backup/cardout.db")" = "keep" ] || fail "existing file changed"
 
-setup backup-pg proxy cardout-blue
+# The compose PostgreSQL is dumped whole, and restored into an empty database as the DSN's role.
+pg_app=("${pg_env[@]}" "CARDOUT_DB_DSN=postgres://cardout_app:app-pass@postgres:5432/cardout?sslmode=disable")
+pg_external=(CARDOUT_DB_DRIVER=postgres "CARDOUT_DB_DSN=postgres://cardout:pw@db.example.com:5432/cardout")
+setup backup-pg postgres proxy cardout-blue
 mkdir -p "$FAKE/backup"
-env -i PATH="$work/stub:/usr/bin:/bin" FAKE="$FAKE" CARDOUT_DB_DRIVER=postgres \
-	bash "$repo/deploy/compose.sh" backup "$FAKE/backup/cardout.db" >"$FAKE/out" 2>&1 && fail "backup ran on postgres"
-grep -q "pg_dump" "$FAKE/out" || fail "no pg_dump hint: $(cat "$FAKE/out")"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/cardout.dump" || fail "exit $?: $(cat "$FAKE/out")"
+logged "exec -T postgres pg_dump -U cardout -d cardout -Fc --lock-wait-timeout=60s sum=" || fail "no pg_dump: $(cat "$FAKE/log")"
+[ "$(ls -A "$FAKE/backup")" = "cardout.dump" ] || fail "backup left: $(ls -A "$FAKE/backup")"
+[ "$(cat "$FAKE/backup/cardout.dump")" = "PGDMP" ] || fail "backup content: $(cat "$FAKE/backup/cardout.dump")"
+[ "$(mode "$FAKE/backup/cardout.dump")" = "-rw-------" ] || fail "backup mode: $(mode "$FAKE/backup/cardout.dump")"
+logged " stop " && fail "a backup stopped something"
+
+for how in dump-fail dump-empty dump-bad dump-cut dump-foreign; do
+	setup "backup-pg-$how" postgres proxy cardout-blue
+	mkdir -p "$FAKE/backup"
+	touch "$FAKE/$how"
+	run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/cardout.dump" && fail "backup succeeded"
+	grep -q "could not dump the database" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	[ -z "$(ls -A "$FAKE/backup")" ] || fail "backup left: $(ls -A "$FAKE/backup")"
+done
+
+# Others who may write to the directory could plant a file there between the check and the end.
+setup backup-dir-writable proxy cardout-blue
+mkdir -p "$FAKE/backup"
+chmod 1777 "$FAKE/backup"
+run_cmd backup "$FAKE/backup/cardout.db" && fail "backup into a directory others write to"
+grep -q "is writable by other users, so no backup was written there" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ -z "$(ls -A "$FAKE/backup")" ] || fail "backup left: $(ls -A "$FAKE/backup")"
+
+# A name taken while the backup ran is neither replaced nor followed, nor is a dangling symlink,
+# and a share without hard links gets its backup all the same.
+for links in yes no; do
+	setup "backup-planted-links-$links" postgres proxy cardout-blue
+	mkdir -p "$FAKE/backup" "$FAKE/elsewhere" "$FAKE/bin"
+	path="$work/stub:/usr/bin:/bin"
+	if [ "$links" = no ]; then
+		printf '#!/bin/sh\n[ "$1" = -n ] && exit 1\nexec /bin/ln "$@"\n' >"$FAKE/bin/ln"
+		chmod +x "$FAKE/bin/ln"
+		path="$FAKE/bin:$path"
+	fi
+	run_env "${pg_app[@]}" PATH="$path" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/good.dump" || fail "exit $?: $(cat "$FAKE/out")"
+	[ "$(ls -A "$FAKE/backup")" = good.dump ] && [ "$(cat "$FAKE/backup/good.dump")" = PGDMP ] || fail "backup left: $(ls -A "$FAKE/backup")"
+	echo "$FAKE/backup/bad.dump" >"$FAKE/plant"
+	run_env "${pg_app[@]}" PATH="$path" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/bad.dump" && fail "backup over a planted symlink"
+	grep -q "bad.dump was created meanwhile" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	[ -L "$FAKE/backup/bad.dump" ] && [ -z "$(ls -A "$FAKE/elsewhere")" ] || fail "the symlink was followed or replaced"
+	[ "$(ls -A "$FAKE/backup" | wc -l)" -eq 2 ] || fail "backup left: $(ls -A "$FAKE/backup")"
+	rm "$FAKE/plant"
+	rmdir "$FAKE/elsewhere"
+	: >"$FAKE/log"
+	run_env "${pg_app[@]}" PATH="$path" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/bad.dump" && fail "backup over a dangling symlink"
+	logged "pg_dump" && fail "dumped for a name that is taken"
+done
+
+# The temp files killed runs left are removed after a day, and nothing named otherwise is.
+old_tmp() {
+	local name
+	for name in .cardout-tmp.aB3dE6 .cardout-tmp.long123 .cardout-tmp.x .dump.aB3dE6 cardout.db.backup; do
+		echo mine >"$1/$name"
+		touch -t 202601010000 "$1/$name"
+	done
+	echo new >"$1/.cardout-tmp.nEw123"
+}
+kept=".cardout-tmp.long123 .cardout-tmp.nEw123 .cardout-tmp.x .dump.aB3dE6 cardout.db.backup"
+setup sweep-backup proxy cardout-blue
+mkdir -p "$FAKE/backup"
+old_tmp "$FAKE/backup"
+run_cmd backup "$FAKE/backup/z.db" || fail "exit $?: $(cat "$FAKE/out")"
+[ "$(ls -A "$FAKE/backup" | LC_ALL=C sort | xargs)" = "$kept z.db" ] || fail "left: $(ls -A "$FAKE/backup")"
+
+setup sweep-snapshots postgres proxy cardout-blue
+mkdir -p "$FAKE/snaps"
+old_tmp "$FAKE/snaps"
+touch "$FAKE/dump-fail"
+run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" && fail "make up succeeded without a dump"
+[ -e "$FAKE/snaps/.cardout-tmp.aB3dE6" ] || fail "a failed dump removed files"
+rm "$FAKE/dump-fail"
+run_up "${pg_env[@]}" CARDOUT_SNAPSHOT_DIR="$FAKE/snaps" || fail "exit $?: $(cat "$FAKE/out")"
+[ "$(ls -A "$FAKE/snaps" | grep -vE "^$dump_name\$" | LC_ALL=C sort | xargs)" = "$kept" ] || fail "left: $(ls -A "$FAKE/snaps")"
+
+# One lock keeps a backup and make up, rollback or restore apart. hold takes it from outside, as a
+# running command does.
+hold() {
+	# shellcheck disable=SC2016
+	perl -MFcntl=:flock -e 'open(my $d, "<&=", 0) or die; flock($d, LOCK_EX) or die; open(my $f, ">", $ARGV[0]); close $f; sleep 600' \
+		"$FAKE/held" <"$repo" &
+	holder=$!
+	disown "$holder" # no word from bash when it is killed
+	while [ ! -e "$FAKE/held" ]; do
+		kill -0 "$holder" 2>/dev/null || { fail "the lock was not taken"; return; }
+		/bin/sleep 0.05
+	done
+}
+# release kills the holder outright, so a lock that outlived it would show.
+release() {
+	while kill -9 "$holder" 2>/dev/null; do /bin/sleep 0.05; done
+}
+for what in up rollback restore put-back; do
+	setup "lock-$what" postgres proxy cardout-blue
+	put_record
+	echo PGDMP-archive >"$FAKE/in.dump"
+	case "$what" in
+	rollback) arg=cardout:abc1234 ;;
+	restore) arg="$FAKE/in.dump" ;;
+	*) arg=cardout_aside_20260101_000000 ;;
+	esac
+	hold
+	run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" "$what" "$arg" && fail "$what ran beside a backup"
+	grep -q "$what: a backup is running" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	run_cmd down || fail "make down waits for the lock: $(cat "$FAKE/out")"
+	release
+	run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" "$what" "$arg" || true
+	grep -q "a backup is running" "$FAKE/out" && fail "the lock outlived its holder"
+done
+
+# A backup waits, first in vain and then until the holder is gone, and locks for its dump; the
+# scheduled job, which runs it, does not lock itself out.
+setup lock-backup postgres proxy cardout-blue
+mkdir -p "$FAKE/backup" "$FAKE/bin"
+hold
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/a.dump" && fail "a backup ran beside make up"
+[ "$(grep -c "waiting for a running make up" "$FAKE/out")" = 1 ] && grep -q "make backup: a backup is running, or another make up" "$FAKE/out" ||
+	fail "no message: $(cat "$FAKE/out")"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+printf '#!/bin/sh\nkill -9 %s 2>/dev/null\nexit 0\n' "$holder" >"$FAKE/bin/sleep"
+chmod +x "$FAKE/bin/sleep"
+echo "$repo" >"$FAKE/probe-lock"
+run_env "${pg_app[@]}" PATH="$FAKE/bin:$work/stub:/usr/bin:/bin" bash "$repo/deploy/compose.sh" backup "$FAKE/backup/a.dump" ||
+	fail "exit $?: $(cat "$FAKE/out")"
+release
+[ -e "$FAKE/backup/a.dump" ] || fail "no backup after the wait"
+[ -e "$FAKE/lock-held" ] || fail "the dump ran without the lock"
+
+# Where nothing can lock, make up says so and goes on.
+setup lock-unavailable proxy cardout-blue
+mkdir -p "$FAKE/bin"
+for tool in flock perl; do
+	printf '#!/bin/sh\nexit 2\n' >"$FAKE/bin/$tool"
+	chmod +x "$FAKE/bin/$tool"
+done
+run_up PATH="$FAKE/bin:$work/stub:/usr/bin:/bin" || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "make up: warning: could not lock" "$FAKE/out" || fail "no warning: $(cat "$FAKE/out")"
+
+echo PGDMP-archive >"$work/in.dump"
+for what in backup restore; do
+	setup "$what-pg-external" proxy cardout-blue
+	file="$work/in.dump"
+	[ "$what" = backup ] && file="$FAKE/out.dump"
+	run_env "${pg_external[@]}" bash "$repo/deploy/compose.sh" "$what" "$file" && fail "$what ran on an external database"
+	grep -q "external database; back it up with pg_dump and restore it with pg_restore" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	[ -e "$FAKE/out.dump" ] && fail "a file was written"
+done
+
+setup restore-pg postgres proxy
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" || fail "exit $?: $(cat "$FAKE/out")"
+before "pg_restore -f /dev/null" "pg_restore -U cardout_app --no-owner -d cardout --single-transaction --exit-on-error sum=" ||
+	fail "not checked and then restored in one transaction: $(cat "$FAKE/log")"
+cmp -s "$work/in.dump" "$FAKE/restored" || fail "pg_restore did not read the file"
+logged "psql -X -U cardout_app -d dbname=cardout options=-csearch_path=pg_catalog " || fail "objects not counted as the role: $(cat "$FAKE/log")"
+grep -q "superuser" "$FAKE/out" && fail "cardout_app called a superuser"
+grep -q "^restored $work/in.dump; run make up to start CardOut" "$FAKE/out" || fail "no make up hint: $(cat "$FAKE/out")"
+logged "docker start" && fail "a color was started"
+
+# On the superuser the dump's SQL cannot be held back, so make restore says so.
+setup restore-pg-superuser postgres proxy
+run_env "${pg_env[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" || fail "exit $?: $(cat "$FAKE/out")"
+grep -q "warning: CARDOUT_DB_DSN connects as the superuser cardout" "$FAKE/out" || fail "no warning: $(cat "$FAKE/out")"
+
+setup restore-pg-no-user postgres proxy
+run_env "${pg_env[@]}" CARDOUT_DB_DSN=postgres://postgres/cardout bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restored as no one"
+grep -q "CARDOUT_DB_DSN names no user" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+
+# A new host starts PostgreSQL only with the settings its volume is set up with, once.
+for unset in CARDOUT_APP_DB_PASSWORD POSTGRES_PASSWORD; do
+	setup "restore-pg-without-$unset"
+	run_env "${pg_app[@]}" "$unset=" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restored without $unset"
+	grep -q "^make restore: $unset is unset" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	logged " up -d" && fail "PostgreSQL was started: $(cat "$FAKE/log")"
+done
+
+# A server without the role is named, with commands that create it.
+setup restore-pg-role-missing postgres proxy
+touch "$FAKE/role-missing"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restored without the role"
+grep -qF 'PostgreSQL has no login role "cardout_app", which CARDOUT_DB_DSN connects as; nothing was changed' "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+grep -qxF "  deploy/compose.sh dc --profile pg exec -T postgres sh /docker-entrypoint-initdb.d/10-cardout-app.sh </dev/null" "$FAKE/out" ||
+	fail "no command creates the role: $(cat "$FAKE/out")"
+[ -e "$FAKE/restored" ] && fail "restored without the role"
+
+setup restore-pg-down
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" || fail "exit $?: $(cat "$FAKE/out")"
+before "up -d --no-build postgres" "pg_restore --list" || fail "PostgreSQL not started first: $(cat "$FAKE/log")"
+[ -e "$FAKE/exists/cardout-blue" ] && fail "a restore started CardOut"
+
+# What cannot be restored stops and changes nothing.
+for how in dump-bad dump-cut dump-foreign objects-fail; do
+	setup "restore-pg-$how" postgres proxy cardout-blue
+	touch "$FAKE/$how"
+	run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restore succeeded"
+	want="is not a complete pg_dump -Fc archive of a CardOut database; nothing was changed"
+	[ "$how" = objects-fail ] && want="could not read the database; nothing was changed"
+	grep -q "$want" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	logged " stop " && fail "CardOut was stopped"
+	[ -e "$FAKE/restored" ] && fail "restored"
+done
+
+# A database in use is refused with the commands that set it aside, which then work as printed,
+# for a dump whose path has a space as well.
+setup restore-pg-not-empty postgres proxy cardout-blue
+echo 12 >"$FAKE/objects"
+mkdir -p "$FAKE/my dumps"
+cp "$work/in.dump" "$FAKE/my dumps/in.dump"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$FAKE/my dumps/in.dump" && fail "restored over a database in use"
+grep -q "a dump is restored only into an empty one; nothing was changed" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+logged " stop \|ALTER DATABASE\|createdb\|dropdb" && fail "something was changed: $(cat "$FAKE/log")"
+[ -e "$FAKE/restored" ] && fail "restored over a database in use"
+running cardout-blue || fail "cardout-blue was stopped"
+run_printed || fail "exit $?: $(cat "$FAKE/out")"
+before "stop cardout-blue cardout-green" "ALTER DATABASE cardout RENAME TO " || fail "renamed with CardOut up: $(cat "$FAKE/log")"
+cmp -s "$work/in.dump" "$FAKE/restored" || fail "the printed commands did not restore the dump"
+
+# put-back undoes the printed commands, wherever they stopped, and drops only an empty database.
+for after in rename createdb; do
+	setup "put-back-$after" postgres proxy cardout-blue
+	echo 12 >"$FAKE/objects"
+	run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restored over a database in use"
+	[ "$after" = createdb ] && touch "$FAKE/restore-fail"
+	[ "$after" = rename ] && sed -i.bak '/createdb/d' "$FAKE/out"
+	run_printed && fail "the restore succeeded"
+	[ "$(grep -c '^  deploy/compose.sh put-back cardout_aside_[0-9]*_[0-9]*$' "$FAKE/out")" = 1 ] ||
+		fail "the failed restore does not say how to go back: $(cat "$FAKE/out")"
+	run_printed put-back || fail "exit $?: $(cat "$FAKE/out")"
+	[ "$(cat "$FAKE/objects")" = 12 ] && [ ! -e "$FAKE/aside" ] && [ ! -e "$FAKE/no-db" ] || fail "the database is not back: $(cat "$FAKE/log")"
+	[ "$after" = rename ] && logged "dropdb" && fail "dropped a database that is not there"
+done
+
+setup put-back-in-use postgres proxy
+echo 12 >"$FAKE/objects"
+echo cardout_aside_20260101_000000 >"$FAKE/aside"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" put-back cardout_aside_20260101_000000 && fail "put back over a database in use"
+grep -q "is not empty, or could not be read; nothing was changed" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+logged "dropdb" && fail "dropped a database in use"
+rm "$FAKE/objects" "$FAKE/aside"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" put-back cardout_aside_20260101_000000 && fail "put back a missing database"
+logged "dropdb" && fail "dropped cardout with nothing to put back"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" put-back 'x" OR' && fail "put back any name"
+grep -q "name the database to put back" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+
+setup restore-pg-running postgres proxy cardout-blue
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restored under a running color"
+grep -q "CardOut is running; nothing was changed" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ -e "$FAKE/restored" ] && fail "restored under a running color"
+
+setup restore-pg-restore-fail postgres proxy
+touch "$FAKE/restore-fail"
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" && fail "restore succeeded"
+grep -q "it was rolled back and the database is still empty" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+grep -q "^restored \|interrupted" "$FAKE/out" && fail "two outcomes for one failure: $(cat "$FAKE/out")"
+
+setup restore-pg-interrupted postgres proxy
+touch "$FAKE/interrupt-restore"
+rc=0
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" || rc=$?
+[ "$rc" -eq 143 ] || fail "want exit 143, got $rc"
+grep -q "either still empty or fully restored" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+
+# Only the database cardout is dumped and restored, so a DSN on another one stops make up,
+# backup and restore. Without a name the server takes the user's.
+name_case=0
+while read -r want dsn; do
+	name_case=$((name_case + 1))
+	for what in up backup restore; do
+		setup "db-name-$name_case-$what" postgres proxy
+		file="$work/in.dump"
+		[ "$what" = backup ] && file="$FAKE/out.dump"
+		rc=0
+		run_env "${pg_env[@]}" CARDOUT_DB_DSN="$dsn" bash "$repo/deploy/compose.sh" "$what" "$file" || rc=$?
+		if [ "$want" = cardout ]; then
+			[ "$rc" -eq 0 ] || fail "$dsn refused: $(cat "$FAKE/out")"
+			continue
+		fi
+		[ "$rc" -ne 0 ] || fail "$dsn accepted"
+		grep -qF "make $what: CARDOUT_DB_DSN connects to the database \"$want\"" "$FAKE/out" || fail "$dsn: $(cat "$FAKE/out")"
+		case "$what" in
+		up) hint="name cardout in CARDOUT_DB_DSN" ;;
+		backup) hint="pg_dump -U cardout -d $want " ;;
+		restore) hint="pg_restore -U cardout(_app)? --no-owner -d $want " ;;
+		esac
+		grep -qE -- "$hint" "$FAKE/out" || fail "no way out named: $(cat "$FAKE/out")"
+		grep -q "s3cret" "$FAKE/out" && fail "the DSN's password was printed"
+		[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+		[ -e "$FAKE/out.dump" ] && fail "a file was written"
+	done
+done <<'DSNS'
+board postgres://cardout_app:s3cret@postgres:5432/board
+board postgres://cardout_app:s3cret@postgres:5432/board?sslmode=disable
+board postgres://cardout_app:s3cret@postgres/cardout?sslmode=disable&dbname=board
+board host=postgres user=cardout_app password=s3cret dbname=board
+board host=postgres user=cardout dbname = 'board' password=s3cret
+cardout_app postgres://cardout_app:s3cret@postgres:5432
+cardout_app postgres://cardout_app:s3cret@postgres:5432/?sslmode=disable
+cardout_app host=postgres user=cardout_app password=s3cret
+cardout postgres://cardout:s3cret@postgres:5432
+cardout postgres://cardout_app:s3cret@postgres:5432/cardout?application_name=a/b
+cardout host=postgres user=cardout_app password=s3cret dbname='cardout' sslmode=disable
+DSNS
+
+setup restore-pg-damaged postgres proxy cardout-blue
+run_env "${pg_app[@]}" bash "$repo/deploy/compose.sh" restore "$work/in.dump" 1 && fail "REPLACE_DAMAGED accepted on postgres"
+grep -q "REPLACE_DAMAGED is for SQLite only" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+
+# The scheduled job.
+hook=https://hooks.example.com/services/T0/B0/s3cret
+# run_backup runs it into $FAKE/off with the settings given.
+run_backup() { run_env CARDOUT_BACKUP_DIR="$FAKE/off" "$@" bash "$repo/deploy/backup.sh"; }
+# make_off makes that directory with the file that marks it, and job_files lists the others in it.
+make_off() { mkdir -p "$FAKE/off" && touch "$FAKE/off/.cardout-backup"; }
+job_files() { ls -A "$FAKE/off" | grep -vx '\.cardout-backup' || true; }
+job_name='cardout-[0-9]{8}T[0-9]{6}Z'
+# alerted passes when the one alert says $1, with the webhook URL in curl's input alone.
+alerted() {
+	grep -qE "^\{\"text\":\"CardOut backup failed on [A-Za-z0-9._-]*: $1\"\}\$" "$FAKE/alert-args" 2>/dev/null ||
+		fail "no alert \"$1\": $(cat "$FAKE/alert-args" "$FAKE/out" 2>&1)"
+	grep -qxF "url = \"$hook\"" "$FAKE/alert-config" || fail "the alert went elsewhere: $(cat "$FAKE/alert-config")"
+	! grep -q "s3cret" "$FAKE/alert-args" "$FAKE/out" || fail "the webhook URL leaked"
+}
+
+for driver in sqlite postgres; do
+	setup "job-$driver" postgres proxy cardout-blue
+	make_off
+	vars=(CARDOUT_DB_DRIVER=sqlite) ext=db
+	[ "$driver" = postgres ] && vars=("${pg_app[@]}") ext=dump
+	run_backup "${vars[@]}" CARDOUT_ALERT_SLACK_WEBHOOK="$hook" || fail "exit $?: $(cat "$FAKE/out")"
+	[ "$(job_files | grep -cE "^$job_name\.$ext\$")" = 1 ] && [ "$(job_files | wc -l)" -eq 1 ] ||
+		fail "want one .$ext backup, got: $(job_files)"
+	[ "$(mode "$(echo "$FAKE/off"/*)")" = "-rw-------" ] || fail "mode: $(mode "$(echo "$FAKE/off"/*)")"
+	[ -e "$FAKE/alert-args" ] && fail "a good backup alerted"
+done
+
+# Pruning counts both kinds, leaves every file the job did not name, and never removes the new
+# backup, even when a file has a later date.
+setup job-keep proxy cardout-blue
+make_off
+mkdir "$FAKE/off/cardout-20250101T000000Z.db"
+for day in 01 02 03; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.db"; done
+echo old >"$FAKE/off/cardout-20260104T000000Z.dump"
+echo old >"$FAKE/off/cardout-20990101T000000Z.db"
+for mine in cardout-mine.db cardout-20260101T000000Z.db.bak cardout-20260101T000000Z-schema5.dump notes.txt; do echo mine >"$FAKE/off/$mine"; done
+ln -s notes.txt "$FAKE/off/cardout-20260101T000001Z.db"
+run_backup CARDOUT_BACKUP_KEEP=03 || fail "exit $?: $(cat "$FAKE/out")"
+got=$(job_files | sed -E "s/^cardout-20(2[6-9]|[3-8][0-9])(0[2-9]|1[0-2])[0-9]{2}T[0-9]{6}Z\.db\$/new/" | sort | tr '\n' ' ')
+want=$(printf '%s\n' cardout-20250101T000000Z.db cardout-20260101T000000Z-schema5.dump cardout-20260101T000000Z.db.bak \
+	cardout-20260101T000001Z.db cardout-20260104T000000Z.dump cardout-20990101T000000Z.db cardout-mine.db new notes.txt | sort | tr '\n' ' ')
+[ "$got" = "$want" ] || fail "want $want, got $got"
+
+setup job-keep-default proxy cardout-blue
+make_off
+for day in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.db"; done
+run_backup || fail "exit $?: $(cat "$FAKE/out")"
+[ "$(job_files | wc -l)" -eq 14 ] || fail "want 14 kept by default, got: $(job_files)"
+
+setup job-fails postgres proxy cardout-blue
+make_off
+for day in 01 02 03; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.dump"; done
+touch "$FAKE/dump-fail"
+run_backup "${pg_app[@]}" CARDOUT_BACKUP_KEEP=1 CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed without a backup"
+[ "$(job_files | wc -l)" -eq 3 ] || fail "a failed job changed the backups: $(job_files)"
+alerted "no backup was written; see the log of the job"
+
+# A dump that could not be restored, as of an empty database, alerts and prunes nothing.
+setup job-dump-foreign postgres proxy cardout-blue
+make_off
+for day in 01 02 03; do echo old >"$FAKE/off/cardout-202601${day}T000000Z.dump"; done
+touch "$FAKE/dump-foreign"
+run_backup "${pg_app[@]}" CARDOUT_BACKUP_KEEP=1 CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed on a useless dump"
+[ "$(job_files | wc -l)" -eq 3 ] || fail "a failed job changed the backups: $(job_files)"
+alerted "no backup was written; see the log of the job"
+
+# An unmounted share is an empty directory: without the marker file nothing is written.
+setup job-dir-unmarked proxy cardout-blue
+mkdir -p "$FAKE/off"
+run_backup CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job wrote to a directory without the marker"
+[ -z "$(ls -A "$FAKE/off")" ] || fail "a backup was written: $(ls -A "$FAKE/off")"
+alerted "CARDOUT_BACKUP_DIR holds no file \.cardout-backup; mount the share, or if this is the right directory create the file once with touch"
+
+# The alert is tried three times.
+for times in 2 3; do
+	setup "job-alert-retry-$times" proxy cardout-blue
+	echo "$times" >"$FAKE/alert-fail"
+	rc=0
+	run_env CARDOUT_ALERT_SLACK_WEBHOOK="$hook" bash "$repo/deploy/backup.sh" || rc=$?
+	[ "$(wc -l <"$FAKE/alert-tries")" -eq 3 ] || fail "want 3 tries, got $(wc -l <"$FAKE/alert-tries")"
+	alerted "CARDOUT_BACKUP_DIR is not set"
+	[ "$times" = 2 ] && want=79 || want=1
+	[ "$rc" = "$want" ] || fail "want exit $want, got $rc"
+done
+
+# backup.sh alert, which systemd runs when the job failed, needs no backup directory and no docker.
+# It keeps quiet when the job's status says that it alerted itself.
+for status in "" 1 79; do
+	setup "job-alert-unit-$status"
+	run_env MONITOR_EXIT_STATUS="$status" CARDOUT_ALERT_SLACK_WEBHOOK="$hook" bash "$repo/deploy/backup.sh" alert || fail "exit $?: $(cat "$FAKE/out")"
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	if [ "$status" = 79 ]; then
+		[ -e "$FAKE/alert-args" ] && fail "alerted twice"
+	else
+		alerted "the job did not finish; see the journal of cardout-backup.service"
+	fi
+done
+case_name=job-units
+grep -qx "OnFailure=cardout-backup-alert.service" "$src/systemd/cardout-backup.service" || fail "nothing alerts when the unit fails"
+grep -qx "ExecStart=/bin/bash deploy/backup.sh alert" "$src/systemd/cardout-backup-alert.service" || fail "the alert unit does not alert"
+grep -qE "^(Requires|BindsTo|Requisite)=.*docker\.service" "$src/systemd/cardout-backup.service" &&
+	fail "without Docker the job is not run, and the alert unit gets the status of the run before"
+grep -q "^Requires=" "$src/systemd/cardout-backup-alert.service" && fail "the alert unit needs another unit"
+
+setup job-fails-alert-fails postgres proxy cardout-blue
+make_off
+touch "$FAKE/dump-fail" "$FAKE/alert-fail"
+run_backup "${pg_app[@]}" CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed without a backup"
+grep -q "could not post the alert to Slack" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+grep -q "s3cret" "$FAKE/out" && fail "the webhook URL leaked"
+
+setup job-fails-bad-webhook postgres proxy cardout-blue
+make_off
+touch "$FAKE/dump-fail"
+run_backup "${pg_app[@]}" CARDOUT_ALERT_SLACK_WEBHOOK=$'https://a.example/s3cret"\noutput = "x' && fail "the job passed without a backup"
+[ -e "$FAKE/alert-args" ] && fail "curl ran on a URL with a quote"
+grep -q "s3cret" "$FAKE/out" && fail "the webhook URL leaked"
+
+for keep in 0 00 many -1 18446744073709551617; do
+	setup "job-keep-invalid-$keep" proxy cardout-blue
+	make_off
+	echo old >"$FAKE/off/cardout-20260101T000000Z.db"
+	run_backup CARDOUT_BACKUP_KEEP="$keep" CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "CARDOUT_BACKUP_KEEP=$keep accepted"
+	[ "$(job_files)" = "cardout-20260101T000000Z.db" ] || fail "backups changed: $(job_files)"
+	alerted "CARDOUT_BACKUP_KEEP must be a whole number of 1 or more"
+done
+
+# The settings come from .env as well, as the timer gives none.
+setup job-dir-unset proxy cardout-blue
+printf '%s\n' "CARDOUT_ALERT_SLACK_WEBHOOK=$hook # alerts" >"$repo/.env"
+run_env bash "$repo/deploy/backup.sh" && fail "the job passed without CARDOUT_BACKUP_DIR"
+alerted "CARDOUT_BACKUP_DIR is not set"
+
+setup job-dir-missing proxy cardout-blue
+run_backup CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job passed without its directory"
+[ -e "$FAKE/off" ] && fail "the job created its directory, which may be an unmounted share"
+alerted "CARDOUT_BACKUP_DIR is not a directory; create it, or mount it"
+
+setup job-dir-writable proxy cardout-blue
+make_off
+chmod 770 "$FAKE/off"
+run_backup CARDOUT_ALERT_SLACK_WEBHOOK="$hook" && fail "the job used a directory others write to"
+[ -z "$(job_files)" ] || fail "a backup was written: $(job_files)"
+alerted "CARDOUT_BACKUP_DIR is writable by other users; chmod 700 it"
+
+# The same filesystem as Docker's data is a warning, not a failure; df is a stub for another one.
+for where in same other unknown; do
+	setup "job-disk-$where" proxy cardout-blue
+	make_off
+	mkdir -p "$FAKE/docker-data" "$FAKE/bin"
+	[ "$where" = unknown ] || echo "$FAKE/docker-data" >"$FAKE/docker-root"
+	path="$work/stub:/usr/bin:/bin"
+	if [ "$where" = other ]; then
+		printf '#!/bin/sh\necho header\ncase "$*" in *docker-data) echo /dev/a ;; *) echo /dev/b ;; esac\n' >"$FAKE/bin/df"
+		chmod +x "$FAKE/bin/df"
+		path="$FAKE/bin:$path"
+	fi
+	run_backup PATH="$path" || fail "exit $?: $(cat "$FAKE/out")"
+	got=$(grep -o "is on the same filesystem as Docker's data (\|could not tell whether" "$FAKE/out" || true)
+	case "$where" in
+	same) want="is on the same filesystem as Docker's data (" ;;
+	other) want="" ;;
+	unknown) want="could not tell whether" ;;
+	esac
+	[ "$got" = "$want" ] || fail "want \"$want\", got: $(cat "$FAKE/out")"
+done
 
 setup restore proxy cardout-blue
 run_cmd restore "$board" || fail "exit $?: $(cat "$FAKE/out")"
@@ -1366,7 +2167,43 @@ setup dc-passthrough proxy cardout-blue
 run_cmd dc ps --status running || fail "dc ps failed"
 logged "compose --project-directory . -f deploy/compose.yaml ps --status running" || fail "dc does not run compose on deploy/compose.yaml"
 
+# The hints compose.sh prints and the README run deploy/compose.sh itself, not bash compose.sh.
+for script in compose.sh backup.sh; do
+	[ -x "$src/$script" ] || { case_name=executable; fail "deploy/$script is not executable"; }
+done
+
 root="$(cd "$src/.." && pwd)"
+
+# The init script of the postgres image, against a stub psql that records its arguments and
+# the SQL on its input: psql reads the password from its environment, so it is in neither, and
+# the script fails without a password or when psql does.
+case_name=app-role-init
+init="$src/postgres/10-cardout-app.sh"
+[ -x "$init" ] || fail "deploy/postgres/10-cardout-app.sh is not executable"
+mkdir -p "$work/init"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"$OUT/args"\ncat >"$OUT/sql"\n[ ! -e "$OUT/psql-fail" ]\n' >"$work/init/psql"
+chmod +x "$work/init/psql"
+run_init() {
+	rm -f "$work/init/args" "$work/init/sql"
+	env -i PATH="$work/init:/usr/bin:/bin" OUT="$work/init" POSTGRES_USER=cardout POSTGRES_DB=cardout "$@" \
+		sh "$init" >"$work/init/out" 2>&1
+}
+run_init "CARDOUT_APP_DB_PASSWORD=p'ss word" || fail "exit $?: $(cat "$work/init/out")"
+grep -q "ss word" "$work/init/args" && fail "the password is in psql's arguments: $(cat "$work/init/args")"
+grep -qx "ON_ERROR_STOP=1" "$work/init/args" || fail "psql goes on after an error: $(cat "$work/init/args")"
+grep -qx '\\getenv app_password CARDOUT_APP_DB_PASSWORD' "$work/init/sql" ||
+	fail "psql does not read the password from its environment: $(cat "$work/init/sql")"
+grep -qx "CREATE ROLE cardout_app LOGIN PASSWORD :'app_password' NOSUPERUSER NOBYPASSRLS;" "$work/init/sql" ||
+	fail "role not created as a bound login: $(cat "$work/init/sql")"
+grep -qx "ALTER DATABASE cardout OWNER TO cardout_app;" "$work/init/sql" || fail "database not given to the role"
+grep -q "ss word" "$work/init/sql" && fail "the password is in the SQL text"
+touch "$work/init/psql-fail"
+run_init CARDOUT_APP_DB_PASSWORD=app-pass && fail "the init script passed though psql failed"
+rm -f "$work/init/psql-fail"
+run_init && fail "the init script passed without a password"
+[ -e "$work/init/args" ] && fail "psql ran without a password"
+grep -q "CARDOUT_APP_DB_PASSWORD is empty" "$work/init/out" || fail "no message: $(cat "$work/init/out")"
+run_init CARDOUT_APP_DB_PASSWORD= && fail "the init script passed on an empty password"
 
 grep -qx 'secrets/' "$root/.dockerignore" || { case_name=dockerignore; fail "secrets/ is in the build context"; }
 grep -qx 'compose.override.yaml' "$root/.dockerignore" ||
@@ -1404,6 +2241,25 @@ while read -r key value; do
 	[ "$value" = "$want" ] || fail "$name is set to $value, want $want"
 done <<<"$env_passed"
 
+# .env is read as compose reads it: an unquoted value loses the blanks around it and ends at a
+# comment that follows a blank inside it, a quoted one ends at its closing quote. Each form is the
+# public URL, which make up prints and compose renders into the command line.
+env_forms=('http://a.example # comment' 'http://a.example#fragment' '"http://a.example # kept"'
+	'"http://a.example" # comment' "'http://a.example' # comment" "'http://a.example # kept'"
+	'http://a.example   ' '  http://a.example' $'http://a.example\t# kept' '"http://a.example"#comment'
+	'http://a.example #' '"http://a.example"   ' ' # no comment')
+env_wants=('http://a.example' 'http://a.example#fragment' 'http://a.example # kept'
+	'http://a.example' 'http://a.example' 'http://a.example # kept'
+	'http://a.example' 'http://a.example' $'http://a.example\t# kept' 'http://a.example'
+	'http://a.example' 'http://a.example' '# no comment')
+for i in "${!env_forms[@]}"; do
+	setup "env-file-form-$i"
+	printf 'CARDOUT_PUBLIC_URL=%s\n' "${env_forms[$i]}" >"$repo/.env"
+	run_up || fail "exit $?: $(cat "$FAKE/out")"
+	got=$(sed -n 's/^CardOut is ready at //p' "$FAKE/out")
+	[ "$got" = "${env_wants[$i]}" ] || fail "CARDOUT_PUBLIC_URL=${env_forms[$i]} read as \"$got\", want \"${env_wants[$i]}\""
+done
+
 # The rendered compose file and the adapted Caddyfile need the real docker (or caddy);
 # a copy without .env or compose.override.yaml keeps the local setup out of it.
 cfg="$work/cfg"
@@ -1420,6 +2276,22 @@ if docker compose version >/dev/null 2>&1; then
 	got=$(compose_config | proxy_ports) || fail "compose config failed"
 	[ "$got" = '[{"mode": "ingress", "host_ip": "127.0.0.1", "target": 8080, "published": "8080", "protocol": "tcp"}]' ] ||
 		fail "not published on loopback by default: $got"
+
+	# What compose itself makes of the .env forms above, so the expectations there are its own.
+	envcfg="$work/envcfg"
+	mkdir -p "$envcfg"
+	cp "$root/deploy/compose.yaml" "$envcfg/compose.yaml"
+	for i in "${!env_forms[@]}"; do
+		case_name="env-file-form-$i-compose"
+		printf 'CARDOUT_PUBLIC_URL=%s\n' "${env_forms[$i]}" >"$envcfg/.env"
+		got=$(env -i PATH="$PATH" HOME="$HOME" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
+			docker compose -f "$envcfg/compose.yaml" config --format json | python3 -c '
+import json, sys
+command = json.load(sys.stdin)["services"]["cardout-blue"]["command"]
+print(command[command.index("--public-url") + 1])') || fail "compose config failed"
+		[ "$got" = "${env_wants[$i]}" ] ||
+			fail "compose reads CARDOUT_PUBLIC_URL=${env_forms[$i]} as \"$got\", the case expects \"${env_wants[$i]}\""
+	done
 
 	case_name=bind-set
 	got=$(compose_config CARDOUT_HOST_BIND=0.0.0.0 CARDOUT_HOST_PORT=18080 | proxy_ports) ||
@@ -1467,6 +2339,25 @@ proxy 268435456 1 128"
 	case_name=pg-password-set
 	got=$(compose_config POSTGRES_PASSWORD=s3cret-pass | pg_password) || fail "compose config failed"
 	[ "$got" = "s3cret-pass" ] || fail "POSTGRES_PASSWORD not passed to postgres: $got"
+
+	# Postgres mounts the init script that creates the app role, read-only, and gets that
+	# role's password; no color does.
+	case_name=app-role-wiring
+	got=$(compose_config CARDOUT_APP_DB_PASSWORD=app-pass | python3 -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+pg = services["postgres"]
+for v in pg["volumes"]:
+    if v["target"] == "/docker-entrypoint-initdb.d":
+        print("mount", v["type"], v["source"].split("/deploy/")[-1], v.get("read_only"))
+print("postgres", pg["environment"].get("CARDOUT_APP_DB_PASSWORD"))
+for color in ("cardout-blue", "cardout-green"):
+    print(color, services[color]["environment"].get("CARDOUT_APP_DB_PASSWORD"))') || fail "compose config failed"
+	want="mount bind postgres True
+postgres app-pass
+cardout-blue None
+cardout-green None"
+	[ "$got" = "$want" ] || fail "init script or its password not wired to postgres alone: $got"
 
 	# The settings compose gives no default reach both colors as set, and empty (which the
 	# server reads as unset, so its own default applies) when .env leaves them out.
@@ -1523,7 +2414,7 @@ caddy_adapt() {
 	else
 		local e args=()
 		for e in "$@"; do args+=(-e "$e"); done
-		docker run --rm "${args[@]}" -v "$root/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" "$caddy_image" \
+		docker run --rm ${args[@]+"${args[@]}"} -v "$root/deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" "$caddy_image" \
 			caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null
 	fi
 }
