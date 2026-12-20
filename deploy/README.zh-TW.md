@@ -7,16 +7,20 @@
 本目錄的 Docker 檔案是 `make up` 與發行映像檔所使用的（見 [Docker](../docs/modes.zh-TW.md#docker)）；
 本頁其餘部分說明服務設定檔。
 
-| 檔案                                       | 說明                                                                   |
-| ------------------------------------------ | ---------------------------------------------------------------------- |
-| [`compose.yaml`](compose.yaml)             | `make up` 啟動的 stack：Caddy、CardOut 與選用的 PostgreSQL。           |
-| [`Dockerfile`](Dockerfile)                 | `make up` 與 CI 從原始碼建置的映像檔，在 repository 根目錄建置。       |
-| [`Dockerfile.release`](Dockerfile.release) | 發行的映像檔：`goreleaser` 把預先建置的 binary 放進去。                |
-| [`compose.sh`](compose.sh)                 | `make up`、`down`、`export`、`import`、`backup`、`restore` 的 script。 |
-| [`compose_test.sh`](compose_test.sh)       | 以 stub 的 `docker` 測試 `compose.sh`；`make test` 會執行它。          |
-| `caddy/`                                   | `compose.yaml` 中 proxy 的設定。                                       |
-| `systemd/`                                 | Linux 的 service unit。                                                |
-| `launchd/`                                 | macOS 的 LaunchAgent。                                                 |
+| 檔案                                       | 說明                                                             |
+| ------------------------------------------ | ---------------------------------------------------------------- |
+| [`compose.yaml`](compose.yaml)             | `make up` 啟動的 stack：Caddy、CardOut 與選用的 PostgreSQL。     |
+| [`Dockerfile`](Dockerfile)                 | `make up` 與 CI 從原始碼建置的映像檔，在 repository 根目錄建置。 |
+| [`Dockerfile.release`](Dockerfile.release) | 發行的映像檔：`goreleaser` 把預先建置的 binary 放進去。          |
+| [`compose.sh`](compose.sh)                 | `make up`、`down`、`rollback`、`export`、`import`、`backup`、    |
+|                                            | `restore` 的 script。                                            |
+| [`backup.sh`](backup.sh)                   | [每晚備份](#compose-部署的每晚備份)。                            |
+| [`lib.sh`](lib.sh)                         | `compose.sh` 與 `backup.sh` 共用的部分。                         |
+| [`compose_test.sh`](compose_test.sh)       | 以 stub 的 `docker` 測試 `compose.sh`；`make test` 會執行它。    |
+| `caddy/`                                   | `compose.yaml` 中 proxy 的設定。                                 |
+| `postgres/`                                | 在新的 PostgreSQL volume 上建立 role `cardout_app`。             |
+| `systemd/`                                 | Linux 的 unit：原生服務，以及這個 stack 的每晚備份。             |
+| `launchd/`                                 | macOS 的 LaunchAgent。                                           |
 
 `compose.yaml` 以 repository 根目錄作為 project directory 執行，因此請用 `make up` 啟動，不要在本目錄直接執行
 `docker compose`；其他 compose 指令可用 `deploy/compose.sh dc <args>` 對它執行。
@@ -32,7 +36,7 @@
 client 位址與 scheme。Caddy 前方還有 TLS 終端時，請把它列入 `CARDOUT_PROXY_TRUSTED`：未設定時 Caddy 回報
 `X-Forwarded-Proto: http`，CardOut 因此不送 HSTS，也無法開始登入。公開 URL 為 `https` 時，CardOut 的 cookie 無論如何都
 帶有 `Secure`，並在第一個看起來是純 http 的請求時記錄一則指出 `CARDOUT_PROXY_TRUSTED` 的警告。
-`CARDOUT_HOST_BIND` 只在一個 host 位址上發佈：`127.0.0.1`（loopback）適合筆電，`::1` 這類 IPv6 literal 也可以。
+它在 `127.0.0.1` 上發佈，除非 `CARDOUT_HOST_BIND` 指定其他 host 位址；`::1` 這類 IPv6 literal 也可以。
 
 兩者都從環境變數讀取設定，從不使用 flag，因此 secret 不會出現在行程列表中：
 `CARDOUT_SECRET`（至少 32 bytes，例如 `openssl rand -hex 32`）、`CARDOUT_DB_DRIVER`（`sqlite` 為預設值，
@@ -46,9 +50,14 @@ client 位址與 scheme。Caddy 前方還有 TLS 終端時，請把它列入 `CA
 （[Workspace](../docs/modes.zh-TW.md#workspace)）、`CARDOUT_ADMINS`、`CARDOUT_GRACE_DAYS` 與三個
 `CARDOUT_RATE_LIMIT_*`（[方案與 rate limit](../docs/modes.zh-TW.md#方案與-rate-limit)）、`CARDOUT_REPO_REVIEW`
 （[審核新的儲存庫](../docs/modes.zh-TW.md#審核新的儲存庫)）、GitHub Enterprise Server 用的
-`CARDOUT_GITHUB_URL` 與 `CARDOUT_GITHUB_API_URL`，以及 `CARDOUT_LOG_FORMAT`（[日誌](../docs/modes.zh-TW.md#日誌)）。
-`compose.yaml` 會把它們從 `.env` 逐一傳入 container，未設定或留空的維持預設值；
-[`.env.example`](../.env.example) 列出全部。
+`CARDOUT_GITHUB_URL` 與 `CARDOUT_GITHUB_API_URL`、`CARDOUT_GITHUB_SCOPE`
+（[GitHub 登入](../docs/modes.zh-TW.md#github-登入)）、`CARDOUT_GIT_PRIVATE`
+（[伺服器如何讀取你的程式碼](../docs/modes.zh-TW.md#伺服器如何讀取你的程式碼)）、`CARDOUT_LOCAL_OWNER`
+（[公開模式](../docs/modes.zh-TW.md#公開模式)）、PostgreSQL 連線池的 `CARDOUT_DB_MAX_OPEN`、`CARDOUT_DB_MAX_IDLE` 與
+`CARDOUT_DB_CONN_LIFETIME`（[儲存](../docs/modes.zh-TW.md#儲存)），以及 `CARDOUT_LOG_FORMAT`
+（[日誌](../docs/modes.zh-TW.md#日誌)）。`compose.yaml` 會把它們從 `.env` 逐一傳入 container，未設定或留空的維持預設值；
+[`.env.example`](../.env.example) 列出全部。Compose 部署本身的設定，例如資源上限與目錄，見
+[Host 設定](../docs/modes.zh-TW.md#host-設定)。
 
 ## 停止最多需要 14 秒
 
@@ -61,8 +70,11 @@ drain。兩個範例都在強制終止前預留
 
 ## 備份與還原
 
+本節適用於原生服務。Compose 部署請使用 `make backup` 與 `make restore`（見
+[使用 Compose](../docs/modes.zh-TW.md#使用-compose)）以及[每晚備份](#compose-部署的每晚備份)。
+
 使用 SQLite 時，由 `cardout` 執行檔備份與還原資料庫；請在服務的工作目錄、以服務的使用者、用相同的 `CARDOUT_DB_DSN`
-執行。備份含有所有資料表，包括 token、session 與金鑰，請妥善保管，並一併保留 `CARDOUT_SECRET`。各指令會檢查什麼，見
+執行。備份含有所有資料表，包括 token、session 與金鑰，請妥善保管。`CARDOUT_SECRET` 也要保留，放在這台 host 之外，並與備份分開。各指令會檢查什麼，見
 [備份與還原](../docs/modes.zh-TW.md#備份與還原)。
 
 - `cardout backup --file <path>` 可在服務運作中執行；`--file -` 寫到 stdout。
@@ -77,11 +89,90 @@ drain。兩個範例都在強制終止前預留
 使用 PostgreSQL 時，服務運作中用 `pg_dump`，停止服務後用 `pg_restore`：
 
 ```sh
-(umask 077; pg_dump -Fc -d "$CARDOUT_DB_DSN" -f cardout.dump)
+(umask 077; pg_dump -Fc --enable-row-security -d "$CARDOUT_DB_DSN" -f cardout.dump)
 pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump   # 服務已停止
 ```
 
 下方各服務段落列出符合其目錄配置的 SQLite 指令。
+
+## Compose 部署的每晚備份
+
+[`systemd/cardout-backup.timer`](systemd/cardout-backup.timer) 每晚 03:00 到 03:15 之間執行 `deploy/backup.sh`；當時 host
+若關機，則在開機時補跑。它以 `make backup` 的 script 寫入 `CARDOUT_BACKUP_DIR`，檔名為 `cardout-<UTC time>.dump`
+（PostgreSQL）或 `.db`（SQLite），並保留最新的 `CARDOUT_BACKUP_KEEP` 份（預設 14）。它不涵蓋原生服務、其他地方的
+PostgreSQL，也不支援 macOS：沒有對應的 launchd 設定。這些檔案既不加密，也不會上傳。
+
+### 安裝（備份）
+
+Unit 預期 checkout 位於 `/opt/cardout`。使用其他路徑時，請修改兩個 `.service` 檔中的 `WorkingDirectory`。
+
+1. 在另一顆磁碟，或另一台 host 已掛載的 share 上建立目錄，並在其中建立一次空檔 `.cardout-backup`：沒有這個檔案的目錄，
+   這個工作會拒絕，所以 share 沒有掛載時會被發現，而不是把備份寫進本機。
+
+   ```sh
+   sudo install -d -m 0700 /mnt/backup/cardout
+   sudo touch /mnt/backup/cardout/.cardout-backup
+   ```
+
+   只有它的擁有者可以寫入。每個部署使用各自的目錄，因為這個工作依檔名刪除最舊的檔案；也不要放在 `/tmp` 或
+   `/var/tmp` 之下，unit 看到的是私有的空目錄。
+
+2. 在 `/opt/cardout/.env` 加入設定。設定了 `CARDOUT_ALERT_SLACK_WEBHOOK` 時，失敗會發到那裡；沒有設定時，失敗只出現在
+   journal 與 `systemctl --failed`。
+
+   ```sh
+   CARDOUT_BACKUP_DIR=/mnt/backup/cardout
+   CARDOUT_ALERT_SLACK_WEBHOOK=<Slack incoming webhook 的 URL>
+   ```
+
+3. 這個工作以 root 執行 checkout 中的 script，所以能寫入 checkout 的人就等於 root。請把它與它上層的每個目錄都只交給
+   root，之後以 `sudo` 執行 `make`：
+
+   ```sh
+   sudo chown -R root:root /opt/cardout
+   sudo chmod -R go-w /opt/cardout
+   ```
+
+   之後 `secrets/` 中的 GitHub App 金鑰必須再交還給容器的使用者：
+   `sudo chown 10001 /opt/cardout/secrets/github-app.pem`。要以其他帳號執行這個工作，請在兩個 `.service` 檔中設定
+   `User=`；該帳號必須能使用 Docker、讀取 `.env` 並寫入備份。
+
+4. 安裝三個 unit、啟用 timer，並立刻做一次備份：
+
+   ```sh
+   cd /opt/cardout
+   sudo install -m 0644 deploy/systemd/cardout-backup.service deploy/systemd/cardout-backup-alert.service \
+     deploy/systemd/cardout-backup.timer /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now cardout-backup.timer
+   sudo systemctl start cardout-backup.service
+   ```
+
+`cardout-backup-alert.service` 不需啟用：工作被強制終止，或無法自行回報失敗時，systemd 會啟動它。systemd 251 之前的版本
+無法分辨兩者，同一次失敗會收到兩則通知。
+
+### 檢查（備份）
+
+```sh
+systemctl list-timers cardout-backup.timer             # 必須顯示下一次執行時間
+journalctl -u cardout-backup.service -n 20             # 「backed up ...」與任何警告
+sudo ls -l /mnt/backup/cardout
+sudo systemctl start cardout-backup-alert.service      # 發出一則測試通知；沒有 webhook 時會失敗
+```
+
+從未啟用的 timer 不會有任何東西告訴你，所以安裝之後，以及每次搬到另一台 host 之後，都要看一次 `list-timers`。目錄與
+Docker 的資料在同一個檔案系統時，這個工作會發出警告。請不時在另一台 host 上試著還原：步驟見
+[使用 Compose](../docs/modes.zh-TW.md#使用-compose)。
+
+### 資料遺失之後
+
+再次啟動 CardOut 之前，先停止 timer，否則新的、幾乎空白的資料庫的備份會擠掉完好的備份：
+
+```sh
+sudo systemctl disable --now cardout-backup.timer
+```
+
+還原之後（見[使用 Compose](../docs/modes.zh-TW.md#使用-compose)）再重新啟用。
 
 ## systemd（Linux）
 
@@ -173,6 +264,7 @@ sudo userdel cardout
 echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" | sudo tee -a /etc/cardout/cardout.env >/dev/null
 sudo tee -a /etc/cardout/cardout.env >/dev/null <<'ENV'
 CARDOUT_OWNER=<你在 GitHub 帳號上已驗證的 email>
+CARDOUT_ADMINS=<你的 GitHub login>
 CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
 CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
 ENV
@@ -180,8 +272,10 @@ ENV
 
 在公開 URL 上以 callback `https://cards.example.com/auth/github/callback` 註冊 OAuth App。
 `CARDOUT_OWNER` 是 email 而不是 login：只有把它列為已驗證 email 的 GitHub 帳號才能登入。
+`CARDOUT_ADMINS` 負責核准新的儲存庫；沒有它時伺服器拒絕啟動，除非設定 `CARDOUT_REPO_REVIEW=0`。
 開啟 GitHub 登入時 token 可省略：agent 會以 OAuth 登入 `/mcp`。沒有 GitHub 變數時，API 與 MCP 只能憑 token 使用，
-且看板無法登入。
+看板無法登入，也沒有人能核准儲存庫，所以請設定 `CARDOUT_REPO_REVIEW=0`。使用 PostgreSQL 時，請以
+[非 superuser 的 role](../docs/modes.zh-TW.md#非-superuser-的-role) 連線。
 
 接著以 `sudo systemctl edit cardout` 覆寫 `ExecStart`：
 

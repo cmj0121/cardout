@@ -10,10 +10,14 @@ The Docker files in this directory are behind `make up` and the released image (
 | [`compose.yaml`](compose.yaml)             | The stack `make up` starts: Caddy, CardOut and optional PostgreSQL.     |
 | [`Dockerfile`](Dockerfile)                 | The image `make up` and CI build from source, from the repository root. |
 | [`Dockerfile.release`](Dockerfile.release) | The released image: `goreleaser` puts its prebuilt binary in it.        |
-| [`compose.sh`](compose.sh)                 | What `make up`, `down`, `export`, `import`, `backup`, `restore` run.    |
+| [`compose.sh`](compose.sh)                 | What `make up`, `down`, `rollback`, `export`, `import`, `backup` and    |
+|                                            | `restore` run.                                                          |
+| [`backup.sh`](backup.sh)                   | The [nightly backup](#nightly-backup-of-the-compose-deployment).        |
+| [`lib.sh`](lib.sh)                         | What `compose.sh` and `backup.sh` share.                                |
 | [`compose_test.sh`](compose_test.sh)       | Tests `compose.sh` against a stub `docker`; `make test` runs it.        |
 | `caddy/`                                   | The configuration of the proxy in `compose.yaml`.                       |
-| `systemd/`                                 | A Linux service unit.                                                   |
+| `postgres/`                                | Creates the role `cardout_app` on a new PostgreSQL volume.              |
+| `systemd/`                                 | Linux units: the native service, and the nightly backup of the stack.   |
 | `launchd/`                                 | A macOS LaunchAgent.                                                    |
 
 `compose.yaml` runs with the repository root as its project directory, so start it with `make up`, not
@@ -31,8 +35,8 @@ scheme from the trusted proxy's headers. With a TLS terminator in front of Caddy
 unset, Caddy reports `X-Forwarded-Proto: http`, so CardOut sends no HSTS and sign-in does not start. CardOut keeps
 its cookies `Secure` under an `https` public URL either way, and logs one warning naming `CARDOUT_PROXY_TRUSTED` on
 the first request it sees as plain http.
-`CARDOUT_HOST_BIND` publishes it on one host address only: `127.0.0.1` (loopback) suits a laptop, and an IPv6
-literal such as `::1` also works.
+It is published on `127.0.0.1` unless `CARDOUT_HOST_BIND` names another host address; an IPv6 literal such as `::1`
+also works.
 
 Both read settings from the environment, never flags, so the secret stays out of the process list:
 `CARDOUT_SECRET` (at least 32 bytes, e.g. `openssl rand -hex 32`), `CARDOUT_DB_DRIVER` (`sqlite`, the default,
@@ -46,9 +50,14 @@ The same holds for the settings that have a default: `CARDOUT_WORKSPACES_PER_USE
 ([Workspaces](../docs/modes.md#workspaces)), `CARDOUT_ADMINS`, `CARDOUT_GRACE_DAYS` and the three
 `CARDOUT_RATE_LIMIT_*` ([Plans and rate limits](../docs/modes.md#plans-and-rate-limits)), `CARDOUT_REPO_REVIEW`
 ([Reviewing new repositories](../docs/modes.md#reviewing-new-repositories)), `CARDOUT_GITHUB_URL` and
-`CARDOUT_GITHUB_API_URL` for a GitHub Enterprise Server, and `CARDOUT_LOG_FORMAT` ([Logs](../docs/modes.md#logs)).
-`compose.yaml` passes each of them from `.env` to the container, and one left unset or empty keeps its default;
-[`.env.example`](../.env.example) lists them all.
+`CARDOUT_GITHUB_API_URL` for a GitHub Enterprise Server, `CARDOUT_GITHUB_SCOPE`
+([GitHub sign-in](../docs/modes.md#github-sign-in)), `CARDOUT_GIT_PRIVATE`
+([Where your code is read](../docs/modes.md#where-your-code-is-read)), `CARDOUT_LOCAL_OWNER`
+([Public mode](../docs/modes.md#public-mode)), the PostgreSQL pool's `CARDOUT_DB_MAX_OPEN`, `CARDOUT_DB_MAX_IDLE` and
+`CARDOUT_DB_CONN_LIFETIME` ([Storage](../docs/modes.md#storage)), and `CARDOUT_LOG_FORMAT`
+([Logs](../docs/modes.md#logs)). `compose.yaml` passes each of them from `.env` to the container, and one left unset or
+empty keeps its default; [`.env.example`](../.env.example) lists them all. The settings of the Compose deployment
+itself, such as its limits and directories, are in [Host settings](../docs/modes.md#host-settings).
 
 ## Stopping takes up to 14 seconds
 
@@ -62,9 +71,13 @@ behind a load balancer that polls `/readyz`.
 
 ## Backup and restore
 
+This section is for the native service. For the Compose deployment, use `make backup` and `make restore` (see
+[With Compose](../docs/modes.md#with-compose)) and the
+[nightly backup](#nightly-backup-of-the-compose-deployment).
+
 With SQLite, the `cardout` binary backs the database up and restores it; run it in the service's working directory,
 as the service's user, with the same `CARDOUT_DB_DSN`. A backup holds every table, tokens, sessions and keys
-included, so keep it private, and keep `CARDOUT_SECRET` with it. See
+included, so keep it private. Keep `CARDOUT_SECRET` too, off the host and apart from the backups. See
 [Backup and restore](../docs/modes.md#backup-and-restore) for what each command checks.
 
 - `cardout backup --file <path>` runs while the service is up; `--file -` writes to stdout.
@@ -80,11 +93,91 @@ included, so keep it private, and keep `CARDOUT_SECRET` with it. See
 With PostgreSQL, use `pg_dump` while the service runs and `pg_restore` with it stopped:
 
 ```sh
-(umask 077; pg_dump -Fc -d "$CARDOUT_DB_DSN" -f cardout.dump)
+(umask 077; pg_dump -Fc --enable-row-security -d "$CARDOUT_DB_DSN" -f cardout.dump)
 pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump   # service stopped
 ```
 
 Each service section below shows the SQLite commands for its layout.
+
+## Nightly backup of the Compose deployment
+
+[`systemd/cardout-backup.timer`](systemd/cardout-backup.timer) runs `deploy/backup.sh` every night between 03:00 and
+03:15, or at boot when the host was off then. It runs `make backup`'s script into `CARDOUT_BACKUP_DIR`, as
+`cardout-<UTC time>.dump` (PostgreSQL) or `.db` (SQLite), and keeps the newest `CARDOUT_BACKUP_KEEP` (default 14). It
+does not cover the native service, a PostgreSQL elsewhere, or macOS: there is no launchd twin. The files are neither
+encrypted nor uploaded.
+
+### Install (backup)
+
+The units expect the checkout in `/opt/cardout`. For another path, change `WorkingDirectory` in both `.service` files.
+
+1. Make the directory, on another disk or a share from another host, mounted. Create the empty file `.cardout-backup`
+   in it once: the job refuses a directory without it, so a share that is not mounted is noticed instead of filled.
+
+   ```sh
+   sudo install -d -m 0700 /mnt/backup/cardout
+   sudo touch /mnt/backup/cardout/.cardout-backup
+   ```
+
+   Only its owner may write to it. Use one directory per deployment, since the job removes the oldest files by their
+   name, and none under `/tmp` or `/var/tmp`, which the unit sees as private empty ones.
+
+2. Add the settings to `/opt/cardout/.env`. With `CARDOUT_ALERT_SLACK_WEBHOOK` set, a failure is posted there; without
+   it, a failure shows only in the journal and in `systemctl --failed`.
+
+   ```sh
+   CARDOUT_BACKUP_DIR=/mnt/backup/cardout
+   CARDOUT_ALERT_SLACK_WEBHOOK=<a Slack incoming webhook's URL>
+   ```
+
+3. The job runs the checkout's scripts as root, so whoever can write to the checkout is root. Give it, and every
+   directory above it, to root alone, and run `make` with `sudo` from then on:
+
+   ```sh
+   sudo chown -R root:root /opt/cardout
+   sudo chmod -R go-w /opt/cardout
+   ```
+
+   A GitHub App key in `secrets/` must belong to the container's user again afterwards:
+   `sudo chown 10001 /opt/cardout/secrets/github-app.pem`. To run the job as another account, set `User=` in both
+   `.service` files; it must be able to use Docker, read `.env` and write the backups.
+
+4. Install the three units, enable the timer and take one backup now:
+
+   ```sh
+   cd /opt/cardout
+   sudo install -m 0644 deploy/systemd/cardout-backup.service deploy/systemd/cardout-backup-alert.service \
+     deploy/systemd/cardout-backup.timer /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now cardout-backup.timer
+   sudo systemctl start cardout-backup.service
+   ```
+
+`cardout-backup-alert.service` is not enabled: systemd starts it when the job was killed or could not report its own
+failure. Before systemd 251 it cannot tell the two apart, and you get two alerts for one failure.
+
+### Check (backup)
+
+```sh
+systemctl list-timers cardout-backup.timer             # must show a next run
+journalctl -u cardout-backup.service -n 20             # "backed up ...", and any warning
+sudo ls -l /mnt/backup/cardout
+sudo systemctl start cardout-backup-alert.service      # posts a test alert; fails without a webhook
+```
+
+Nothing tells you about a timer that was never enabled, so look at `list-timers` after the install and after each move
+to another host. The job warns when the directory is on the same filesystem as Docker's data. Try a restore now and
+then, on another host: [With Compose](../docs/modes.md#with-compose) has the steps.
+
+### After data loss
+
+Stop the timer before you start CardOut again, or the backups of the new, nearly empty database push out the good ones:
+
+```sh
+sudo systemctl disable --now cardout-backup.timer
+```
+
+Restore (see [With Compose](../docs/modes.md#with-compose)), then enable it again.
 
 ## systemd (Linux)
 
@@ -177,6 +270,7 @@ add the token, and for the board GitHub sign-in, to `/etc/cardout/cardout.env`:
 echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" | sudo tee -a /etc/cardout/cardout.env >/dev/null
 sudo tee -a /etc/cardout/cardout.env >/dev/null <<'ENV'
 CARDOUT_OWNER=<your email, verified on your GitHub account>
+CARDOUT_ADMINS=<your GitHub login>
 CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
 CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
 ENV
@@ -184,8 +278,11 @@ ENV
 
 Register the OAuth App with the callback `https://cards.example.com/auth/github/callback`, on your public URL.
 `CARDOUT_OWNER` is an email, not a login: only the GitHub account that lists it as verified can sign in.
+`CARDOUT_ADMINS` approves new repositories; the server refuses to start without it unless `CARDOUT_REPO_REVIEW=0`.
 The token is optional with GitHub sign-in on: agents then sign in to `/mcp` with OAuth. Without the GitHub variables
-the API and MCP work only with the token, and the board cannot sign in.
+the API and MCP work only with the token, the board cannot sign in, and nobody can approve a repository, so set
+`CARDOUT_REPO_REVIEW=0`. On PostgreSQL, connect as
+[a non-superuser role](../docs/modes.md#a-non-superuser-role).
 
 Then override `ExecStart` with `sudo systemctl edit cardout`:
 

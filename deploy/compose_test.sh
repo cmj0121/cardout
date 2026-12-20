@@ -1343,6 +1343,20 @@ run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=change-me && fail "make up s
 grep -q "set POSTGRES_PASSWORD=<password> in .env" "$FAKE/out" || fail "refusal does not say what to set: $(cat "$FAKE/out")"
 [ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
 
+# POSTGRES_PASSWORD is the superuser cardout's: it goes into the DSN only when that connects as cardout.
+for user in cardout cardout_app; do
+	setup "pg-placeholder-dsn-$user"
+	run_up CARDOUT_DB_DRIVER=postgres POSTGRES_PASSWORD=change-me CARDOUT_APP_DB_PASSWORD=app-pass \
+		"CARDOUT_DB_DSN=postgres://$user:app-pass@postgres:5432/cardout?sslmode=disable" &&
+		fail "make up started on the placeholder password"
+	want="CARDOUT_DB_DSN as cardout_app takes CARDOUT_APP_DB_PASSWORD instead"
+	if [ "$user" = "cardout" ]; then
+		want="use the same password in CARDOUT_DB_DSN"
+	fi
+	grep -qF "set POSTGRES_PASSWORD=<password> in .env; $want." "$FAKE/out" ||
+		fail "wrong password named for the DSN: $(cat "$FAKE/out")"
+done
+
 setup pg-unset
 run_up CARDOUT_DB_DRIVER=postgres && fail "make up started without a password"
 grep -q "set POSTGRES_PASSWORD=<password> in .env" "$FAKE/out" || fail "refusal does not say what to set: $(cat "$FAKE/out")"
@@ -2208,6 +2222,9 @@ run_init CARDOUT_APP_DB_PASSWORD= && fail "the init script passed on an empty pa
 grep -qx 'secrets/' "$root/.dockerignore" || { case_name=dockerignore; fail "secrets/ is in the build context"; }
 grep -qx 'compose.override.yaml' "$root/.dockerignore" ||
 	{ case_name=dockerignore; fail "compose.override.yaml is in the build context"; }
+for pattern in 'cardout-data/' '**/*.dump' '**/.cardout-tmp.*'; do
+	grep -qxF "$pattern" "$root/.dockerignore" || { case_name=dockerignore; fail "$pattern is in the build context"; }
+done
 
 # Every CARDOUT_* variable the binary reads must reach the container: the names are the string
 # literals of cmd/cardout, the keys those of x-cardout's environment in compose.yaml.

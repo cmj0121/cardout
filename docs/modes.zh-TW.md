@@ -18,7 +18,7 @@ Standalone 是最簡單的 CardOut。伺服器在你的電腦上執行，只接�
 ## 公開模式
 
 公開模式讓搜尋引擎找得到你標為 `public` 的儲存庫（見[搜尋引擎](repo-rules.zh-TW.md#搜尋引擎)），
-看板、API 與 agent 工具則仍只留在本機。告訴伺服器它對外的 URL，它就可以監聽任何位址：
+看板、API 與 agent 工具則仍不對其他電腦開放。告訴伺服器它對外的 URL，它就可以監聽任何位址：
 
 ```sh
 cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
@@ -36,8 +36,21 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 | 其他路徑             | `404 not found`：看板、`/api/*`、`/mcp`、`/skill/*` 與 `/metrics`。                     |
 
 從其他電腦、`Host` 為公開 host 的任何用戶端，或帶有轉送 header（`X-Forwarded-For`、`X-Forwarded-Host`、
-`X-Forwarded-Proto`、`Forwarded` 或 `X-Real-IP`）的任何請求，只能以 `GET` 與 `HEAD` 存取上述路徑；
-以 loopback `Host` 連線且不帶這些 header 的本機用戶端仍可完整存取。
+`X-Forwarded-Proto`、`Forwarded` 或 `X-Real-IP`）的任何請求，只能以 `GET` 與 `HEAD` 存取上述路徑。
+
+這台 host 自己的 loopback 能否完整存取，取決於公開 URL：同一台 host 上的 proxy 若送出 loopback `Host` 且不帶轉送
+header，每位訪客看起來都像本機。在 service 模式以外由 `CARDOUT_LOCAL_OWNER` 決定（service 模式會忽略它並記錄警告）：
+
+| `CARDOUT_LOCAL_OWNER` | 帶 loopback `Host`、不帶轉送 header 的 loopback 用戶端                                |
+| --------------------- | ------------------------------------------------------------------------------------- |
+| 未設定                | 沒有公開 URL，或它是 loopback（`localhost`、`*.localhost`、`127.0.0.0/8`、`[::1]`）時 |
+|                       | 可完整存取；其他公開 URL 只能存取上述路徑。                                           |
+| `1`                   | 不論公開 URL 為何都可完整存取。只用於這台 host 上沒有 proxy 會隱藏訪客時。            |
+| `0`                   | 只能存取上述路徑。                                                                    |
+
+其他值會讓伺服器在啟動時停止。loopback 不是擁有者時，沒有人能存取看板、API、`/mcp` 或 `/metrics`，伺服器會在啟動時
+記錄一則說明此事的警告：要在公開 URL 後方使用看板，請改用 [service 模式](#service-模式)。
+
 檔案中的 URL 與入口頁面的 canonical 連結以 `--public-url` 開頭；未設定這個旗標時則使用請求的 `Host`。
 `<slug>` 是擁有該儲存庫的 workspace 的 slug，預設 workspace 為 `default`。小寫 hash 會轉址到大寫的
 `/w/<slug>/r/<HASH>`；未知或私有的 hash，或 `<slug>` 不是該儲存庫所屬的 workspace，都回應 `404`。
@@ -52,7 +65,7 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
   並且必須加上 `X-Forwarded-For` 等轉送 header（多數預設即會加上）。
   帶有這類 header 的請求只能存取上述路徑；伺服器從不採信 header 的值。
 - `private` 儲存庫不會出現在這些檔案與入口頁面中，但 `private` 不是存取控制。API 與 agent 工具之所以安全，
-  只因為它們只回應本機；看板的 [GitHub 登入](#github-登入)同樣只限本機，並不改變這一點。
+  只因為它們至多只回應本機；看板的 [GitHub 登入](#github-登入)同樣只限本機，並不改變這一點。
   要從其他電腦存取它們，請使用 [service 模式](#service-模式)。
 
 ## Service 模式
@@ -65,6 +78,7 @@ Service 模式把 CardOut 放到伺服器上，供擁有者（owner），以及�
 
 ```sh
 echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env   # 開啟 GitHub 登入時可省略
+echo "CARDOUT_ADMINS=<你的 GitHub login>" >> .env        # 沒有登入時改為 CARDOUT_REPO_REVIEW=0
 cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
   --trusted-proxy 127.0.0.1/32
 ```
@@ -233,10 +247,10 @@ Service 模式下的 [GitHub 登入](#github-登入)在公開 origin 上進行�
   已驗證的 email 則不行。Callback 會向 GitHub 讀取該帳號的 email，其中一個等於 `CARDOUT_OWNER`
   （比對時不分大小寫）且已驗證時，以擁有者身分准許登入。擁有者永遠是 `default` workspace 的 owner，登入時會把他列入成員。
 - 其他帳號只要至少屬於一個 workspace、可以自行建立 workspace（PostgreSQL，且 `CARDOUT_WORKSPACES_PER_USER` 大於
-  `0`），或列在 `CARDOUT_ADMINS` 中（見 [CardOut 管理員](#cardout-管理員)）就能登入；否則得到
+  service 模式的預設值 `0`），或列在 `CARDOUT_ADMINS` 中（見 [CardOut 管理員](#cardout-管理員)）就能登入；否則得到
   `403 forbidden: this account is not a member of any workspace on this server`，此時尚未儲存任何 token 或 session。
-  每個請求都會重新檢查，因此把成員從他最後一個 workspace 移除，他就會被登出。在 SQLite 上，或
-  `CARDOUT_WORKSPACES_PER_USER=0` 時，擁有者沒有加入任何成員的伺服器仍然只讓擁有者登入，與先前相同。
+  每個請求都會重新檢查，因此把成員從他最後一個 workspace 移除，他就會被登出。預設情況下，
+  擁有者沒有加入任何成員的伺服器只讓擁有者與列出的管理員登入。
 - 登入只會在 callback 的 origin 上開始。在 TLS proxy 後方，伺服器看到的是純 HTTP，因此只有在
   [受信任的 proxy](#在-tls-proxy-後方) 送來 `X-Forwarded-Proto: https` 時，它才認定 origin 是 `https`。
   因此公開 URL 為 `https`、開啟登入卻沒有 `--trusted-proxy` 時，伺服器會在啟動時停止；proxy 在同一台 host 上時，
@@ -305,7 +319,8 @@ Cloudflare Access，也可以讓 CardOut 維持 standalone 模式，把 tunnel �
 
 ## 上線 production 前檢查清單
 
-Service 模式的伺服器開放給你以外的人使用之前，請確認以下四項。每一項只是摘要，細節在它連到的段落。
+Service 模式的伺服器開放給你以外的人使用之前，請確認以下各項。每一項只是摘要，細節在它連到的段落。
+[以 Compose 全新安裝](#以-compose-全新安裝)會依序完成它們。
 
 1. **前方有 TLS proxy。** 伺服器不提供 TLS，所以請在它前方放 Caddy、nginx 或其他 TLS proxy，並給 `--public-url`
    一個 `https://` origin。在 Compose 下，內附的 Caddy 只在 port 8080 提供純 HTTP：請把 TLS proxy 放在它前方，並把該
@@ -315,13 +330,81 @@ Service 模式的伺服器開放給你以外的人使用之前，請確認以下
    登入且公開 URL 為 `https://` 時，少了它伺服器會拒絕啟動。只列出 proxy 連線來源的位址：proxy 在同一台主機上時用
    `127.0.0.1/32`，Compose 下用 Docker 網路的範圍。見 [Service 模式](#service-模式)與 [Compose](#compose)。
 3. **PostgreSQL 以非 superuser 的 role 連線。** PostgreSQL 永遠不會對 superuser 或具 `BYPASSRLS` 的 role 套用
-   workspace 之間的 row-level security，伺服器以這種 role 連線時會在啟動時記錄警告。`pg` profile 的
-   `POSTGRES_USER` 就是 superuser。請依[非 superuser 的 role](#非-superuser-的-role) 給 CardOut 一個專用 role
-   （另見 [Workspace](#workspace)）。SQLite 沒有 row-level security，也只有 `default`，因此這項不適用。
-4. **`POSTGRES_PASSWORD` 已設定且不是 `change-me`。** `pg` profile 的管理者密碼沒有預設值。請在第一次
-   `make up` 之前於 `.env` 設定你自己的密碼；它未設定或仍是 `change-me` 時，`make up` 會拒絕啟動。映像檔只在建立
-   `pg-data-19` volume 時使用它，所以 volume 已經存在時，還要在 `psql` 中執行
-   `ALTER ROLE cardout PASSWORD '<password>'`。見 [Compose](#compose)。
+   workspace 之間的 row-level security，以這種 role 連線時 service 模式會拒絕啟動。在 Compose 下請以 `cardout_app`
+   連線，而不是 `cardout`。見[非 superuser 的 role](#非-superuser-的-role)。SQLite 沒有 row-level security，也只有
+   `default`，因此這項不適用。
+4. **兩個 PostgreSQL 密碼都是你自己的。** 在 Compose 下，`POSTGRES_PASSWORD`（管理者 `cardout`）或
+   `CARDOUT_APP_DB_PASSWORD`（`cardout_app`）未設定或仍是 `change-me` 時，`make up` 會拒絕啟動。使用其他地方的
+   PostgreSQL 時只需要前者，供仍會啟動的內附 service 使用。映像檔只在建立
+   `pg-data-19` volume 時讀取它們；之後要更改，還要在 `psql` 中執行 `ALTER ROLE <role> PASSWORD '<password>'`。見
+   [Compose](#compose)。
+5. **`CARDOUT_ADMINS` 列出了管理員。** 在 service 模式下，只有他們可以建立 workspace，每個新的儲存庫也要等其中一位核准，
+   除非你設定了 `CARDOUT_WORKSPACES_PER_USER` 或 `CARDOUT_REPO_REVIEW`。開啟審核卻沒有列出管理員時，伺服器會拒絕啟動。
+   請檢查每個 login 的 `admin pinned` 日誌。見 [CardOut 管理員](#cardout-管理員)與[審核新的儲存庫](#審核新的儲存庫)。
+6. **Secret 是私密的，且 `CARDOUT_SECRET` 另有一份放在別處。** `.env` 與 `secrets/` 中的檔案只有擁有者能讀取（不是的話，
+   `make up` 會逐一警告）。請把 `CARDOUT_SECRET` 的副本放在這台 host 之外，並與備份分開：沒有它，備份中的 token 無法打開。
+7. **每晚備份有在執行，並寫到另一顆磁碟或另一台 host。** 從未啟用的 timer 不會有任何東西告訴你：請以
+   `systemctl list-timers` 檢查。見[每晚備份](../deploy/README.zh-TW.md#compose-部署的每晚備份)。
+
+### 以 Compose 全新安裝
+
+在內附的 PostgreSQL 上以 service 模式執行，位於同一台 host 的 TLS proxy 後方。需要 Docker、`git`、`make`、`curl` 與
+`openssl`。
+
+1. 註冊一個 [GitHub OAuth App](#service-模式下的登入)，callback 為
+   `https://cards.example.com/auth/github/callback`，並建立一個 client secret。
+2. Clone 儲存庫並寫入 `.env`，只有你能讀取：
+
+   ```sh
+   git clone https://github.com/cmj0121/cardout.git && cd cardout
+   install -m 600 /dev/null .env
+   app=$(openssl rand -hex 24)
+   cat > .env <<EOF
+   CARDOUT_MODE=service
+   CARDOUT_PUBLIC_URL=https://cards.example.com
+   CARDOUT_HOST_BIND=127.0.0.1
+   CARDOUT_PROXY_TRUSTED=172.16.0.0/12
+   CARDOUT_TRUSTED_PROXY=172.16.0.0/12
+   CARDOUT_SECRET=$(openssl rand -hex 32)
+   CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
+   CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
+   CARDOUT_OWNER=<你在 GitHub 上已驗證的 email>
+   CARDOUT_ADMINS=<你的 GitHub login>
+   CARDOUT_DB_DRIVER=postgres
+   CARDOUT_DB_DSN=postgres://cardout_app:$app@postgres:5432/cardout?sslmode=disable
+   CARDOUT_APP_DB_PASSWORD=$app
+   POSTGRES_PASSWORD=$(openssl rand -hex 24)
+   EOF
+   ```
+
+   `CARDOUT_PROXY_TRUSTED` 與 `CARDOUT_TRUSTED_PROXY` 填入 Docker 網路的範圍：host 上的 proxy 從該網路的 gateway 連到
+   內附的 Caddy，Caddy 則從網路內連到 CardOut。第一次啟動之後，`docker network inspect <project>_default` 會顯示實際
+   使用的範圍；不在 `172.16.0.0/12` 內時請改設為該範圍。Proxy 在其他電腦上時，把 `CARDOUT_HOST_BIND` 設為它連得到的位址，
+   以防火牆只放行該 proxy，並把 proxy 的位址加入 `CARDOUT_PROXY_TRUSTED`。
+
+3. 只有一個 CPU 的 host 還要把 `CARDOUT_CPUS` 與 `CARDOUT_PG_CPUS` 設為 `1` 或更小。記憶體上限見
+   [Host 設定](#host-設定)。
+4. 執行 `make up`，並讓 TLS proxy 指向 `127.0.0.1:8080`（見[在 TLS proxy 後方](#在-tls-proxy-後方)）。
+5. 檢查伺服器如何說明誰可以註冊什麼，以及每位管理員是哪個 GitHub 使用者：
+
+   ```sh
+   deploy/compose.sh dc logs cardout-blue | grep -E 'registration:|admin pinned'
+   ```
+
+6. 在公開 URL 上以擁有者登入，把 `CARDOUT_SECRET` 複製到這台 host 之外，並設定
+   [每晚備份](../deploy/README.zh-TW.md#compose-部署的每晚備份)。
+
+### 已知限制
+
+- **`cardout_app` 擁有資料表。** Row-level security 與只能附加的稽核紀錄防的是 CardOut 本身的錯誤，而不是持有資料庫密碼的人：
+  資料表的擁有者可以把兩者都關掉。
+- **`audit_log` 與 `activity` 只會增長。** CardOut 從不刪除其中的資料。請留意 `cardout_table_rows`（見
+  [Metrics](#metrics)）。
+- **登入預設要求 GitHub 的 `repo` scope**，它也能寫入。`CARDOUT_GITHUB_SCOPE=public_repo` 或 GitHub App 可以縮小它（見
+  [GitHub 登入](#github-登入)）。
+- **Dump 與備份都不加密**，也不會上傳到任何地方；排程工作只支援 systemd，沒有對應的 launchd 設定。
+- **沒有任何步驟會檢查磁碟剩餘空間**，dump、備份與還原之前都不會。
+- **容器的資源上限只是起始值**，未在負載下量測。
 
 ## 伺服器如何讀取你的程式碼
 
@@ -340,7 +423,20 @@ CardOut skill 在你的程式碼所在之處執行：也就是你自己的電腦
 | **github.com** | GitHub REST API。                                        | 有 GitHub access token 就能讀取。 |
 | **其他 host**  | 透過 `https` 使用 `git` 執行檔，最小化 fetch，不 clone。 | 無法讀取：伺服器不送出任何憑證。  |
 
-非 GitHub 的 host 需要伺服器所在的機器安裝 `git`。伺服器把 fetch 快取放在 `--data-dir` 指定的目錄，
+非 GitHub 的 host 需要伺服器所在的機器安裝 `git`，且必須位於公開網際網路上。在任何模式下，host 解析到私有或保留位址時，
+伺服器都以 `unsupported` 拒絕，並記錄
+`git host refused: private address; set CARDOUT_GIT_PRIVATE=1 to read repositories on a private network`。被拒絕的有：
+
+- `10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`100.64.0.0/10`、`fc00::/7` 與 `fec0::/10`；
+- 保留的 `192.0.0.0/24`、`192.0.2.0/24`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`240.0.0.0/4`、
+  `2001::/32` 與 `2001:db8::/32`；
+- 內含上述 IPv4 位址的 IPv6 位址（NAT64、6to4、ISATAP）。
+
+`CARDOUT_GIT_PRIVATE=1` 會允許它們，供你自己網路上的 git 伺服器使用；`0` 或未設定則拒絕，其他值會讓伺服器在啟動時停止。
+Loopback、link-local 與雲端 metadata 位址無論如何都會被拒絕。開啟之後，任何可以新增儲存庫的人都能讓伺服器連到那個網路，
+所以 `CARDOUT_GIT_HOSTS` 請只列必要的 host。
+
+伺服器把 fetch 快取放在 `--data-dir` 指定的目錄，
 預設為目前目錄下的 `cardout-data`，建立時只有擁有者能讀取。伺服器無法讀取儲存庫時，agent 會傳送它自己讀到的規則，
 而在伺服器能再次讀取之前，不會計入任何 merge 檢查。
 
@@ -420,6 +516,7 @@ CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
 | `CARDOUT_GITHUB_CLIENT_ID`     | App 的 client ID。須與 secret 一起設定；只設其一會讓伺服器停止。 |
 | `CARDOUT_GITHUB_CLIENT_SECRET` | App 的 client secret，讀取後即從伺服器的環境變數中移除。         |
 | `CARDOUT_GITHUB_CALLBACK_URL`  | 選填：在 app 上註冊的 callback URL。預設值見下文。               |
+| `CARDOUT_GITHUB_SCOPE`         | 選填：`repo`（預設）或 `public_repo`。見下文。                   |
 | `CARDOUT_SECRET`               | 必要：帳號 token 以它加密。開啟登入卻沒有它，伺服器會停止。      |
 
 Callback URL 必須與 OAuth App 上註冊的完全一致。預設為 `http://127.0.0.1:<port>/auth/github/callback`，
@@ -447,7 +544,13 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
 
 `repo` 的權限比讀取更大，但在 OAuth App 上沒有更窄、又能讀取私有儲存庫的 scope：GitHub 沒有針對私有儲存庫的唯讀 scope，
 `public_repo` 只涵蓋公開儲存庫（而且同樣可寫入）。伺服器需要它讀取你匯入的私有儲存庫的內容、分支與 commit，
-**From GitHub** 需要它列出這些儲存庫；伺服器從不用它寫入儲存庫。若要給看板更少的權限，請改用 GitHub App 登入
+**From GitHub** 需要它列出這些儲存庫；伺服器只用它寫入 [issue 同步](api.zh-TW.md#同步到-issue)的留言與關閉。
+
+`CARDOUT_GITHUB_SCOPE=public_repo` 以 `public_repo` 取代 `repo`。登入便無法讀取私有儲存庫，所以請為每個私有儲存庫設定
+自己的 token，或連結 GitHub App installation。它只影響新的登入：先前儲存的 token 會保有 `repo`，直到該使用者再次登入。
+`repo` 與 `public_repo` 以外的值會讓伺服器在啟動時停止。
+
+若要給看板更少的權限、又能讀取私有儲存庫，請改用 GitHub App 登入
 （見 [以 App 的 client ID 登入](#以-app-的-client-id-登入)）：GitHub 會忽略 App 要求的 scope，它的使用者 token
 只能存取 App 的權限（contents 與 metadata 的讀取）及其安裝範圍所允許的內容。
 
@@ -741,12 +844,21 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
   [`PGPASSFILE`](https://www.postgresql.org/docs/current/libpq-pgpass.html)，不要放在 shell 環境變數中。
 - 連線 10 秒後放棄，因此無法連上的資料庫會讓伺服器在啟動時停止，而不是卡住。DSN 中非零的 `connect_timeout`（秒）可覆寫此值；
   `connect_timeout=0` 視同未設定。
-- 伺服器最多保持 10 個連線，其中最多 5 個閒置，閒置 5 分鐘的連線會被關閉。
+- 伺服器最多保持 10 個連線，其中最多 5 個閒置；閒置 5 分鐘的連線會被關閉，滿 30 分鐘的連線會被換掉。以下設定可以更改；
+  leader lock 另外占用一個連線。
 - 對同一儲存庫的寫入會鎖定該儲存庫，因此會逐一進行，與 SQLite 檔案相同。對不同儲存庫的寫入則平行進行。
   等待 lock 超過 30 秒的寫入會放棄，並以 `503` 與錯誤代碼 `busy` 回應；請重試。
 
+| 變數                       | 值                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------- |
+| `CARDOUT_DB_MAX_OPEN`      | 最多開啟的連線數；1 以上的整數，預設 `10`。                                           |
+| `CARDOUT_DB_MAX_IDLE`      | 其中保持閒置的數量；從 0 到 `CARDOUT_DB_MAX_OPEN`，預設 `5`，開啟數更小時則與它相同。 |
+| `CARDOUT_DB_CONN_LIFETIME` | 連線滿多久後換掉，例如預設的 `30m`；`0` 表示不限。                                    |
+
+`serve`、`export` 與 `import` 會讀取它們。不正確的值會讓指令停止；在 SQLite 上，正確的值會被忽略並記錄警告。
+
 切換儲存方式會從空的資料庫開始：CardOut 不會把 card 從 SQLite 複製到 PostgreSQL。伺服器不會在升級資料表前備份
-資料庫：請先備份（見[備份與還原](#備份與還原)）；SQLite volume 則由 `make up` 自動留一份 snapshot。
+資料庫：請先備份（見[備份與還原](#備份與還原)）。SQLite volume 與內附的 PostgreSQL 則由 `make up` 代勞。
 
 若也想留一份看板檔，請在安裝新版之前，用舊的 binary 執行 `cardout export`。在 Compose 以外，新 binary 的
 `cardout export` 會拒絕較舊的 schema，直到它的 `cardout serve` 完成 migrate 為止（見[從原始碼建置](build.zh-TW.md)）。
@@ -800,8 +912,8 @@ bin/cardout migrate down-to 3
 目前的資料表版本為 41。版本 8 起各自加入欄位、資料表或 policy，或改寫已儲存的值；降到它之前，會連同其值刪除它加入的
 內容。要退回版本 N 之前的版本，請降到 N − 1。下表列出到 25 為止的版本（另見 [Workspace](#workspace)），以及 40 與 41；
 降到 40 之前會一併刪除停用紀錄：`down-to 39` 之後，已停用的使用者可以再次登入；`down-to 40` 則會刪除每個儲存庫的審核狀態，
-請先依照[審核新的儲存庫](#審核新的儲存庫)中的順序處理。使用 PostgreSQL 時，升級到版本 40 前請先備份
-資料庫（`pg_dump`，見[備份與還原](#備份與還原)），因為 `make up` 只為 SQLite 建立快照。
+請先依照[審核新的儲存庫](#審核新的儲存庫)中的順序處理。使用的 PostgreSQL 不是內附的那一個時，每次升級前請先備份
+資料庫（`pg_dump`，見[備份與還原](#備份與還原)），因為 `make up` 不會 dump 它。
 
 | 版本 | 加入的內容                                             |
 | ---- | ------------------------------------------------------ |
@@ -837,57 +949,49 @@ bin/cardout migrate down-to 7
 但 PostgreSQL 永遠不會對 superuser 或具 `BYPASSRLS` 的 role 套用它們。因此 CardOut 需要一個這樣的 role：
 
 - 可以登入，且既不是 `SUPERUSER` 也沒有 `BYPASSRLS`；
-- 擁有資料庫，才能在它的 `public` schema 中建立資料表：伺服器啟動時以 `CARDOUT_DB_DSN` 中的 role 建立並升級資料表；
-- 擁有該資料庫中已有的每個資料表與函式，policy 才會約束它，之後的升級也才能修改它們。
+- 擁有資料庫，才能在它的 `public` schema 中建立資料表：伺服器啟動時以 `CARDOUT_DB_DSN` 中的 role 建立並升級資料表，
+  因此也擁有它們。
 
-`pg` profile 的 `POSTGRES_USER`（`cardout`）並不符合。映像檔以它建立資料庫 cluster，因此它是 superuser，會略過
-這些 policy。請把它留作管理者，用於 `psql`、備份與升級，再給 CardOut 一個專用 role，以下稱為 `cardout_app`：
+在 service 模式下，伺服器在 migrate 任何東西之前檢查這個 role；policy 約束不了它，或無法判斷時，就拒絕啟動。
+`CARDOUT_ALLOW_RLS_BYPASS=1` 會記錄警告後照常啟動；`0` 或未設定則拒絕，其他值在任何模式下都會讓伺服器停止。其他模式只記錄警告。
 
-1. 停止所有 CardOut 伺服器；使用 Compose 時執行 `deploy/compose.sh dc stop cardout-blue cardout-green`。
-2. 以管理者身分連到 CardOut 的資料庫，建立 role，並把資料庫、其中的資料表與函式交給它。請選一個在 URL 中不需跳脫的
-   密碼，例如以 `openssl rand -hex 24` 產生。在全新、空的資料庫上，迴圈不會找到任何物件，伺服器第一次啟動時會以
-   `cardout_app` 建立資料表：
+**使用 Compose 時**，這個 role 會自動建立。`postgres` service 設定新的 `pg-data-19` volume 時，會以
+`CARDOUT_APP_DB_PASSWORD` 中的密碼建立 `cardout_app`，並把資料庫 `cardout` 交給它。請以它連線：
 
-   ```sh
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -v ON_ERROR_STOP=1 <<'SQL'
-   CREATE ROLE cardout_app LOGIN PASSWORD '<app password>' NOSUPERUSER NOBYPASSRLS;
-   ALTER DATABASE cardout OWNER TO cardout_app;
-   DO $$
-   DECLARE o record;
-   BEGIN
-       FOR o IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
-           EXECUTE format('ALTER TABLE public.%I OWNER TO cardout_app', o.tablename);
-       END LOOP;
-       FOR o IN SELECT oid::regprocedure AS fn FROM pg_proc WHERE pronamespace = 'public'::regnamespace LOOP
-           EXECUTE format('ALTER FUNCTION %s OWNER TO cardout_app', o.fn);
-       END LOOP;
-   END $$;
-   SQL
-   ```
+```sh
+CARDOUT_APP_DB_PASSWORD=<app password>
+CARDOUT_DB_DSN=postgres://cardout_app:<app password>@postgres:5432/cardout?sslmode=disable
+```
 
-   不使用 Compose 時，以 superuser 身分用 `psql` 連到 CardOut 的資料庫，執行同樣的 SQL。每個資料表的 sequence 會
-   跟著它一起轉移。這裡不能用 `REASSIGN OWNED BY cardout`：cluster 是以 `cardout` 建立的，它也擁有無法轉移的系統物件。
+請選一個在 URL 中不需跳脫的密碼，例如以 `openssl rand -hex 24` 產生。它沒有預設值；未設定或仍是 `change-me` 時，
+`make up` 會拒絕啟動，volume 已經存在時也一樣。只有 `postgres` 容器會取得這個變數；CardOut 從 DSN 取得密碼。管理者
+`cardout`（`POSTGRES_PASSWORD`）是 superuser：請留作 `psql` 與備份之用。`make up` 也會拒絕以它執行 service 模式，除非設定
+`CARDOUT_ALLOW_RLS_BYPASS=1`。
 
-3. 把 `.env` 中的 `CARDOUT_DB_DSN` 改為新的 role。`POSTGRES_PASSWORD` 仍是管理者的密碼：
+Volume 只設定一次，所以之後在 `.env` 更改密碼時，資料庫中的也要一併更改：
 
-   ```sh
-   CARDOUT_DB_DSN=postgres://cardout_app:<app password>@postgres:5432/cardout?sslmode=disable
-   ```
+```sh
+deploy/compose.sh dc --profile pg exec postgres psql -U cardout -d postgres -c '\password cardout_app'
+```
 
-   不使用 Compose 時，把 `postgres` 換成你的資料庫主機。
+**使用你自己的 PostgreSQL 時**，以 superuser 建立這個 role 與屬於它的空資料庫，並在 `CARDOUT_DB_DSN` 中指定兩者：
 
-4. 啟動伺服器，使用 Compose 時執行 `CARDOUT_DB_DRIVER=postgres make up`。它不再記錄
-   `the database role is a superuser or has BYPASSRLS`。要自行檢查這個 role，
-   `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'cardout_app'` 兩欄都是 `f`。
+```sql
+CREATE ROLE cardout_app LOGIN PASSWORD '<app password>' NOSUPERUSER NOBYPASSRLS;
+CREATE DATABASE cardout OWNER cardout_app;
+```
 
-備份與還原請依[備份與還原](#備份與還原)：以 `cardout_app` 執行 `pg_dump` 需要 `--enable-row-security`，以管理者
-身分還原需要 `--role cardout_app`。
+要檢查一個 role，`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'cardout_app'` 兩欄都是 `f`。
 
 ### 備份與還原
 
 備份就是整個資料庫：card、activity、rules、member 與 grant，也包含 [`cardout export`](#compose) 不會匯出的 agent
 token、登入 session、加密保存的 repository token 與 workspace 金鑰。請像保管 `CARDOUT_SECRET` 一樣保管備份，也要保留
-那份 secret：備份中加密的 token 只能用寫入它的伺服器的 secret（或 `CARDOUT_SECRET_PREVIOUS` 中的前一把）打開。
+那份 secret：備份中加密的 token 只能用寫入它的伺服器的 secret（或 `CARDOUT_SECRET_PREVIOUS` 中的前一把）打開。請把 secret
+放在這台 host 之外，並與備份分開：同時擁有兩者的人就擁有那些 token，而只放在 host 上的 secret 會隨 host 一起遺失。
+
+使用 Compose 時，SQLite 與內附的 PostgreSQL 都用 `make backup` 與 `make restore`（見[使用 Compose](#使用-compose)），並
+排程執行（見[每晚備份](../deploy/README.zh-TW.md#compose-部署的每晚備份)）。
 
 **SQLite。** 映像檔裡沒有 `sqlite3`，因此由 `cardout` 執行檔處理，`CARDOUT_DB_DRIVER` 與 `CARDOUT_DB_DSN` 與伺服器相同：
 
@@ -918,28 +1022,8 @@ cardout snapshot --dir snapshots --keep 5    # 帶時間戳記的備份，只保
 - `cardout snapshot` 在 `--dir`（預設為資料庫旁的 `snapshots`，以 `0700` 建立）寫入 `cardout-<UTC time>.db`，並只保留
   該目錄中最新的 `--keep` 份（預設 5）。還沒有資料庫時不做任何事。
 
-**Compose。** `make up` 在啟動會升級資料表的新顏色之前，先用新映像檔執行
-`cardout snapshot --dir /data/snapshots --keep ${CARDOUT_SNAPSHOT_KEEP:-5}`，所以每次升級都會在 `cardout-data` volume
-留下一份帶時間戳記的副本。snapshot 失敗時，`make up` 會停下並印出 `make up: could not snapshot the database; the
-running version was left in place`。PostgreSQL profile 不做 snapshot。
-
-```sh
-make backup FILE=cardout-backup.db     # 從正在服務的顏色備份；都沒在跑時改用一次性容器
-make restore FILE=cardout-backup.db    # 停止兩個顏色、還原，再啟動原本在服務的顏色
-```
-
-`make backup` 遇到已存在的 `FILE` 會拒絕，並以 `0600` 權限寫出。`make restore` 會像 `make import` 一樣停止兩個顏色，
-並把被取代的資料庫留在 volume 中，名為 `cardout.db.pre-restore-<time>`。要還原某份 snapshot，先把它從 volume 複製出來，
-例如 `deploy/compose.sh dc run --rm --no-deps -T --entrypoint cat cardout-blue /data/snapshots/<name>.db > snapshot.db`，再執行
-`make restore FILE=snapshot.db`。
-
-volume 中的資料庫已損壞時，`make restore FILE=cardout-backup.db REPLACE_DAMAGED=1` 會傳入 `--replace-damaged`，舊檔案留在
-volume 中，名為 `cardout.db.pre-restore-<time>.damaged`。若失敗或被中斷，兩個顏色都會保持停止：請先重新執行，再執行
-`make up`。若原本沒有顏色在執行（例如因資料庫損壞而不斷重啟），還原後不會啟動任何顏色；輸出會說明這一點，請執行 `make up`
-啟動。
-
-**PostgreSQL。** 請使用 PostgreSQL 本身的工具；`cardout backup`、`restore` 與 `snapshot` 會拒絕 `postgres` driver。
-`pg_dump` 在伺服器運作中也能取得一致的副本：
+**你自己的 PostgreSQL。** 請使用 PostgreSQL 本身的工具；`cardout backup`、`restore` 與 `snapshot` 會拒絕 `postgres`
+driver，`make backup` 與 `make restore` 會拒絕位於其他 host 的資料庫。`pg_dump` 在伺服器運作中也能取得一致的副本：
 
 ```sh
 (umask 077; pg_dump -Fc --enable-row-security -d "$CARDOUT_DB_DSN" -f cardout.dump)
@@ -956,12 +1040,100 @@ row-level security 也繼續生效：
 pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 ```
 
-使用 Compose 時，在 `postgres` service 裡執行：
-`(umask 077; deploy/compose.sh dc --profile pg exec -T postgres pg_dump -Fc -U cardout cardout > cardout.dump)`；停止兩個顏色
-（`deploy/compose.sh dc stop cardout-blue cardout-green`）後執行
-`deploy/compose.sh dc --profile pg exec -T postgres pg_restore --clean --if-exists --no-owner -U cardout -d cardout < cardout.dump`，
-再執行 `make up`。CardOut 改以專用 role 連線後，請在這個 `pg_restore` 加上 `--role cardout_app`，還原出的資料表
-才會再次屬於該 role，而不是 superuser。
+#### 使用 Compose
+
+```sh
+make backup FILE="$HOME/cardout-backup.dump"     # CardOut 運作中即可執行；SQLite 慣用 .db
+make restore FILE="$HOME/cardout-backup.dump"
+```
+
+`make backup` 以 `0600` 權限寫出 `FILE`，而且完整之後才會出現。在 PostgreSQL 上它是 `pg_dump -Fc` 的 archive，從頭到尾讀回
+一次才算數；`postgres` service 必須在執行，空的資料庫不會產生備份。請把備份放在 repository
+之外。`.dockerignore` 會把 `cardout-data/`、所有 `*.dump` 與根目錄的 `*.db` 排除在映像建置之外，但使用其他名稱的備份，或其他
+目錄中的 `.db`，會在下一次 `make up` 時隨 build context 送給 Docker。
+
+以下情況會拒絕：
+
+- `FILE` 已經存在；
+- 目錄可由 group 或其他人寫入。以 umask `002` 建立的 checkout 就是如此：請執行 `chmod go-w .`，或把 `FILE` 指定到其他目錄；
+- `CARDOUT_DB_DSN` 位於其他 host，或在內附的 PostgreSQL 中使用 `cardout` 以外的資料庫名稱。
+
+`make backup`、`make up`、`make rollback`、`make restore` 與 `put-back`（見下文）彼此互斥。備份最多等待 15 分鐘；其他的會立刻
+停止，並說明 `nothing was changed`。
+
+**還原 SQLite。** `make restore` 會停止兩個顏色、還原，再啟動原本在服務的顏色。被取代的資料庫留在 volume 中，名為
+`cardout.db.pre-restore-<time>`。在新的 host 上請先執行一次 `make up`：還原是在它建置的映像檔中執行的。
+
+volume 中的資料庫已損壞時，`make restore FILE=cardout-backup.db REPLACE_DAMAGED=1` 會傳入 `--replace-damaged`，舊檔案留在
+volume 中，名為 `cardout.db.pre-restore-<time>.damaged`。若失敗或被中斷，兩個顏色都會保持停止：請先重新執行，再執行
+`make up`。若原本沒有顏色在執行（例如因資料庫損壞而不斷重啟），還原後不會啟動任何顏色；輸出會說明這一點，請執行 `make up`
+啟動。
+
+**還原 PostgreSQL。** `make restore` 只會填入空的資料庫 `cardout`，從不刪除或覆寫資料庫：其中有任何東西時，它不做任何變更，
+並印出把它改名保留的指令。`postgres` 沒在執行時它會啟動它，先檢查整份 dump，再於單一 transaction 中還原，身分是
+`CARDOUT_DB_DSN` 中的 role，還原後的一切都歸它所有。
+
+在新的 host 與新的 volume 上，資料庫本來就是空的。Checkout 寫出 dump 的版本或更新的版本，放回含有相同 `CARDOUT_SECRET`
+的 `.env`，再執行：
+
+```sh
+make restore FILE="$HOME/cardout-backup.dump"
+make up
+```
+
+資料庫正在使用時，先執行一次 `make restore`，再執行它印出的指令，看起來像這樣：
+
+```sh
+deploy/compose.sh dc --profile green stop cardout-blue cardout-green
+deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d postgres \
+  -v ON_ERROR_STOP=1 -c 'ALTER DATABASE cardout RENAME TO cardout_aside_<date>_<time>' </dev/null
+deploy/compose.sh dc --profile pg exec -T postgres createdb -U cardout -O cardout_app cardout </dev/null
+make restore FILE="$HOME/cardout-backup.dump"
+make up
+```
+
+其中任何一個失敗時，`put-back` 會把舊資料庫的名稱改回來：
+
+```sh
+deploy/compose.sh put-back cardout_aside_<date>_<time>
+```
+
+`put-back` 只會刪除空的 `cardout`，已還原的會拒絕。還原成功之後要退回，請以同樣的 `stop` 與 `ALTER DATABASE` 指令把還原出的
+資料庫改成另一個新名稱，再執行 `put-back`。
+
+保留下來的資料庫會一直存在，直到你刪除它，占用的磁碟空間與使用中的相當；沒有任何步驟會檢查空間是否放得下兩份。以下列出
+它們，並刪除不再需要的：
+
+```sh
+deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d postgres -l </dev/null
+deploy/compose.sh dc --profile pg exec -T postgres dropdb -U cardout cardout_aside_<date>_<time> </dev/null
+```
+
+**資料遺失之後，先停止每晚備份**，執行 `sudo systemctl disable --now cardout-backup.timer`。CardOut 一旦在新的、幾乎空白的
+資料庫上執行，每晚的備份都是有效的，並會擠掉一份較舊的，直到完好的備份一份也不剩。還原之後再重新啟用。
+
+**升級之前。** `make up` 在建置之後、新版本 migrate 資料庫之前保存它；做不到時就停止，並保留執行中的版本：
+
+| 資料庫                | 副本                                                                                   |
+| --------------------- | -------------------------------------------------------------------------------------- |
+| SQLite                | `cardout-data` volume 中的 `/data/snapshots/cardout-<UTC time>.db`。                   |
+| 內附的 PostgreSQL     | Host 上 `CARDOUT_SNAPSHOT_DIR` 中的 `cardout-<UTC time>-schema<N>.dump`，權限 `0600`。 |
+| 其他地方的 PostgreSQL | 沒有。每次升級之前請自行執行 `pg_dump`。                                               |
+
+保留最新的 `CARDOUT_SNAPSHOT_KEEP` 份（預設 5）。在 PostgreSQL 上，CardOut 停止時也會保存；只有還沒有資料表的資料庫不會。
+這些副本與資料在同一台 host 上，所以不能取代備份。使用其他地方的 PostgreSQL 時，只有在有顏色執行中時，`make up` 才會警告它不保存
+副本；CardOut 停止時，它會直接 migrate 資料庫，不給任何警告。
+
+`CARDOUT_SNAPSHOT_DIR` 預設為 `./cardout-data/snapshots`，由 `make up` 建立，只有你能存取。自行指定的目錄不得讓 group 或
+其他人寫入（`chmod 700`）。不論目錄在哪裡，其中的 dump 都會依檔名排除在映像建置之外。
+
+PostgreSQL 的 dump 依上文以 `make restore FILE=<dump>` 還原。SQLite 的 snapshot 要先從 volume 複製出來：
+
+```sh
+(umask 077; deploy/compose.sh dc run --rm --no-deps -T --entrypoint cat cardout-blue \
+  /data/snapshots/<name>.db > snapshot.db)
+make restore FILE=snapshot.db
+```
 
 ## 團隊 service 模式
 
@@ -989,11 +1161,13 @@ pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 1. 以 [GitHub 登入](#service-模式下的登入)在 PostgreSQL 上執行 service 模式（見[儲存](#儲存)），並使用擁有自身資料表、
    不是 superuser 的 role，row-level security 才會生效（見[非 superuser 的 role](#非-superuser-的-role) 與
    [上線 production 前檢查清單](#上線-production-前檢查清單)）。
-2. 決定誰可以建立 workspace：`CARDOUT_WORKSPACES_PER_USER`（預設 `3`）。大於 `0` 時，任何 GitHub 帳號都可以登入並建立
-   一個 `free` 方案的 workspace；設為 `0` 則只放行擁有者與你加入的成員。先把自架 git 的 host 加入 `CARDOUT_GIT_HOSTS`，
-   並在 `CARDOUT_ADMINS` 指定 CardOut 管理員（見 [Workspace](#workspace) 與[方案與 rate limit](#方案與-rate-limit)）。
-3. 已登入的帳號從看板的 workspace 切換器，或以 `POST /api/v1/workspaces`（見 [API](api.zh-TW.md#workspace)）建立
-   workspace，並成為它的 owner。需要時由 CardOut 管理員把它換到更大的方案。
+2. 在 `CARDOUT_ADMINS` 指定 CardOut 管理員，並以 `CARDOUT_WORKSPACES_PER_USER` 決定誰可以建立 workspace。為 `0`（service
+   模式的預設值）時，只有列出的管理員可以建立，也只有擁有者、管理員與你加入的成員可以登入。大於 `0` 時，任何 GitHub
+   帳號都可以登入並建立一個 `free` 方案的 workspace。先把自架 git 的 host 加入 `CARDOUT_GIT_HOSTS`（見
+   [Workspace](#workspace) 與[方案與 rate limit](#方案與-rate-limit)）。
+3. 已登入的帳號以 `POST /api/v1/workspaces`（見 [API](api.zh-TW.md#workspace)）建立 workspace，並成為它的 owner；看板沒有
+   這個功能。需要時由 CardOut 管理員把它換到更大的方案。它的新儲存庫會等待 CardOut 管理員，除非設定
+   `CARDOUT_REPO_REVIEW=0`（見[審核新的儲存庫](#審核新的儲存庫)）。
 4. 它的 owner 與 admin 註冊儲存庫，在 **Repo setup → Members** 以 GitHub login 加入成員，並在 **Repo setup → Access**
    把儲存庫授權給 member 與 viewer（見[網頁看板](board.zh-TW.md)）。設定了 GitHub App 時，他們在
    **Repo setup → Members → GitHub App** 連結它的 installation，workspace 便不需任何人的個人 token 就能讀取儲存庫（見
@@ -1007,7 +1181,7 @@ pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 ### 從單一擁有者的伺服器升級
 
 升級方式與任何版本相同（見[儲存](#儲存)）：備份資料庫、停止舊伺服器、啟動新的執行檔或映像檔；`cardout serve` 啟動時
-會把 migration 執行到目前的資料表版本。不需要手動搬移或設定任何東西，只要 `default` 是唯一的 workspace，看板就照舊運作：
+會把 migration 執行到目前的資料表版本。只要 `default` 是唯一的 workspace，看板就照舊運作：
 
 - 每個儲存庫與 card 都移入 `default` workspace。Card key、儲存庫 hash、分支、commit trailer 與 pull request 都維持
   原樣，merge check 也是。
@@ -1019,7 +1193,7 @@ pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 - 版本 20 之前發出的 OAuth access token 是 session；它們隨升級結束，agent 需以 `/mcp` 重新登入。owner email 之前
   （版本 5）的 session 也會結束。
 - Rate limit 預設開啟（每個憑證每分鐘 600 個請求）；負載重的 script 請調高 `CARDOUT_RATE_LIMIT_TOKEN`，或設為 `0`。
-  在 service 模式以外，loopback 用戶端從不受限。
+  在 service 模式以外，被視為本機的用戶端從不受限。
 - 儲存庫照舊以自己的 token 或連結的登入讀取，不需要 GitHub App。只有帳號是該儲存庫所屬 workspace 的成員，或 `default`
   沒有成員時，才會借用它的登入；把成員加入 `default` 之後，連結到非成員登入的私有儲存庫，請給它自己的 token，或連結
   GitHub App installation。
@@ -1044,13 +1218,15 @@ workspace（`#/w/<slug>/board`）。只有 `default` 的伺服器不顯示切換
 
 | 設定                          | 值                                                                      |
 | ----------------------------- | ----------------------------------------------------------------------- |
-| `CARDOUT_WORKSPACES_PER_USER` | 每個帳號最多擁有幾個 workspace，預設 `3`；`0` 關閉建立。                |
+| `CARDOUT_WORKSPACES_PER_USER` | 每個帳號最多擁有幾個 workspace；service 模式預設 `0`，其他模式 `3`。    |
+|                               | `0` 時只有列在 `CARDOUT_ADMINS` 的 login 可以建立。                     |
 | `CARDOUT_GIT_HOSTS`           | 以逗號分隔、workspace 共用時儲存庫 URL 可用的 host；預設 `github.com`。 |
 
 伺服器有多個 workspace 時，以及在 `default` 以外註冊儲存庫時，儲存庫 URL（來自看板、API 或 `repo_register`）必須是
 `CARDOUT_GIT_HOSTS` 其中之一；其他 host 會在伺服器讀取任何內容之前回 `invalid`，並列出允許的 host。workspace 匯入也受同樣的 host 限制；
 `default` 以外、host 不被允許的儲存庫（例如在匯入檢查 host 之前匯入的），伺服器不會讀取，而是以該原因標為無法讀取。這可避免某個
-workspace 的成員讓伺服器連到內部位址。只有 `default` 的伺服器沿用原本的 URL 規則，自架的 git 伺服器照常可用；
+workspace 的成員讓伺服器連到他任選的 host；位於私有網路的 host 另外也會被拒絕（見
+[伺服器如何讀取你的程式碼](#伺服器如何讀取你的程式碼)）。只有 `default` 的伺服器沿用原本的 URL 規則，自架的 git 伺服器照常可用；
 建立第二個 workspace 之前，請先把它的 host 加入 `CARDOUT_GIT_HOSTS`。翻閱 GitHub API 的分頁時，只會跟隨 API
 本身 host 上的連結。
 
@@ -1059,8 +1235,8 @@ token）的請求在 token 自己的 workspace，bearer token 的請求，以及
 在 PostgreSQL 上，版本 17 為儲存庫、card、活動紀錄、規則、規則紀錄與執行報告加上 row-level security：
 每個請求的交易都會設定 `app.workspace_id`，PostgreSQL 便會隱藏其他 workspace 的資料列，即使查詢忘了過濾也一樣。
 merge check 與 issue sync 會列出所有 workspace 的儲存庫，再在各自的 workspace 中處理每一個。superuser 或具
-`BYPASSRLS` 的 role 會略過這些 policy，伺服器以這種 role 連線時會在啟動時記錄警告：請給 CardOut 一個擁有自身資料表
-的專用 role；`pg` profile 的 `POSTGRES_USER` 是 superuser，並不符合。步驟見[非 superuser 的 role](#非-superuser-的-role)。
+`BYPASSRLS` 的 role 會略過這些 policy，所以 service 模式會拒絕以它啟動：請給 CardOut 一個擁有自身資料表的專用 role，
+見[非 superuser 的 role](#非-superuser-的-role)。
 SQLite 沒有 row-level security，也只有 `default`。
 
 版本 16 加入 workspace 的成員；`down-to 15` 會刪除它們，請只在建立 workspace 之前這麼做。`down-to 16` 會移除
@@ -1114,7 +1290,7 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 | 設定                           | 值                                                                                  |
 | ------------------------------ | ----------------------------------------------------------------------------------- |
 | `CARDOUT_ADMINS`               | 以逗號分隔的 [CardOut 管理員](#cardout-管理員) GitHub login；未設定時，服務模式為   |
-|                                | 伺服器的擁有者，本機模式則沒有管理員。                                              |
+|                                | 伺服器的擁有者，本機模式則沒有管理員。審核新儲存庫時（service 模式預設）必填。      |
 | `CARDOUT_GRACE_DAYS`           | 超出方案的 workspace 在變成唯讀前仍可寫入的天數；預設 `14`，`0` 表示沒有寬限期。    |
 | `CARDOUT_RATE_LIMIT_TOKEN`     | 每個憑證（agent token、bearer token 或 session 的帳號）每分鐘的請求數；預設 `600`。 |
 | `CARDOUT_RATE_LIMIT_WORKSPACE` | service 模式下每個 workspace 每分鐘的請求數；預設 `3000`。                          |
@@ -1124,8 +1300,8 @@ CardOut 管理員可以定義更多方案並更換 workspace 的方案；請求�
 `Retry-After`。service 模式下，因缺少或錯誤的憑證而回 `401` 的請求也計入其位址，因此猜 token 會在位址額度用完後
 得到 `429`。IPv6 位址與同一個 `/64` 的其他位址共用一份額度。開始 GitHub 登入（`/auth/github/login`）限制更緊：在這份額度內
 每個位址每分鐘 20 次，且每個位址最多保留 4 個進行中的登入（先丟掉自己最舊的），因此不斷開始登入的用戶端不會擠掉別人的登入。probe 與看板本身的檔案一律不受限制；在 service 模式以外，
-本機用戶端也不受限制：loopback peer、不是請求公開 URL 的 host，且在公開模式下沒有帶 forwarding header，因此同一台
-host 上的 proxy 仍受限制。在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy 加在 `X-Forwarded-For` 的最後一個。
+本機用戶端也不受限制：loopback 是擁有者時（見[公開模式](#公開模式)），不是請求公開 URL 的 host、且沒有帶 forwarding
+header 的 loopback peer。在受信任的 proxy（`--trusted-proxy`）之後，位址取 proxy 加在 `X-Forwarded-For` 的最後一個。
 管理員路由只接受在看板上登入的管理員，不接受 bearer 或 agent token，每次管理員操作都寫入稽核紀錄（見[稽核紀錄](api.zh-TW.md#稽核紀錄)）。
 
 ### CardOut 管理員
@@ -1134,7 +1310,8 @@ CardOut 管理員照管整個伺服器：它的[方案](#方案與-rate-limit)�
 透過管理員 API 讀取這些資料、停用使用者並[審核新的儲存庫](#審核新的儲存庫)（見 [API](api.zh-TW.md#cardout-管理員)）。管理員是 `CARDOUT_ADMINS` 中的
 GitHub login，未設定時為伺服器的擁有者；設定後，擁有者只有列在其中才是管理員。
 
-在 service 模式下，列出的管理員一律可以登入，不屬於任何 workspace 也行。管理員身分不給予任何 workspace 的存取權：
+在 service 模式下，列出的管理員一律可以登入，不屬於任何 workspace 也行；`CARDOUT_WORKSPACES_PER_USER` 為 `0` 時他們仍可
+建立 workspace，擁有者則只有列在其中才可以。管理員身分不給予任何 workspace 的存取權：
 它的儲存庫與 card 仍只屬於它的成員。
 
 login 可以改名後被他人取走，所以每個列出的 login 會釘選到一個 GitHub user id，存在資料庫中；只有那位使用者是管理員，
@@ -1173,9 +1350,20 @@ workspace，那個 workspace 便暫時沒有可用的 owner；停用前，單一
 
 #### 審核新的儲存庫
 
-`CARDOUT_REPO_REVIEW=1` 讓每個新的儲存庫先等 CardOut 管理員核准，伺服器才會開始處理它。這個設定從環境變數或 `.env`
-讀取，且只在 service 模式生效：其他模式沒有可以核准的管理面板，所以不會生效，並記錄警告。未設定或 `0` 為關閉（預設），
-其他的值會讓伺服器在啟動時停止。
+在 service 模式下，每個新的儲存庫先等 CardOut 管理員核准，伺服器才會開始處理它。`CARDOUT_REPO_REVIEW` 從環境變數或 `.env`
+讀取，在該模式下為 `1`，除非你設為 `0`；其他的值會讓伺服器在啟動時停止。在 service 模式以外審核是關閉的，設為 `1` 會記錄
+警告，因為那裡沒有可以核准的管理面板。
+
+必須有人能核准，所以開啟審核而 `CARDOUT_ADMINS` 為空時伺服器不會啟動，`make up` 也會在建置之前停止：
+
+```text
+repository review is on but CARDOUT_ADMINS is empty: no one could approve a repository; set CARDOUT_ADMINS=<login> or CARDOUT_REPO_REVIEW=0
+```
+
+管理員以 GitHub 登入後才能核准。只有 `CARDOUT_TOKEN`、沒有 GitHub 登入的伺服器會記錄警告後啟動，但沒有人能在那裡核准：請設定
+`CARDOUT_REPO_REVIEW=0`。
+
+伺服器啟動時以 `registration: …` 記錄這兩項設定，欄位為 `workspaces_per_user`、`repo_review` 與 `admins`。
 
 每個儲存庫都有三種狀態之一，也就是它的 `review`：
 
@@ -1434,21 +1622,31 @@ Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助；映像檔每
 ## Metrics
 
 `/metrics` 以文字格式向 `GET` 與 `HEAD` 提供 [Prometheus](https://prometheus.io) metrics。它一律啟用，且只回應
-loopback 用戶端；其他電腦會得到 `404`，公開模式下也是如此。同一台電腦上的 scraper 必須送出伺服器 port 上的
+loopback 用戶端，且僅限 loopback 是擁有者時（見[公開模式](#公開模式)）；其他一律得到 `404`。同一台電腦上的 scraper 必須送出伺服器 port 上的
 `127.0.0.1`、`localhost` 或 `[::1]` 作為 `Host`，以 `127.0.0.1:8080` 為 target 即符合。
 在 [service 模式](#service-模式)下，它回應任何送出 bearer token 的用戶端（包括 loopback 用戶端），其餘一律 `401`；
 在 Prometheus 中，請以 `credentials_file` 把 scrape job 的 `authorization` 設為該 token。
 
-| Metric                                  | 衡量內容                                                             |
-| --------------------------------------- | -------------------------------------------------------------------- |
-| `go_*`、`process_*`                     | Go runtime 與行程。                                                  |
-| `cardout_build_info`                    | 一律為 `1`；label `version` 與 `commit` 標示建置版本。               |
-| `cardout_http_requests_total`           | 已服務的請求，依 `method`、`route`（route template）與 `code` 分類。 |
-| `cardout_http_request_duration_seconds` | 依 `method` 與 `route` 的延遲；不含事件串流與 `GET /mcp`。           |
-| `cardout_sse_streams`                   | 開啟中的事件串流。                                                   |
-| `cardout_mcp_waiters`                   | 進行中的 MCP `card_wait` 呼叫。                                      |
-| `cardout_merge_checks_total`            | 儲存庫讀取與 merge check，依 `result`：`ok`、`unreadable`、`error`。 |
-| `cardout_draining`                      | 伺服器開始[停止](#停止)後為 `1`，否則為 `0`。                        |
+| Metric                                   | 衡量內容                                                             |
+| ---------------------------------------- | -------------------------------------------------------------------- |
+| `go_*`、`process_*`                      | Go runtime 與行程。                                                  |
+| `cardout_build_info`                     | 一律為 `1`；label `version` 與 `commit` 標示建置版本。               |
+| `cardout_http_requests_total`            | 已服務的請求，依 `method`、`route`（route template）與 `code` 分類。 |
+| `cardout_http_request_duration_seconds`  | 依 `method` 與 `route` 的延遲；不含事件串流與 `GET /mcp`。           |
+| `cardout_sse_streams`                    | 開啟中的事件串流。                                                   |
+| `cardout_mcp_waiters`                    | 進行中的 MCP `card_wait` 呼叫。                                      |
+| `cardout_merge_checks_total`             | 儲存庫讀取與 merge check，依 `result`：`ok`、`unreadable`、`error`。 |
+| `cardout_draining`                       | 伺服器開始[停止](#停止)後為 `1`，否則為 `0`。                        |
+| `cardout_db_connections`                 | 資料庫連線池的連線，依 `state`：`in_use`、`idle`。                   |
+| `cardout_db_max_open_connections`        | 連線池最多開啟的數量（`CARDOUT_DB_MAX_OPEN`；SQLite 為 1）。         |
+| `cardout_db_wait_count_total`            | 查詢等待連線的次數。                                                 |
+| `cardout_db_wait_duration_seconds_total` | 查詢等待連線的秒數。持續上升時請調高 `CARDOUT_DB_MAX_OPEN`。         |
+| `cardout_table_rows`                     | 只會增長的資料表的列數，依 `table`：`audit_log`、`activity`。        |
+|                                          | 最多每 10 分鐘讀取一次；在 PostgreSQL 上為估計值。                   |
+| `cardout_github_api_errors_total`        | 失敗的 GitHub API 請求，依 `class`：`rate_limited`、`unauthorized`、 |
+|                                          | `not_found`、`server`、`network`、`other`。                          |
+| `cardout_github_rate_limit_pauses_total` | 因 GitHub rate limit 而開始的暫停次數。                              |
+| `cardout_admin_alert_failures_total`     | 放棄送出的[通知](#通知)，依 `channel`：`slack`、`telegram`。         |
 
 被 loopback 或 `Host` 檢查拒絕的請求不會計入，`/metrics` 本身也不計入。
 
@@ -1495,10 +1693,12 @@ docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data cardout:dev \
   serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
 ```
 
-在 service 模式下，從 host 的環境變數傳入 token：
+在 service 模式下，從 host 的環境變數傳入 token。沒有 GitHub 登入就沒有管理員能核准儲存庫，所以請關閉
+[審核](#審核新的儲存庫)：
 
 ```sh
-docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data -e CARDOUT_TOKEN cardout:dev \
+docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data -e CARDOUT_TOKEN -e CARDOUT_REPO_REVIEW=0 \
+  cardout:dev \
   serve --mode service --listen 0.0.0.0:8080 --public-url http://localhost:8080
 curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://localhost:8080/api/v1/repos
 ```
@@ -1548,13 +1748,16 @@ Caddy 把流量轉給 `cardout-blue` 與 `cardout-green`。`cardout-green` 屬�
 `docker compose up` 不會同時啟動兩個寫入者。每個行程在開啟資料庫、以及在 8080 上監聽之前，都會先取得 leader lock：
 SQLite 對 `<dsn>.leader.lock` 做 `flock`，PostgreSQL 則在專用連線上做 `pg_advisory_lock`。拿到 lock 之前，
 它只在 8081 監聽，`/healthz` 為 200、`/readyz` 為 503。Caddy 對關閉的 8080 會重試 40 秒（`lb_try_duration`），
-並以 `Host: 127.0.0.1:8080` 檢查 `/readyz`，因此切換時不會把非寫入者的 503 交給用戶端。它轉送請求的 `Host` 時保留
+並以 `Host: 127.0.0.1:8080` 檢查 `/readyz`，因此切換時不會把非寫入者的 503 交給用戶端。等待超過這個時間的請求（例如
+migration 很久時）會得到 `502`；`CARDOUT_READY_WAIT` 不會改變這一點。Caddy 每 500 ms 探測一次，連續三次失敗才移除一個
+顏色，因此一次緩慢的回應不會讓唯一的顏色下線。它轉送請求的 `Host` 時保留
 埠號。Guard 允許容器內的監聽埠（`127.0.0.1:8080` 或 `localhost:8080`），所以即使 `CARDOUT_HOST_PORT` 不是 8080，
 `make up` 仍用這個 `Host` 探測。瀏覽器若走別的發佈埠，要把 `CARDOUT_PUBLIC_URL` 設成那個 origin。
 
-預設會在 host 的每個 IPv4 與 IPv6 位址上發佈這個埠。在筆電上請設 `CARDOUT_HOST_BIND=127.0.0.1`，只讓本機連得到；
-`CARDOUT_HOST_BIND` 接受任何 host 位址，包括 `::1` 這類 IPv6 literal，`make up` 也在該位址上檢查是否就緒；
-`CARDOUT_HOST_PORT` 仍是埠號。每個 service
+預設在 `127.0.0.1` 上發佈這個埠，只有本機連得到：同一台 host 上的 TLS proxy 可以，其他 host 不行。要讓它們連入，請把
+`CARDOUT_HOST_BIND` 設為它們連得到的 host 位址，或以 `0.0.0.0` 代表每個 IPv4 位址；`::1` 這類 IPv6 literal 也可以。`make up`
+在該位址上檢查是否就緒，並在它未設定而 `CARDOUT_PUBLIC_URL` 不是 loopback 時發出警告；位於同一台 host 的 proxy 後方時，
+設為 `127.0.0.1` 即表示這是刻意的。`CARDOUT_HOST_PORT` 仍是埠號。每個 service
 的日誌都用 Docker 的 `json-file` driver，滿 10 MB 輪替，保留三個檔案。
 
 Caddy 預設不信任任何 peer：它把 `X-Forwarded-For` 設為連線來源位址、`X-Forwarded-Proto` 設為它收到的 scheme（`http`），
@@ -1570,7 +1773,21 @@ Caddy 預設不信任任何 peer：它把 `X-Forwarded-For` 設為連線來源�
 舊行程會 drain、關閉資料庫並放開 lock，新行程才開啟 8080。若新的 `/readyz` 沒有通過，`make up` 會印出
 `make up: new version did not become ready; rolling back to the previous version` 並自動 rollback（見
 [Rollback](#rollback)）：移除新色、把 schema 降回先前那一色使用的版本，再啟動那一色。切換成功後，新色的 restart policy 改為
-`unless-stopped`。使用 SQLite 時，`make up` 在啟動新色之前會先在 volume 中留一份資料庫 snapshot（見[備份與還原](#備份與還原)）。
+`unless-stopped`。`make up` 在啟動新色之前會先保存資料庫（見[備份與還原](#備份與還原)）。切換成功之後要退回，見
+[Rollback](#rollback)。
+
+以下情況 `make up` 會在建置之前停止，不啟動也不更改任何東西：
+
+- `CARDOUT_DB_DRIVER` 為 `postgres`，而 `POSTGRES_PASSWORD` 未設定或仍是 `change-me`；DSN 指向其他地方的 PostgreSQL
+  時也一樣，因為內附的 `postgres` service 仍會以它啟動；
+- 使用內附的 PostgreSQL 時，`CARDOUT_APP_DB_PASSWORD` 未設定或仍是 `change-me`、DSN 指定 `cardout` 以外的資料庫，或
+  service 模式會以 superuser `cardout` 連線（見[非 superuser 的 role](#非-superuser-的-role)）；
+- 在 service 模式下，會審核新的儲存庫而 `CARDOUT_ADMINS` 為空（見[審核新的儲存庫](#審核新的儲存庫)）；
+- `CARDOUT_READY_WAIT` 不是 1 以上的整數，或 CPU 上限超過 host 擁有的數量；
+- 備份，或另一個 `make up`、`make rollback`、`make restore` 正在執行。
+
+`.env` 與 `secrets/` 中可由 group 或其他人讀取的檔案，會逐一警告後繼續：
+`make up: warning: .env is readable by other users; chmod 600 .env`。
 
 `make up`、`make import` 或 `make export` 失敗或被中斷（Ctrl-C 或 `SIGTERM`）時，結束前會先復原：移除新色、啟動原本
 在服務的那一色，並刪除匯出的暫存檔。再按一次 Ctrl-C 也不會打斷這個步驟。舊色無法再啟動時，會印出
@@ -1620,53 +1837,89 @@ CARDOUT_SECRET=<64 個十六進位字元>
 CARDOUT_GITHUB_CLIENT_ID=<app 的 client ID>
 CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
 CARDOUT_OWNER=<你在 GitHub 上已驗證的 email>
+CARDOUT_ADMINS=<你的 GitHub login>
 ```
+
+`CARDOUT_ADMINS` 或 `CARDOUT_REPO_REVIEW=0` 必須設定其一（見[審核新的儲存庫](#審核新的儲存庫)）。
 
 在 TLS proxy 後方時，`CARDOUT_TRUSTED_PROXY` 填入 proxy 連線來源的範圍（以逗號分隔），例如 Docker 網路的範圍；
 compose 無法只在設定時才加上 `--trusted-proxy`，因此伺服器在 service 模式下讀取這個變數，在公開模式下則忽略它。
 
-容器只會從中取得 `CARDOUT_SECRET`、`CARDOUT_DB_DRIVER`、`CARDOUT_DB_DSN`、`CARDOUT_TOKEN`、`CARDOUT_OWNER`、
-`CARDOUT_TRUSTED_PROXY` 與 `CARDOUT_GITHUB_*` 變數，而非整個 `.env`。GitHub 登入的變數在兩種模式下都會傳入容器。
+容器只會從中取得 `deploy/compose.yaml` 的 `x-cardout.environment` 所列的變數，也就是伺服器讀取的全部變數，而非整個
+`.env`：除了 DSN 中的那一個，PostgreSQL 的密碼都不會進入容器。GitHub 登入的變數在兩種模式下都會傳入容器。
 在公開模式下，容器監聽 `0.0.0.0`，因此伺服器會略過登入並記錄一則警告；client ID 與 secret 仍須一起設定，
 且需要 `CARDOUT_SECRET`。
 它以唯讀的 root filesystem 執行（`/tmp` 是 tmpfs，`/data` 是 volume），移除所有 Linux capability，並設定 `no-new-privileges`。
 
-要使用 PostgreSQL，`pg` profile 會加入一個 `postgres:19.0-alpine3.24` 服務。在 `.env` 中設定下列變數，再啟動：
+#### Host 設定
+
+以下設定由 `make`、備份工作與 Compose 本身從環境變數或 `.env` 讀取；伺服器看不到它們。請在 `.env` 中寫成單純的
+`KEY=value`，因為 script 不支援 `export`、`${VAR}`、跳脫字元或跨行的值。
+
+| 設定                             | 預設                       | 說明                                          |
+| -------------------------------- | -------------------------- | --------------------------------------------- |
+| `CARDOUT_HOST_BIND`              | `127.0.0.1`                | 發佈埠所在的 host 位址。                      |
+| `CARDOUT_HOST_PORT`              | `8080`                     | 發佈的埠。                                    |
+| `CARDOUT_PROXY_TRUSTED`          | 無                         | Caddy 前方 proxy 的位址範圍，以空白分隔。     |
+| `CARDOUT_MEM_LIMIT`              | `1g`                       | 一個顏色的記憶體。                            |
+| `CARDOUT_CPUS`                   | `2`                        | 一個顏色的 CPU。                              |
+| `CARDOUT_PIDS_LIMIT`             | `512`                      | 一個顏色的行程數，包括它的 `git` 行程。       |
+| `CARDOUT_PG_MEM_LIMIT`           | `1g`                       | `postgres` 的記憶體。                         |
+| `CARDOUT_PG_CPUS`                | `2`                        | `postgres` 的 CPU。                           |
+| `CARDOUT_READY_WAIT`             | `60`                       | 等待新版本 `/readyz` 的秒數。                 |
+| `CARDOUT_SNAPSHOT_DIR`           | `./cardout-data/snapshots` | `make up` 在升級前 dump PostgreSQL 的位置。   |
+| `CARDOUT_SNAPSHOT_KEEP`          | `5`                        | 保留幾份這類副本，SQLite 也適用。             |
+| `CARDOUT_STATE_DIR`              | `./cardout-data/deploy`    | `make rollback` 所用紀錄的位置。              |
+| `CARDOUT_BACKUP_DIR`             | 無，備份工作必填           | [每晚備份][nightly]寫入的位置。               |
+| `CARDOUT_BACKUP_KEEP`            | `14`                       | 保留幾份每晚備份。                            |
+| `POSTGRES_PASSWORD`              | 無                         | 管理者 `cardout` 的密碼。                     |
+| `CARDOUT_APP_DB_PASSWORD`        | 無                         | `cardout_app` 的密碼。                        |
+| `CARDOUT_ALLOW_WEAK_PG_PASSWORD` | 關閉                       | `1` 允許 `POSTGRES_PASSWORD` 為 `change-me`。 |
+
+[nightly]: ../deploy/README.zh-TW.md#compose-部署的每晚備份
+
+`make up` 切換時兩個顏色同時執行，所以 host 需要單一顏色上限的兩倍。Proxy 的上限與 `postgres` 的行程數是固定的。預設值只是
+起始值：請在你自己的負載下觀察 `docker stats`。Migration 超過一分鐘時請調高 `CARDOUT_READY_WAIT`，否則 `make up` 會把新版本
+當成失敗；它也會延長對 `/healthz`、`postgres`，以及失敗後對先前版本的等待時間。
+
+`make up` 也會讀取 `CARDOUT_MODE`、`CARDOUT_PUBLIC_URL`、`CARDOUT_ADMINS`、`CARDOUT_REPO_REVIEW`、
+`CARDOUT_ALLOW_RLS_BYPASS` 與選擇資料庫的兩個 `CARDOUT_DB_*`，用於上述檢查。
+
+#### Compose 中的 PostgreSQL
+
+要使用 PostgreSQL，`pg` profile 會加入一個 `postgres:19.0-alpine3.24` 服務。在 `.env` 中設定下列變數，再執行 `make up`：
 
 ```sh
 CARDOUT_DB_DRIVER=postgres
-CARDOUT_DB_DSN=postgres://cardout:<password>@postgres:5432/cardout?sslmode=disable
-POSTGRES_PASSWORD=<password>
-```
-
-```sh
-CARDOUT_DB_DRIVER=postgres make up
+CARDOUT_DB_DSN=postgres://cardout_app:<app password>@postgres:5432/cardout?sslmode=disable
+CARDOUT_APP_DB_PASSWORD=<app password>
+POSTGRES_PASSWORD=<另一個密碼>
 ```
 
 只有 `CARDOUT_DB_DRIVER` 為 `postgres` 時，`make up` 才會加上 `pg` profile（shell 的值優先於 `.env`）。
 `make down` 一律帶上該 profile 與 `green` profile，並且仍然保留 volume。
 
-`POSTGRES_PASSWORD` 沒有預設值：使用這個 profile 前請設定你自己的密碼，並在 DSN 中使用同一個。未設定時 compose
-傳給 postgres 的是空密碼，映像檔會拒絕以空密碼初始化資料庫。
-它未設定或仍是 `change-me` 時，`make up` 會在 build 或啟動任何東西之前停下，以非 0 結束，並說明要設定什麼：
+兩個密碼都沒有預設值。`CARDOUT_APP_DB_PASSWORD` 就是 DSN 中的那一個：它屬於 CardOut 連線用的 role `cardout_app`（見
+[非 superuser 的 role](#非-superuser-的-role)）。`POSTGRES_PASSWORD` 屬於管理者 `cardout`，它是 superuser。任何一個未設定或
+仍是 `change-me` 時，`make up` 會在建置或啟動任何東西之前停下，以非 0 結束，並說明要設定什麼。資料庫必須名為 `cardout`，
+也就是 `make up`、`make backup` 與 `make restore` 所 dump 與還原的那一個。
 
-```text
-make up: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was started.
-make up: set POSTGRES_PASSWORD=<password> in .env, and use the same password in CARDOUT_DB_DSN.
-```
+DSN 指向其他地方的 PostgreSQL 時，`postgres` service 仍會啟動，也仍需要 `POSTGRES_PASSWORD`；但不會檢查
+`CARDOUT_APP_DB_PASSWORD` 與資料庫名稱。
 
-只限用完即丟的本機開發資料庫：`CARDOUT_ALLOW_WEAK_PG_PASSWORD=1`（設在 shell 或 `.env`）讓 `make up` 在密碼為
-`change-me` 時印出警告後照常啟動；它不會讓 postgres 在完全沒有密碼時啟動。其他值或未設定時仍會拒絕。別人也
+只限用完即丟的本機開發資料庫：`CARDOUT_ALLOW_WEAK_PG_PASSWORD=1`（設在 shell 或 `.env`）讓 `make up` 在
+`POSTGRES_PASSWORD` 為 `change-me` 時印出警告後照常啟動；它不會讓 postgres 在完全沒有密碼時啟動，也不涵蓋
+`CARDOUT_APP_DB_PASSWORD`。其他值或未設定時仍會拒絕。別人也
 會使用的伺服器上絕對不要設定它。
-
-這個 DSN 以 `POSTGRES_USER` 連線，它是 superuser，會略過 workspace 之間的 row-level security。伺服器開放給其他人
-之前，請給 CardOut 一個專用 role（見[非 superuser 的 role](#非-superuser-的-role) 與
-[上線 production 前檢查清單](#上線-production-前檢查清單)）。
 
 這個 profile 把資料存在 `pg-data-19` volume。PostgreSQL 18 起資料位於 `/var/lib/postgresql/<major>/docker`，
 因此 volume 掛載在 `/var/lib/postgresql`。
 
 ### Rollback
+
+有兩種：`make up` 會自行復原失敗的切換，`make rollback` 則在切換成功之後退回。
+
+#### `make up` 失敗時
 
 新色一拿到 leader lock 就會升級資料表，而舊 binary 遇到較新的 schema 只會回 not ready。所以切換前 `make up` 會用新
 image 讀出 schema 版本（`cardout migrate version`，不 migrate 也不取 lock）；新色沒有變成 ready，或舊色停下後
@@ -1685,7 +1938,7 @@ make up: rollback: the previous version (cardout-blue) is ready again
 2. schema 超過切換前讀到的版本時，用新 image 執行一次 `cardout migrate down-to <version>`；只有新 binary 帶著它新增
    的那些版本的 down migration。往下降會保留切換前寫入的每一筆資料，只刪除較新版本加入的內容。新色沒有 migrate
    時，會印出 `the schema is still at version <n>; nothing to migrate back` 並略過這一步。
-3. 啟動先前的容器，最多等一分鐘讓它的 `/readyz` 回 ready。
+3. 啟動先前的容器，最多等一分鐘（`CARDOUT_READY_WAIT` 更長時以它為準）讓它的 `/readyz` 回 ready。
 
 新版本沒有上線，所以 `make up` 仍以非零值結束；服務由先前的版本提供。SQLite 與 PostgreSQL 都適用。切換前讀不到
 schema 版本時，`make up` 會停下並印出 `make up: could not read the schema version; the running version was left in
@@ -1696,7 +1949,7 @@ ready），並印出手動完成的步驟：
 
 ```text
 make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:
-  1. deploy/compose.sh dc run --rm --no-deps cardout-blue migrate down-to 33
+  1. deploy/compose.sh dc run --rm --no-deps -T cardout-blue migrate down-to 33 </dev/null
      (on SQLite, if that fails: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)
   2. docker start <id>
 See Rollback in docs/modes.md.
@@ -1706,85 +1959,43 @@ See Rollback in docs/modes.md.
    migration。
 2. 使用 SQLite 時，若 down migration 失敗，改為還原 `make up` 在切換前留下的 snapshot。用
    `deploy/compose.sh dc run --rm --no-deps --entrypoint ls cardout-blue /data/snapshots` 列出並選最新的一份。該 snapshot
-   之後到切換之間寫入的資料會遺失；被取代的資料庫會保留為 `cardout.db.pre-restore-<time>`。使用 PostgreSQL 時，
-   還原最近一次的 `pg_dump`（見[備份與還原](#備份與還原)）。
+   之後到切換之間寫入的資料會遺失；被取代的資料庫會保留為 `cardout.db.pre-restore-<time>`。使用內附的 PostgreSQL 時，
+   以 `make restore FILE=<dump>` 還原 `CARDOUT_SNAPSHOT_DIR` 中最新的 dump，它是 `make up` 在切換前留下的（見
+   [使用 Compose](#使用-compose)）；使用你自己的 PostgreSQL 時，還原最近一次的 `pg_dump`。
 3. 以 `docker start <id>` 啟動先前的容器，並確認
    `curl -H 'Host: 127.0.0.1:8080' http://127.0.0.1:8080/readyz` 回 `{"status":"ready"}`。先前那一色啟動後沒有變成 ready 時，`make up` 會印出
    `the previous version (<color>) did not become ready; see Rollback in docs/modes.md`；請用 `docker logs <id>`
    查看它預期的 schema 版本。
 
-### 從 PostgreSQL 17 升級
+#### 以 `make rollback` 退回
 
-PostgreSQL 19 無法讀取 17 的資料目錄，而這個 profile 不會就地升級。請改以 dump 搬移資料。不要先 pull 這個版本：
-它會讓 CardOut 在一個新的、空的資料庫上啟動。若你已經這麼做了，請見[dump 前就已 pull](#dump-前就已-pull)。
+每次切換成功後，`make up` 會在 `CARDOUT_STATE_DIR` 的 `rollback` 中記下目前服務的映像檔與資料表版本，以及先前的那一組。它把
+每次建置標為 `cardout:<commit>`（有未 commit 的變更時加上 `-dirty`）與 `cardout:local`，並保留目前與先前的 tag。
+`make rollback` 退回先前的那一個。單獨執行時不做任何變更：它印出計畫與確認方式，並以非零值結束：
 
-1. 在 pull 這個版本**之前**，先停止 CardOut，讓 dump 期間沒有任何寫入；再記下執行中的 17 容器有多少張 card，
-   並把所有資料 dump 到一個檔案：
-
-   ```sh
-   deploy/compose.sh dc --profile pg --profile green stop cardout-blue cardout-green
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
-   (umask 077; deploy/compose.sh dc --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql)
-   ```
-
-   這個 dump 含有你所有的資料與 role 的 password hash。請把它放在 repository 之外、只有你能讀取（上面的 `umask`
-   會以 `600` 權限建立它），並在步驟 4 之後刪除。
-
-2. 停止整個 stack。舊的 `pg-data` volume 維持原樣；Docker 無法重新命名 volume。
-
-   ```sh
-   deploy/compose.sh dc --profile pg down
-   ```
-
-3. Pull 這個版本並以 19 啟動，它會建立新的、空的 `pg-data-19` volume。把 dump 還原進去：
-
-   ```sh
-   deploy/compose.sh dc --profile pg up -d postgres
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
-   CARDOUT_DB_DRIVER=postgres make up
-   ```
-
-   先只啟動 `postgres`，CardOut 才不會在還原前建立它的資料表。`psql` 會回報 role 與資料庫 `cardout` 已存在：
-   它們是映像檔建立的，這兩個錯誤是預期中的。`psql` 遇到錯誤會繼續執行，所以請檢查它的輸出：若出現其他錯誤，
-   或數量與步驟 1 不同，代表還原不完整。請就此停下並 rollback。
-
-4. 確認無誤後，移除舊的 volume 與 dump。volume 的名稱帶有 compose 專案的前綴：
-
-   ```sh
-   docker volume ls --filter name=pg-data
-   docker volume rm <project>_pg-data
-   rm cardout-pg17.sql
-   ```
-
-若要在步驟 4 之前 rollback，在 `compose.override.yaml` 中指定 17 的映像檔，並把舊的 volume 掛回原本的路徑，
-再重新啟動 stack：
-
-```yaml
-services:
-  postgres:
-    image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
-    volumes: !override
-      - pg-data:/var/lib/postgresql/data
+```sh
+make rollback
+make rollback CONFIRM=cardout:<commit>
 ```
 
-Rollback 會回到步驟 1 當時的資料：升級後在 19 上做的所有寫入都會遺失。若要保留這些寫入，請在 rollback 之前
-先以 `pg_dumpall` 從 19 dump 出來。
+以先前的映像檔作為 `CONFIRM` 時：
 
-#### Dump 前就已 pull
+1. 停止兩個顏色。從這裡到步驟 3 完成為止，CardOut 無法使用。
+2. 先前版本的資料表版本較舊時，以目前的映像檔執行 `cardout migrate down-to <version>`。切換之後寫入的資料列會保留；較新版本
+   加入的內容則連同其值一併消失。
+3. 把先前的映像檔標為 `cardout:local`、啟動它，並最多等待 `CARDOUT_READY_WAIT` 秒讓 `/readyz` 就緒。
 
-若 stack 已經以 19 啟動，CardOut 正在空的 `pg-data-19` volume 上執行，而你的資料仍在 `pg-data` 中。復原方式：
+它只能退回一個版本：之後就沒有先前的版本，直到下一次 `make up`。Checkout 維持原樣，所以請一併 checkout 較舊的 commit，
+否則下一次 `make up` 會再次建置並安裝較新的版本。
 
-1. 加上上面的 rollback override 並重新啟動 stack，讓它以 17 搭配你的資料執行。
-2. 執行步驟 1 進行 dump。
-3. 移除 override，再停止 stack 並刪除空的 19 volume：
+沒有紀錄、紀錄中沒有先前的版本、映像檔已不存在（例如執行過 `docker image prune -a`），或其他人可以寫入 state 目錄時，它會
+拒絕且不做任何變更；最後一種情況請先 `chmod 700` 並檢查紀錄。`make up` 不會在這樣的目錄中寫入紀錄，並會以警告說明。
 
-   ```sh
-   deploy/compose.sh dc --profile pg down
-   docker volume rm <project>_pg-data-19
-   ```
-
-4. 從步驟 3 繼續。
+**Down migration 失敗時**，CardOut 維持停止。輸出會指出 `make up` 在升級前留下的最新副本，以及還原它的指令：SQLite 為對
+volume 中的 snapshot 執行 `cardout restore`；內附的 PostgreSQL 為把資料庫改名保留的指令，再執行
+`make restore FILE=<dump>`（見[使用 Compose](#使用-compose)）。其他地方的 PostgreSQL 沒有這樣的副本：請以 `pg_restore`
+還原你自己的備份。該副本之後寫入的資料列會遺失。接著再執行一次相同的 `make rollback CONFIRM=…`，它會發現資料表版本已是較舊的
+那一個，並啟動先前的映像檔。被中斷的執行也以同樣方式完成。
 
 ## CI 與發行
 

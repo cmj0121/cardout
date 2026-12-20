@@ -160,9 +160,13 @@ check_pg_password() {
 		echo "make $1: warning: POSTGRES_PASSWORD is the placeholder change-me; starting anyway because CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 (local development only)" >&2
 		return 0
 	fi
+	local dsn="CARDOUT_DB_DSN as cardout_app takes CARDOUT_APP_DB_PASSWORD instead"
+	if [ "$(db_user)" = "cardout" ]; then
+		dsn="use the same password in CARDOUT_DB_DSN"
+	fi
 	cat >&2 <<MSG
 make $1: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was started.
-make $1: set POSTGRES_PASSWORD=<password> in .env, and use the same password in CARDOUT_DB_DSN.
+make $1: set POSTGRES_PASSWORD=<password> in .env; $dsn.
 make $1: on a pg-data-19 volume that already exists, also run ALTER ROLE cardout PASSWORD '<password>' in psql.
 make $1: for a local development database only, CARDOUT_ALLOW_WEAK_PG_PASSWORD=1 starts on change-me anyway.
 MSG

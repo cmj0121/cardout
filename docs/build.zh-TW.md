@@ -75,7 +75,8 @@ push 與 pull request 時以 job `e2e` 執行它，每個資料庫各一次，�
 直接 `go build` 不會注入版本資訊，因此會顯示 `dev (unknown)`。
 
 `make up` 以 Docker 建置並啟動 CardOut；若已經在跑，則改為切換到這次的新版，並在 `/readyz` 通過後印出看板網址。
-`make down` 停止並移除容器，資料 volume 保留。`make export FILE=board.json` 與 `make import FILE=board.json`
+`make down` 停止並移除容器，資料 volume 保留。`make rollback` 回到上一次 `make up` 之前的版本，`make backup` 與
+`make restore` 複製整個資料庫。`make export FILE=board.json` 與 `make import FILE=board.json`
 複製整面 board。`ON_CONFLICT=replace` 會取代 server 上已存在的 repository。見 [Docker](modes.zh-TW.md#docker)。
 
 `cardout serve` 在開啟資料庫之前先取得 leader lock，因此不會有兩個行程寫入同一個檔案。SQLite 以 `flock` 鎖住
@@ -250,7 +251,8 @@ CARDOUT_GITHUB_CLIENT_SECRET=<app 的 client secret>
 
 在 service 模式以外，登入是身分，不是存取控制：讀取、不送 `Origin` header 的 script，以及 agent 工具仍對本機開放。
 `--listen` 不是 loopback 時，則會略過登入並記錄一則警告。在 service 模式下，它只讓已驗證 email `CARDOUT_OWNER`
-的 GitHub 帳號進入，且 callback 位於公開 URL 上。登入會要求 `repo`、`read:user` 與 `user:email` scope。
+的 GitHub 帳號進入，且 callback 位於公開 URL 上。登入會要求 `repo`、`read:user` 與 `user:email` scope
+（`CARDOUT_GITHUB_SCOPE=public_repo` 可縮小第一項）。
 OAuth App、`repo` scope，以及如何忘記或撤銷 token，請見 [GitHub 登入](modes.zh-TW.md#github-登入)。
 
 ## Loopback 之外
@@ -259,6 +261,7 @@ OAuth App、`repo` scope，以及如何忘記或撤銷 token，請見 [GitHub �
 `/sitemap.xml`、`/sitemap.txt` 與 `/w/<slug>/r/<HASH>`，也就是 `.cardout.yaml` 設定 `seo.visibility: public` 的儲存庫的入口頁面
 （舊的 `/r/<HASH>` 會轉址到這裡）。
 伺服器沒有內建 TLS，前方的 proxy 必須把 `Host` 設為公開 host，並加上 `X-Forwarded-For` 等轉送 header。
+公開 URL 不是 loopback 時，本機同樣只能存取這些路徑，除非設定 `CARDOUT_LOCAL_OWNER=1`。
 使用前請先閱讀[公開模式](modes.zh-TW.md#公開模式)。
 
 [Service 模式](modes.zh-TW.md#service-模式)把 CardOut 放到伺服器上，供它唯一的擁有者使用。看板、API 與 agent 工具回應任何送出
@@ -267,6 +270,7 @@ bearer token `CARDOUT_TOKEN`，或持有已驗證擁有者 email `CARDOUT_OWNER`
 
 ```sh
 echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env
+echo "CARDOUT_REPO_REVIEW=0" >> .env   # 或在有 GitHub 登入時設定 CARDOUT_ADMINS=<login>
 cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
   --trusted-proxy 127.0.0.1/32   # 在同一台 host 的 TLS proxy 後方
 ```

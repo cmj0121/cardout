@@ -3,6 +3,8 @@ bin/
 dist/
 cardout.db*
 *.db
+**/*.dump
+**/.cardout-tmp.*
 cardout-data/
 .env*
 .claude/

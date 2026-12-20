@@ -285,7 +285,7 @@ the repository is linked to the GitHub sign-in of a [deactivated user](modes.md#
 CardOut admin has approved the repository: `pending`, `approved` or `rejected`. One that was never reviewed is
 `approved`.
 
-On a server that reviews new repositories (`CARDOUT_REPO_REVIEW=1`, see
+On a server that reviews new repositories (`CARDOUT_REPO_REVIEW=1`, the default in service mode, see
 [Reviewing new repositories](modes.md#reviewing-new-repositories)), `POST /repos` answers `201` with `review`
 `pending` and `readStatus` `unknown`: the repository is stored without being read, so a URL the server cannot read
 shows only after the approval. A request with a CardOut admin's board session or the server's own bearer token skips
@@ -361,7 +361,8 @@ without one. `workspaces` returns `[{slug, name, role, createdAt}]`, `role` bein
 owner see it (see [Members](#members)). A `slug` is 3 to 40 of `a-z`, `0-9` and `-`, starting with a
 letter, unique on the server and never changed; `name` defaults to the slug. Creating one needs a GitHub sign-in
 (`forbidden` without), and answers `invalid` for a bad slug, `conflict` for a slug in use, `quota_exceeded` (409)
-once the caller owns `CARDOUT_WORKSPACES_PER_USER` workspaces or when that is `0`, and `conflict` on SQLite: more
+once the caller owns `CARDOUT_WORKSPACES_PER_USER` workspaces or when that is `0`, the default in service mode (a
+login listed in `CARDOUT_ADMINS` may create one at `0`), and `conflict` on SQLite: more
 than one workspace needs PostgreSQL (see [Workspaces](modes.md#workspaces)). `DELETE /w/:slug` takes `confirm`,
 equal to the slug, in the body (`{"confirm": "acme"}`) or the query (`?confirm=acme`); it removes the workspace's
 repositories with their cards, activity, rules and run reports in one transaction, and leaves every other

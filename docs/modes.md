@@ -16,8 +16,8 @@ backlog. Because card keys carry a repository hash, one server can hold the card
 ## Public mode
 
 Public mode lets search engines find the repositories you mark `public` (see
-[Search engines](repo-rules.md#search-engines)), while the board, the API and the agent tools stay local. Give the
-server the URL it is reached at, and it may listen on any address:
+[Search engines](repo-rules.md#search-engines)), while the board, the API and the agent tools stay closed to other machines.
+Give the server the URL it is reached at, and it may listen on any address:
 
 ```sh
 cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
@@ -36,8 +36,22 @@ cardout serve --listen 0.0.0.0:80 --public-url http://cards.example.com
 
 Only `GET` and `HEAD` of those paths reach the server from another machine, from any client whose `Host`
 is the public host, or from any request that carries a forwarding header (`X-Forwarded-For`, `X-Forwarded-Host`,
-`X-Forwarded-Proto`, `Forwarded` or `X-Real-IP`). Local clients that use a loopback `Host` and send none of those
-headers keep full access.
+`X-Forwarded-Proto`, `Forwarded` or `X-Real-IP`).
+
+Whether this host's own loopback keeps full access depends on the public URL, because a proxy on the same host that
+sends a loopback `Host` and no forwarding header makes every visitor look local. `CARDOUT_LOCAL_OWNER` decides it,
+outside service mode (which ignores it with a warning):
+
+| `CARDOUT_LOCAL_OWNER` | A loopback client with a loopback `Host` and no forwarding header                          |
+| --------------------- | ------------------------------------------------------------------------------------------ |
+| unset                 | Full access without a public URL or with a loopback one (`localhost`, `*.localhost`,       |
+|                       | `127.0.0.0/8`, `[::1]`). With any other public URL, the paths above only.                  |
+| `1`                   | Full access, whatever the public URL. Only where no proxy on this host hides its visitors. |
+| `0`                   | The paths above only.                                                                      |
+
+Any other value stops the server at start. When loopback is not the owner, nobody reaches the board, the API, `/mcp`
+or `/metrics`, and the server logs a warning that says so at start: for a board behind a public URL, use
+[service mode](#service-mode).
 
 URLs in the files and the entry page's canonical link start with `--public-url`; without the flag they use the
 request's `Host`. `<slug>` is the slug of the workspace that owns the repository, `default` for the default
@@ -56,7 +70,7 @@ Rules for `--public-url`:
   requests for other hosts, and must add a forwarding header such as `X-Forwarded-For` (most do by default).
   Requests that carry one are limited to the paths above; the server never trusts the header's value.
 - A `private` repository is kept out of the files and its entry page, but `private` is not access control. The
-  API and the agent tools are safe only because they answer the local machine alone; the board's
+  API and the agent tools are safe only because they answer the local machine at most; the board's
   [GitHub sign-in](#github-sign-in) is local-only too, and it does not change that. To reach them from other
   machines, use [service mode](#service-mode).
 
@@ -71,6 +85,7 @@ address. With GitHub sign-in on, agents such as Claude Code sign in with OAuth (
 
 ```sh
 echo "CARDOUT_TOKEN=$(openssl rand -hex 32)" >> .env   # optional with GitHub sign-in on
+echo "CARDOUT_ADMINS=<your GitHub login>" >> .env       # or CARDOUT_REPO_REVIEW=0, without sign-in
 cardout serve --mode service --listen 127.0.0.1:8080 --public-url https://cards.example.com \
   --trusted-proxy 127.0.0.1/32
 ```
@@ -253,12 +268,11 @@ its [workspaces](#workspaces):
   admits it as the owner when one of them equals `CARDOUT_OWNER`, compared case-insensitively, and is verified. The
   owner always owns the `default` workspace, and their sign-in lists them among its members.
 - Any other account signs in when it is a member of at least one workspace, when it may create one (PostgreSQL,
-  and `CARDOUT_WORKSPACES_PER_USER` above `0`), or when it is listed in `CARDOUT_ADMINS` (see
+  and `CARDOUT_WORKSPACES_PER_USER` above its service-mode default of `0`), or when it is listed in `CARDOUT_ADMINS` (see
   [CardOut admins](#cardout-admins)); else it gets
   `403 forbidden: this account is not a member of any workspace on this server`, before any token or session is
   stored. This is checked again on every request, so removing a member from their last workspace signs them out.
-  On SQLite, or with `CARDOUT_WORKSPACES_PER_USER=0`, a server whose owner added no members signs in only its owner,
-  as before.
+  By default, a server whose owner added no members signs in only its owner and the listed admins.
 - Signing in starts only on the callback's origin. Behind a TLS proxy the server sees plain HTTP, so it believes
   the origin is `https` only when a [trusted proxy](#behind-a-tls-proxy) sends `X-Forwarded-Proto: https`. An
   `https` public URL with sign-in on and no `--trusted-proxy` therefore stops the server at start; for a proxy on
@@ -333,8 +347,8 @@ token or owner for that, but who gets in is then up to that provider.
 
 ## Production checklist
 
-Before a service-mode server takes anyone but you, check these four. Each is a short summary; the section it links
-to has the details.
+Before a service-mode server takes anyone but you, check these. Each is a short summary; the section it links
+to has the details. [A fresh install with Compose](#a-fresh-install-with-compose) does them in order.
 
 1. **A TLS proxy in front.** The server serves no TLS, so put Caddy, nginx or another TLS proxy in front of it and
    give `--public-url` an `https://` origin. Under Compose, the bundled Caddy serves plain HTTP on port 8080: put
@@ -346,14 +360,86 @@ to has the details.
    from: `127.0.0.1/32` for a proxy on the same host, the Docker network's range under Compose. See
    [Service mode](#service-mode) and [Compose](#compose).
 3. **PostgreSQL connects as a non-superuser role.** PostgreSQL never applies the row-level security between
-   workspaces to a superuser or a role with `BYPASSRLS`, and the server logs a warning at start when it connects as
-   one. The `pg` profile's `POSTGRES_USER` is a superuser. Give CardOut a role of its own as
-   [A non-superuser role](#a-non-superuser-role) shows (see also [Workspaces](#workspaces)). SQLite has no
+   workspaces to a superuser or a role with `BYPASSRLS`, and service mode refuses to start as one. Under Compose,
+   connect as `cardout_app`, not as `cardout`. See [A non-superuser role](#a-non-superuser-role). SQLite has no
    row-level security and only `default`, so this check does not apply to it.
-4. **`POSTGRES_PASSWORD` is set and not `change-me`.** The `pg` profile's administrator password has no default.
-   Set your own in `.env` before the first `make up`; while it is unset or `change-me`, `make up` refuses to start.
-   The image uses it only when it creates the `pg-data-19` volume, so on a volume that already exists also run
-   `ALTER ROLE cardout PASSWORD '<password>'` in `psql`. See [Compose](#compose).
+4. **Both PostgreSQL passwords are your own.** Under Compose, `make up` refuses to start while `POSTGRES_PASSWORD`
+   (the administrator `cardout`) or `CARDOUT_APP_DB_PASSWORD` (`cardout_app`) is unset or `change-me`. With a
+   PostgreSQL elsewhere it needs only the first, for the bundled service, which starts too. The image reads them only
+   when it creates the `pg-data-19` volume; to change one later, also run `ALTER ROLE <role> PASSWORD '<password>'` in
+   `psql`. See [Compose](#compose).
+5. **`CARDOUT_ADMINS` names the admins.** In service mode nobody but them may create a workspace, and each new
+   repository waits for one of them, unless you set `CARDOUT_WORKSPACES_PER_USER` or `CARDOUT_REPO_REVIEW`. The
+   server refuses to start with the review on and no admin listed. Check the `admin pinned` line of each login. See
+   [CardOut admins](#cardout-admins) and [Reviewing new repositories](#reviewing-new-repositories).
+6. **The secrets are private, and `CARDOUT_SECRET` is also kept elsewhere.** `.env` and the files in `secrets/` are
+   readable by their owner alone (`make up` warns about each one that is not). Keep a copy of `CARDOUT_SECRET` off
+   the host and apart from the backups: without it the tokens in a backup cannot be opened.
+7. **The nightly backup runs, and goes to another disk or host.** Nothing tells you about a timer that was never
+   enabled: check it with `systemctl list-timers`. See
+   [Nightly backup](../deploy/README.md#nightly-backup-of-the-compose-deployment).
+
+### A fresh install with Compose
+
+Service mode on the bundled PostgreSQL, behind a TLS proxy on the same host. Docker, `git`, `make`, `curl` and
+`openssl` must be there.
+
+1. Register a [GitHub OAuth App](#sign-in-in-service-mode) with the callback
+   `https://cards.example.com/auth/github/callback` and create a client secret.
+2. Clone the repository and write `.env`, readable by you alone:
+
+   ```sh
+   git clone https://github.com/cmj0121/cardout.git && cd cardout
+   install -m 600 /dev/null .env
+   app=$(openssl rand -hex 24)
+   cat > .env <<EOF
+   CARDOUT_MODE=service
+   CARDOUT_PUBLIC_URL=https://cards.example.com
+   CARDOUT_HOST_BIND=127.0.0.1
+   CARDOUT_PROXY_TRUSTED=172.16.0.0/12
+   CARDOUT_TRUSTED_PROXY=172.16.0.0/12
+   CARDOUT_SECRET=$(openssl rand -hex 32)
+   CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
+   CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
+   CARDOUT_OWNER=<your email, verified on GitHub>
+   CARDOUT_ADMINS=<your GitHub login>
+   CARDOUT_DB_DRIVER=postgres
+   CARDOUT_DB_DSN=postgres://cardout_app:$app@postgres:5432/cardout?sslmode=disable
+   CARDOUT_APP_DB_PASSWORD=$app
+   POSTGRES_PASSWORD=$(openssl rand -hex 24)
+   EOF
+   ```
+
+   `CARDOUT_PROXY_TRUSTED` and `CARDOUT_TRUSTED_PROXY` take the Docker network's range: the host's proxy reaches the
+   bundled Caddy from that network's gateway, and Caddy reaches CardOut from inside it. After the first start,
+   `docker network inspect <project>_default` shows the range in use; set that one when it is not in `172.16.0.0/12`.
+   For a proxy on another machine, set `CARDOUT_HOST_BIND` to the address it reaches, let a firewall admit only the
+   proxy, and add the proxy's address to `CARDOUT_PROXY_TRUSTED`.
+
+3. On a host with one CPU, also set `CARDOUT_CPUS` and `CARDOUT_PG_CPUS` to `1` or less. See
+   [Host settings](#host-settings) for the memory limits.
+4. Run `make up`, and point the TLS proxy at `127.0.0.1:8080` (see [Behind a TLS proxy](#behind-a-tls-proxy)).
+5. Check what the server says about who may register what, and which GitHub user each admin is:
+
+   ```sh
+   deploy/compose.sh dc logs cardout-blue | grep -E 'registration:|admin pinned'
+   ```
+
+6. Sign in on the public URL as the owner, copy `CARDOUT_SECRET` to a place off the host, and set up the
+   [nightly backup](../deploy/README.md#nightly-backup-of-the-compose-deployment).
+
+### Known limits
+
+- **`cardout_app` owns the tables.** Row-level security and the append-only audit log guard against mistakes in
+  CardOut, not against someone who holds the database password: the owner of a table can switch both off.
+- **`audit_log` and `activity` only grow.** CardOut never deletes from them. Watch `cardout_table_rows` (see
+  [Metrics](#metrics)).
+- **Sign-in asks for GitHub's `repo` scope by default**, which can also write. `CARDOUT_GITHUB_SCOPE=public_repo`
+  or a GitHub App narrows it (see [GitHub sign-in](#github-sign-in)).
+- **Dumps and backups are not encrypted** and not uploaded anywhere; the scheduled job is for systemd only, with no
+  launchd twin.
+- **Nothing checks for free disk space** before a dump, a backup or a restore.
+- **The container limits are starting values**, not measured under load.
 
 ## Where your code is read
 
@@ -372,7 +458,20 @@ the commits that land there, for the [merge check](lifecycle.md#merged-comes-fro
 | **github.com** | The GitHub REST API.                           | Readable with a GitHub access token. |
 | **Any other**  | `git` over `https`: a minimal fetch, no clone. | Not readable: no credentials sent.   |
 
-A non-GitHub host needs `git` installed on the server's machine. The server keeps its fetch caches in the directory
+A non-GitHub host needs `git` installed on the server's machine, and must be on the public internet. In every mode the
+server refuses a host that resolves to a private or reserved address, as `unsupported`, and logs
+`git host refused: private address; set CARDOUT_GIT_PRIVATE=1 to read repositories on a private network`. Refused are:
+
+- `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `fc00::/7` and `fec0::/10`;
+- the reserved `192.0.0.0/24`, `192.0.2.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `240.0.0.0/4`,
+  `2001::/32` and `2001:db8::/32`;
+- an IPv6 address that carries one of these IPv4 addresses (NAT64, 6to4, ISATAP).
+
+`CARDOUT_GIT_PRIVATE=1` allows them, for a git server on your own network; `0` or unset refuses them, and any other
+value stops the server at start. Loopback, link-local and cloud metadata addresses stay refused either way. With it
+on, anyone who may add a repository can make the server connect to that network, so keep `CARDOUT_GIT_HOSTS` narrow.
+
+The server keeps its fetch caches in the directory
 given with `--data-dir`, `cardout-data` in the current directory by default, created readable only by its owner.
 When the server cannot read a repository, the agent sends the rules it read itself, and no merge check is counted
 until the server can read it again.
@@ -458,6 +557,7 @@ CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
 | `CARDOUT_GITHUB_CLIENT_ID`     | The app's client ID. Set with the secret; one alone stops the server.       |
 | `CARDOUT_GITHUB_CLIENT_SECRET` | The app's client secret, removed from the server's environment once read.   |
 | `CARDOUT_GITHUB_CALLBACK_URL`  | Optional: the callback URL registered on the app. The default is below.     |
+| `CARDOUT_GITHUB_SCOPE`         | Optional: `repo`, the default, or `public_repo`. See below.                 |
 | `CARDOUT_SECRET`               | Required: it seals the account tokens. Sign-in without it stops the server. |
 
 The callback URL must match the one registered on the OAuth App exactly. Its default is
@@ -490,10 +590,17 @@ sign-in link expired; start it again.
 `repo` is broader than reading, but on an OAuth App nothing narrower reads a private repository: GitHub has no
 read-only scope for them, and `public_repo` covers public repositories only (with write access too). The server
 needs it to read the contents, branches and commits of the private repositories you import, and **From GitHub**
-needs it to list them; it never writes to a repository with it. To give the board less, sign in through a GitHub
-App instead (see [Sign-in with the App's client ID](#sign-in-with-the-apps-client-id)): GitHub ignores the scopes
-an App asks for, and its user token reaches only what the App's permissions (read access to contents and metadata)
-and its installations allow.
+needs it to list them; its only writes with it are the comments and closes of the [issue sync](api.md#issue-sync).
+
+`CARDOUT_GITHUB_SCOPE=public_repo` asks for `public_repo` instead of `repo`. A sign-in then reads no private
+repository, so give each private one a token of its own or a GitHub App installation. It changes new sign-ins only: a
+token stored before keeps `repo` until its user signs in again. Any value but `repo` and `public_repo` stops the server
+at start.
+
+To give the board less and still read private repositories, sign in through a GitHub App instead (see
+[Sign-in with the App's client ID](#sign-in-with-the-apps-client-id)): GitHub ignores the scopes an App asks for, and
+its user token reaches only what the App's permissions (read access to contents and metadata) and its installations
+allow.
 
 With sign-in on, the board loads your avatar from `https://avatars.githubusercontent.com`, the one outside address
 its content policy allows. The policy also lets forms submit only to the server itself (`form-action 'self'`; the
@@ -823,14 +930,25 @@ CARDOUT_DB_DSN=postgres://cardout:change-me@localhost:5432/cardout?sslmode=disab
   [`PGPASSFILE`](https://www.postgresql.org/docs/current/libpq-pgpass.html), rather than in the shell environment.
 - Connecting gives up after 10 seconds, so an unreachable database stops the server at start instead of hanging.
   A nonzero `connect_timeout` in the DSN, in seconds, overrides it; `connect_timeout=0` is treated as unset.
-- The server keeps up to 10 connections open, 5 of them idle, and closes one idle for 5 minutes.
+- The server keeps up to 10 connections open, 5 of them idle, closes one idle for 5 minutes and replaces one 30
+  minutes old. The settings below change that; the leader lock holds one connection more.
 - Writes to one repository take a lock on it, so they happen one at a time, as they do in the SQLite file. Writes to
   different repositories run in parallel. A write that waits more than 30 seconds for a lock gives up and answers
   `503` with the error code `busy`; retry it.
 
+| Variable                   | Value                                                                            |
+| -------------------------- | -------------------------------------------------------------------------------- |
+| `CARDOUT_DB_MAX_OPEN`      | Most connections open; a whole number of 1 or more, default `10`.                |
+| `CARDOUT_DB_MAX_IDLE`      | How many stay idle; from 0 to `CARDOUT_DB_MAX_OPEN`, default `5` or that number. |
+| `CARDOUT_DB_CONN_LIFETIME` | The age at which one is replaced, such as `30m`, the default; `0` for no limit.  |
+
+`serve`, `export` and `import` read them. A bad value stops the command; on SQLite a good one is ignored with a
+warning.
+
 Switching storage starts from an empty database: CardOut does not copy cards from SQLite to PostgreSQL. The server
 does not back the database up before it upgrades the tables: take a backup first (see
-[Backup and restore](#backup-and-restore)); `make up` takes one of a SQLite volume for you.
+[Backup and restore](#backup-and-restore)). `make up` does it for you, for the SQLite volume and the bundled
+PostgreSQL.
 
 To keep a board file as well, run `cardout export` with the old binary before you install the new one. Outside
 Compose, the new binary's `cardout export` refuses the older schema until its `cardout serve` has migrated it (see
@@ -891,8 +1009,8 @@ going down past one drops what it added, with its values. For a release from bef
 table names the versions up to 25 (see also [Workspaces](#workspaces)), 40, which takes the deactivations with it: a
 deactivated user may sign in again after `down-to 39`, and 41: `down-to 40` drops every repository's review, so follow
 the order in [Reviewing new repositories](#reviewing-new-repositories) first. On
-PostgreSQL, back the database up (`pg_dump`, see [Backup and restore](#backup-and-restore)) before you upgrade to
-version 40, since `make up` snapshots SQLite only.
+a PostgreSQL that is not the bundled one, back the database up (`pg_dump`, see
+[Backup and restore](#backup-and-restore)) before every upgrade, since `make up` does not dump it.
 
 | Version | Adds                                                                               |
 | ------- | ---------------------------------------------------------------------------------- |
@@ -930,62 +1048,53 @@ though. So CardOut needs a role that:
 
 - logs in, and is neither `SUPERUSER` nor `BYPASSRLS`;
 - owns the database, so it may create tables in its `public` schema: the server creates and upgrades its tables at
-  start as the role in `CARDOUT_DB_DSN`;
-- owns every table and function already in that database, so the policies bind it and later upgrades may change
-  them.
+  start as the role in `CARDOUT_DB_DSN`, and so owns them.
 
-The `pg` profile's `POSTGRES_USER` (`cardout`) does not fit. The image creates the database cluster with it, which
-makes it a superuser, so it skips the policies. Keep it as the administrator for `psql`, backups and upgrades, and
-give CardOut a role of its own, here `cardout_app`:
+In service mode the server checks the role before it migrates anything, and refuses to start when the policies do not
+bind it, or when it cannot tell. `CARDOUT_ALLOW_RLS_BYPASS=1` starts anyway with a warning; `0` or unset refuses, and
+any other value stops the server in every mode. The other modes only log the warning.
 
-1. Stop every CardOut server; with Compose, `deploy/compose.sh dc stop cardout-blue cardout-green`.
-2. As the administrator, connected to CardOut's database, create the role and hand it the database, its tables and
-   its functions. Pick a password with no characters that need escaping in a URL, such as one from
-   `openssl rand -hex 24`. On a new, empty database the loops find nothing, and the server creates the tables as
-   `cardout_app` on its first start:
+**With Compose** the role is made for you. When the `postgres` service sets up a new `pg-data-19` volume, it creates
+`cardout_app` with the password in `CARDOUT_APP_DB_PASSWORD` and gives it the database `cardout`. Connect as it:
 
-   ```sh
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -v ON_ERROR_STOP=1 <<'SQL'
-   CREATE ROLE cardout_app LOGIN PASSWORD '<app password>' NOSUPERUSER NOBYPASSRLS;
-   ALTER DATABASE cardout OWNER TO cardout_app;
-   DO $$
-   DECLARE o record;
-   BEGIN
-       FOR o IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
-           EXECUTE format('ALTER TABLE public.%I OWNER TO cardout_app', o.tablename);
-       END LOOP;
-       FOR o IN SELECT oid::regprocedure AS fn FROM pg_proc WHERE pronamespace = 'public'::regnamespace LOOP
-           EXECUTE format('ALTER FUNCTION %s OWNER TO cardout_app', o.fn);
-       END LOOP;
-   END $$;
-   SQL
-   ```
+```sh
+CARDOUT_APP_DB_PASSWORD=<app password>
+CARDOUT_DB_DSN=postgres://cardout_app:<app password>@postgres:5432/cardout?sslmode=disable
+```
 
-   Outside Compose, run the same SQL with `psql` as a superuser, connected to CardOut's database. Each table's
-   sequences move with it. `REASSIGN OWNED BY cardout` does not work here: the cluster was created with `cardout`, so
-   it also owns system objects, which cannot move.
+Pick a password with nothing to escape in a URL, such as one from `openssl rand -hex 24`. It has no default, and
+`make up` refuses to start while it is unset or `change-me`, also when the volume exists already. Only the `postgres`
+container gets the variable; CardOut has the password from the DSN. The administrator `cardout` (`POSTGRES_PASSWORD`)
+is a superuser: keep it for `psql` and backups. `make up` refuses service mode on it too, unless
+`CARDOUT_ALLOW_RLS_BYPASS=1`.
 
-3. Point `CARDOUT_DB_DSN` in `.env` at the new role. `POSTGRES_PASSWORD` stays the administrator's:
+The volume is set up once, so a password changed in `.env` later must be changed in the database as well:
 
-   ```sh
-   CARDOUT_DB_DSN=postgres://cardout_app:<app password>@postgres:5432/cardout?sslmode=disable
-   ```
+```sh
+deploy/compose.sh dc --profile pg exec postgres psql -U cardout -d postgres -c '\password cardout_app'
+```
 
-   Outside Compose, use your database's host instead of `postgres`.
+**On a PostgreSQL of your own**, create the role and an empty database for it as a superuser, and name both in
+`CARDOUT_DB_DSN`:
 
-4. Start the server, with Compose `CARDOUT_DB_DRIVER=postgres make up`. It no longer logs
-   `the database role is a superuser or has BYPASSRLS`. To check the role by hand,
-   `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'cardout_app'` shows `f` for both.
+```sql
+CREATE ROLE cardout_app LOGIN PASSWORD '<app password>' NOSUPERUSER NOBYPASSRLS;
+CREATE DATABASE cardout OWNER cardout_app;
+```
 
-Back up and restore as [Backup and restore](#backup-and-restore) shows: `pg_dump` as `cardout_app` needs
-`--enable-row-security`, and a restore as the administrator needs `--role cardout_app`.
+To check a role, `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'cardout_app'` shows `f` for both.
 
 ### Backup and restore
 
 A backup is the whole database: cards, activity, rules, members and grants, and also the agent tokens, sign-in
 sessions, sealed repository tokens and workspace keys that [`cardout export`](#compose) leaves out. Keep it as private
 as `CARDOUT_SECRET`, and keep that secret too: the sealed tokens in a backup open only with the secret, or the
-previous one in `CARDOUT_SECRET_PREVIOUS`, of the server that wrote them.
+previous one in `CARDOUT_SECRET_PREVIOUS`, of the server that wrote them. Keep the secret off the host and apart from
+the backups: who has both has the tokens, and a lost host takes a secret kept only there with it.
+
+With Compose, use `make backup` and `make restore`, on SQLite and on the bundled PostgreSQL alike (see
+[With Compose](#with-compose)), and schedule them (see
+[Nightly backup](../deploy/README.md#nightly-backup-of-the-compose-deployment)).
 
 **SQLite.** The image has no `sqlite3`, so the `cardout` binary does it, with the same `CARDOUT_DB_DRIVER` and
 `CARDOUT_DB_DSN` as the server:
@@ -1021,29 +1130,9 @@ cardout snapshot --dir snapshots --keep 5    # timestamped backup, the newest 5 
 - `cardout snapshot` writes `cardout-<UTC time>.db` into `--dir` (default `snapshots`, beside the database; created
   `0700`) and removes all but the newest `--keep` (default 5) there. Without a database yet it does nothing.
 
-**Compose.** `make up` runs `cardout snapshot --dir /data/snapshots --keep ${CARDOUT_SNAPSHOT_KEEP:-5}` with the new
-image before it starts the new color, which upgrades the tables, so every upgrade leaves a timestamped copy in the
-`cardout-data` volume. When the snapshot fails, `make up` stops with `make up: could not snapshot the database; the
-running version was left in place`. The PostgreSQL profile takes no snapshot.
-
-```sh
-make backup FILE=cardout-backup.db     # from the serving color, or a one-off container when none runs
-make restore FILE=cardout-backup.db    # stops the colors, restores, starts the color that was serving
-```
-
-`make backup` refuses a `FILE` that already exists and writes it mode `0600`. `make restore` stops the colors as
-`make import` does, and leaves the replaced database in the volume as `cardout.db.pre-restore-<time>`. To restore a
-snapshot, copy it out of the volume first, for example
-`deploy/compose.sh dc run --rm --no-deps -T --entrypoint cat cardout-blue /data/snapshots/<name>.db > snapshot.db`, then
-`make restore FILE=snapshot.db`.
-
-When the database in the volume is damaged, `make restore FILE=cardout-backup.db REPLACE_DAMAGED=1` passes
-`--replace-damaged`, and the old files stay in the volume as `cardout.db.pre-restore-<time>.damaged`. If it fails or is
-interrupted, the colors stay stopped: run it again before `make up`. When no color was running, as when it kept
-restarting on the damaged database, none is started afterwards; the output says so, and `make up` starts it.
-
-**PostgreSQL.** Use PostgreSQL's own tools; `cardout backup`, `restore` and `snapshot` refuse a `postgres` driver.
-`pg_dump` takes a consistent copy while the server runs:
+**PostgreSQL of your own.** Use PostgreSQL's own tools; `cardout backup`, `restore` and `snapshot` refuse a
+`postgres` driver, and `make backup` and `make restore` refuse a database on another host. `pg_dump` takes a
+consistent copy while the server runs:
 
 ```sh
 (umask 077; pg_dump -Fc --enable-row-security -d "$CARDOUT_DB_DSN" -f cardout.dump)
@@ -1061,12 +1150,109 @@ tables keep their owner and the row-level security between workspaces stays in f
 pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump
 ```
 
-With Compose, run them in the `postgres` service:
-`(umask 077; deploy/compose.sh dc --profile pg exec -T postgres pg_dump -Fc -U cardout cardout > cardout.dump)`, and,
-with the colors stopped (`deploy/compose.sh dc stop cardout-blue cardout-green`),
-`deploy/compose.sh dc --profile pg exec -T postgres pg_restore --clean --if-exists --no-owner -U cardout -d cardout < cardout.dump`,
-then `make up`. Once CardOut connects as a role of its own, add `--role cardout_app` to that `pg_restore`, so the
-restored tables are that role's again and not the superuser's.
+#### With Compose
+
+```sh
+make backup FILE="$HOME/cardout-backup.dump"     # while CardOut runs; .db by convention on SQLite
+make restore FILE="$HOME/cardout-backup.dump"
+```
+
+`make backup` writes `FILE` mode `0600`, and only once it is complete. On PostgreSQL it is a `pg_dump -Fc` archive,
+read back to the end before it counts; the `postgres` service must be running, and an empty database gives no backup.
+Keep backups outside the repository. `.dockerignore` keeps `cardout-data/`, every `*.dump` and a `*.db` in the root out
+of the image build, but a backup under another name, or a `.db` in another directory, goes to Docker with the build
+context at the next `make up`.
+
+It refuses:
+
+- a `FILE` that already exists;
+- a directory its group or others may write to. A checkout made with umask `002` is one: run `chmod go-w .`, or name a
+  `FILE` in another directory;
+- a `CARDOUT_DB_DSN` on another host or, in the bundled PostgreSQL, with another database name than `cardout`.
+
+`make backup`, `make up`, `make rollback`, `make restore` and `put-back` (below) exclude each other. A backup waits up
+to 15 minutes for its turn; the others stop at once with `nothing was changed`.
+
+**Restoring SQLite.** `make restore` stops the colors, restores and starts the color that was serving. It leaves the
+replaced database in the volume as `cardout.db.pre-restore-<time>`. On a new host, run `make up` once first: the restore
+runs in the image it builds.
+
+When the database in the volume is damaged, `make restore FILE=cardout-backup.db REPLACE_DAMAGED=1` passes
+`--replace-damaged`, and the old files stay in the volume as `cardout.db.pre-restore-<time>.damaged`. If it fails or is
+interrupted, the colors stay stopped: run it again before `make up`. When no color was running, as when it kept
+restarting on the damaged database, none is started afterwards; the output says so, and `make up` starts it.
+
+**Restoring PostgreSQL.** `make restore` fills an empty database `cardout` and nothing else. It never drops or
+overwrites one: when the database holds anything, it changes nothing and prints the commands that set it aside under
+another name. It starts `postgres` when it is not running, checks the whole dump first, and restores it in one
+transaction, as the role in `CARDOUT_DB_DSN`, which then owns all of it.
+
+On a new host, with a new volume, the database is empty already. Check out the version that wrote the dump or a newer
+one, put back `.env` with the same `CARDOUT_SECRET`, then:
+
+```sh
+make restore FILE="$HOME/cardout-backup.dump"
+make up
+```
+
+Over a database in use, run `make restore` once, then the commands it prints. They look like this:
+
+```sh
+deploy/compose.sh dc --profile green stop cardout-blue cardout-green
+deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d postgres \
+  -v ON_ERROR_STOP=1 -c 'ALTER DATABASE cardout RENAME TO cardout_aside_<date>_<time>' </dev/null
+deploy/compose.sh dc --profile pg exec -T postgres createdb -U cardout -O cardout_app cardout </dev/null
+make restore FILE="$HOME/cardout-backup.dump"
+make up
+```
+
+When one of them fails, `put-back` gives the old database its name again:
+
+```sh
+deploy/compose.sh put-back cardout_aside_<date>_<time>
+```
+
+`put-back` drops only an empty `cardout` and refuses a restored one. To go back after a restore that worked, set the
+restored database aside under a new name with the same `stop` and `ALTER DATABASE` commands, then run `put-back`.
+
+A database set aside stays until you drop it, and takes as much disk as the one in use; nothing checks that there is
+room for both. List them, and drop one you no longer need:
+
+```sh
+deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d postgres -l </dev/null
+deploy/compose.sh dc --profile pg exec -T postgres dropdb -U cardout cardout_aside_<date>_<time> </dev/null
+```
+
+**After data loss, stop the nightly backup first**, with `sudo systemctl disable --now cardout-backup.timer`. Once
+CardOut runs on a new, nearly empty database, each night's backup is valid and pushes out an older one, until no good
+one is left. Enable it again after the restore.
+
+**Before an upgrade.** `make up` saves the database after the build and before the new version migrates it, and stops
+with the running version left in place when it cannot:
+
+| Database               | The copy                                                                                |
+| ---------------------- | --------------------------------------------------------------------------------------- |
+| SQLite                 | `/data/snapshots/cardout-<UTC time>.db` in the `cardout-data` volume.                   |
+| The bundled PostgreSQL | `cardout-<UTC time>-schema<N>.dump` in `CARDOUT_SNAPSHOT_DIR` on the host, mode `0600`. |
+| A PostgreSQL elsewhere | None. Run `pg_dump` yourself before every upgrade.                                      |
+
+The newest `CARDOUT_SNAPSHOT_KEEP` (default 5) are kept. On PostgreSQL the copy is also taken when CardOut is
+stopped; only a database without tables yet has none. These copies are on the same host as the data, so they do not
+replace a backup. For a PostgreSQL elsewhere `make up` warns that it takes no copy only while a color is running; with
+CardOut stopped it migrates the database without a word.
+
+`CARDOUT_SNAPSHOT_DIR` defaults to `./cardout-data/snapshots`, which `make up` creates for you alone. One of your own
+must not be writable by its group or others (`chmod 700`). Its dumps stay out of the image build by their name, wherever
+it is.
+
+A PostgreSQL dump restores with `make restore FILE=<dump>` as above. A SQLite snapshot is copied out of the volume
+first:
+
+```sh
+(umask 077; deploy/compose.sh dc run --rm --no-deps -T --entrypoint cat cardout-blue \
+  /data/snapshots/<name>.db > snapshot.db)
+make restore FILE=snapshot.db
+```
 
 ## Team service mode
 
@@ -1095,12 +1281,15 @@ that never creates a second workspace keeps working as it did for its one owner 
 1. Run service mode with [GitHub sign-in](#sign-in-in-service-mode) on PostgreSQL (see [Storage](#storage)), under a
    role that owns its tables and is no superuser, so row-level security applies (see
    [A non-superuser role](#a-non-superuser-role) and the [Production checklist](#production-checklist)).
-2. Decide who may create workspaces: `CARDOUT_WORKSPACES_PER_USER` (default `3`). While it is above `0`, any GitHub
-   account may sign in to create one, on the `free` plan; set it to `0` to admit only the owner and members you add.
-   Add a self-hosted git host to `CARDOUT_GIT_HOSTS` first, and name the CardOut admins in `CARDOUT_ADMINS` (see
-   [Workspaces](#workspaces) and [Plans and rate limits](#plans-and-rate-limits)).
-3. A signed-in account creates a workspace from the board's workspace switcher, or with `POST /api/v1/workspaces`
-   (see [API](api.md#workspaces)), and owns it. A CardOut admin moves it to a larger plan when it needs one.
+2. Name the CardOut admins in `CARDOUT_ADMINS`, and decide who may create workspaces with
+   `CARDOUT_WORKSPACES_PER_USER`. At `0`, the default in service mode, only the listed admins may, and only the owner,
+   the admins and the members you add may sign in. Above `0`, any GitHub account may sign in to create one, on the
+   `free` plan. Add a self-hosted git host to `CARDOUT_GIT_HOSTS` first (see [Workspaces](#workspaces) and
+   [Plans and rate limits](#plans-and-rate-limits)).
+3. A signed-in account creates a workspace with `POST /api/v1/workspaces` (see [API](api.md#workspaces)), and owns it;
+   the board has no control for it. A CardOut admin moves it to a larger plan when it needs one. Its new repositories
+   wait for a CardOut admin unless `CARDOUT_REPO_REVIEW=0` (see
+   [Reviewing new repositories](#reviewing-new-repositories)).
 4. Its owners and admins register repositories, add members by GitHub login in **Repo setup → Members**, and give
    members and viewers repositories in **Repo setup → Access** (see [Web board](board.md)). With a GitHub App
    configured, they link its installation in **Repo setup → Members → GitHub App**, so the workspace reads its
@@ -1117,8 +1306,8 @@ that never creates a second workspace keeps working as it did for its one owner 
 ### Upgrading from a single-owner server
 
 Upgrade as for any release (see [Storage](#storage)): back up the database, stop the old server, start the new
-binary or image; `cardout serve` runs the migrations up to the current table version on start. Nothing has to be
-moved or set by hand, and the board works as before while `default` is the only workspace:
+binary or image; `cardout serve` runs the migrations up to the current table version on start. The board works as before
+while `default` is the only workspace:
 
 - Every repository and card moves into the `default` workspace. Card keys, repository hashes, branches, commit
   trailers and pull requests stay as they were, and so does the merge check.
@@ -1131,7 +1320,7 @@ moved or set by hand, and the board works as before while `default` is the only 
 - OAuth access tokens issued before version 20 were sessions; they end with the upgrade, and the agent signs in
   again with `/mcp`. Sessions from before owner emails (version 5) end too.
 - Rate limits are on by default (600 requests per minute per credential); raise `CARDOUT_RATE_LIMIT_TOKEN` for a
-  heavy script, or set it to `0`. Outside service mode, loopback clients are never limited.
+  heavy script, or set it to `0`. Outside service mode, clients trusted as local are never limited.
 - Repositories keep reading with their own token or a linked sign-in, and no GitHub App is needed. A sign-in is
   borrowed only while its account is a member of the repository's workspace, or `default` has no members; once you
   add members to `default`, give a private repository linked to a non-member's sign-in a token of its own, or link a
@@ -1160,7 +1349,8 @@ environment or `.env` like the others:
 
 | Setting                       | Value                                                                               |
 | ----------------------------- | ----------------------------------------------------------------------------------- |
-| `CARDOUT_WORKSPACES_PER_USER` | How many workspaces one account may own; default `3`. `0` turns creating them off.  |
+| `CARDOUT_WORKSPACES_PER_USER` | How many workspaces one account may own; default `0` in service mode, `3`           |
+|                               | elsewhere. `0` leaves creating them to the logins listed in `CARDOUT_ADMINS`.       |
 | `CARDOUT_GIT_HOSTS`           | Comma-separated hosts a repository URL may name once workspaces are shared; default |
 |                               | `github.com`.                                                                       |
 
@@ -1169,7 +1359,8 @@ URL (from the board, the API or `repo_register`) must name one of `CARDOUT_GIT_H
 `invalid`, naming the hosts allowed, before the server reads anything from it. A workspace import is held to the
 same hosts, and a repository outside `default` whose host is not allowed, such as one imported before the import
 checked it, is marked unreadable with that reason instead of read. That keeps one workspace's members from pointing
-the server at an internal address. A server with only `default` keeps the usual URL rules, so a
+the server at a host of their choice; one on a private network is refused besides (see
+[Where your code is read](#where-your-code-is-read)). A server with only `default` keeps the usual URL rules, so a
 self-hosted git server still works there; add its host to `CARDOUT_GIT_HOSTS` before creating a second workspace.
 Paging through the GitHub API follows only links on the API's own host.
 
@@ -1179,9 +1370,8 @@ OAuth access token too) in the token's own, and the bearer token's, and every ag
 and run reports: each request's transaction sets `app.workspace_id`, and PostgreSQL then hides every other
 workspace's rows even from a query that forgets to filter them. The merge check and the issue sync list every
 workspace's repositories and then work on each within its own. A superuser, or a role with `BYPASSRLS`, skips the
-policies, and the server logs a warning at start when it connects as one: give CardOut a role of its own that owns
-its tables, as the `pg` profile's `POSTGRES_USER` does not (it is a superuser). The steps are in
-[A non-superuser role](#a-non-superuser-role). SQLite has no row-level security and only `default`.
+policies, so service mode refuses to start on one: give CardOut a role of its own that owns its tables, as
+[A non-superuser role](#a-non-superuser-role) shows. SQLite has no row-level security and only `default`.
 
 Version 16 adds the workspaces' members; `down-to 15` drops them, so do it only before creating a workspace.
 `down-to 16` drops the row-level security.
@@ -1241,7 +1431,8 @@ Each setting is read from the environment or `.env`:
 | Setting                        | Value                                                                          |
 | ------------------------------ | ------------------------------------------------------------------------------ |
 | `CARDOUT_ADMINS`               | Comma-separated GitHub logins of the [CardOut admins](#cardout-admins); unset, |
-|                                | the server's owner in service mode and nobody in local mode.                   |
+|                                | the server's owner in service mode and nobody in local mode. Service mode      |
+|                                | needs it while new repositories are reviewed, the default there.               |
 | `CARDOUT_GRACE_DAYS`           | Days a workspace over its plan stays writable before it turns read only;       |
 |                                | default `14`, `0` for none.                                                    |
 | `CARDOUT_RATE_LIMIT_TOKEN`     | Requests per minute of one credential (agent token, bearer token or session's  |
@@ -1256,8 +1447,8 @@ address shares one budget with the rest of its `/64`. Starting a GitHub sign-in 
 tighter, to 20 a minute per address within that budget, and an address keeps at most 4 sign-ins in flight (its
 oldest goes first), so one client starting sign-ins over and over never drops another's. The probes and the board's
 own files are never limited, nor, outside service mode, is a local client: a loopback peer that does not ask for the
-public URL's host and, in public mode, sends no forwarding header, so a proxy on the same host is limited. Behind a
-trusted proxy (`--trusted-proxy`) an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes
+public URL's host and sends no forwarding header, while loopback is the owner (see [Public mode](#public-mode)). Behind
+a trusted proxy (`--trusted-proxy`) an address is the last one the proxy adds to `X-Forwarded-For`. The admin routes
 take only an admin signed in on the board, never the bearer or an agent token, and each admin action is written to
 the audit log (see [Audit log](api.md#audit-log)).
 
@@ -1269,7 +1460,8 @@ repositories and workspaces, which they read, whose users they deactivate and wh
 GitHub logins in `CARDOUT_ADMINS`, or the server's owner while that
 is unset; with it set, the owner is an admin only when listed.
 
-In service mode a listed admin may always sign in, as a member of no workspace too. Being an admin gives no access to
+In service mode a listed admin may always sign in, as a member of no workspace too, and may create workspaces while
+`CARDOUT_WORKSPACES_PER_USER` is `0`; the owner may then only when listed. Being an admin gives no access to
 a workspace: its repositories and cards stay its members'.
 
 A login can be renamed and then taken by someone else, so each listed login is pinned to one GitHub user id, kept in
@@ -1315,9 +1507,22 @@ Version 40 adds the users and the pinned ids, and lists everyone with an account
 
 #### Reviewing new repositories
 
-`CARDOUT_REPO_REVIEW=1` makes each new repository wait for a CardOut admin's approval before the server works with
-it. It is read from the environment or `.env`, in service mode only: elsewhere it is off, with a warning, as there is
-no admin panel to approve from. Unset or `0` is off, the default, and any other value stops the server at start.
+In service mode each new repository waits for a CardOut admin's approval before the server works with it.
+`CARDOUT_REPO_REVIEW`, read from the environment or `.env`, is `1` there unless you set it to `0`; any other value stops
+the server at start. Outside service mode the review is off, and a `1` logs a warning, as there is no admin panel to
+approve from.
+
+Someone must be able to approve, so with the review on and `CARDOUT_ADMINS` empty the server does not start, and
+`make up` stops before it builds:
+
+```text
+repository review is on but CARDOUT_ADMINS is empty: no one could approve a repository; set CARDOUT_ADMINS=<login> or CARDOUT_REPO_REVIEW=0
+```
+
+An admin approves after signing in with GitHub. A server with only `CARDOUT_TOKEN` and no GitHub sign-in starts with a
+warning, but nobody can approve there: set `CARDOUT_REPO_REVIEW=0`.
+
+At start the server logs both settings as `registration: …`, with `workspaces_per_user`, `repo_review` and `admins`.
 
 Every repository has one of three states, its `review`:
 
@@ -1615,21 +1820,32 @@ not handed over. A restart and a failover lose the same things, and none needs r
 ## Metrics
 
 `/metrics` serves [Prometheus](https://prometheus.io) metrics in the text format to `GET` and `HEAD`. It is always
-on and answers loopback clients only; other machines get `404`, in public mode too. A scraper on the same machine
+on and answers loopback clients only, while loopback is the owner (see [Public mode](#public-mode)); others get `404`.
+A scraper on the same machine
 must send a `Host` of `127.0.0.1`, `localhost` or `[::1]` at the server's port, as a `127.0.0.1:8080` target does.
 In [service mode](#service-mode) it answers any client that sends the bearer token, loopback ones included, and
 `401` to the rest; in Prometheus, set the scrape job's `authorization` to the token with `credentials_file`.
 
-| Metric                                  | What it measures                                                        |
-| --------------------------------------- | ----------------------------------------------------------------------- |
-| `go_*`, `process_*`                     | The Go runtime and the process.                                         |
-| `cardout_build_info`                    | Always `1`; labels `version` and `commit` name the build.               |
-| `cardout_http_requests_total`           | Requests served, by `method`, `route` (route template) and `code`.      |
-| `cardout_http_request_duration_seconds` | Latency by `method` and `route`; excludes event streams and `GET /mcp`. |
-| `cardout_sse_streams`                   | Open event streams.                                                     |
-| `cardout_mcp_waiters`                   | MCP `card_wait` calls in progress.                                      |
-| `cardout_merge_checks_total`            | Repo reads and merge checks by `result`: `ok`, `unreadable`, `error`.   |
-| `cardout_draining`                      | `1` once the server has begun [stopping](#stopping), else `0`.          |
+| Metric                                   | What it measures                                                        |
+| ---------------------------------------- | ----------------------------------------------------------------------- |
+| `go_*`, `process_*`                      | The Go runtime and the process.                                         |
+| `cardout_build_info`                     | Always `1`; labels `version` and `commit` name the build.               |
+| `cardout_http_requests_total`            | Requests served, by `method`, `route` (route template) and `code`.      |
+| `cardout_http_request_duration_seconds`  | Latency by `method` and `route`; excludes event streams and `GET /mcp`. |
+| `cardout_sse_streams`                    | Open event streams.                                                     |
+| `cardout_mcp_waiters`                    | MCP `card_wait` calls in progress.                                      |
+| `cardout_merge_checks_total`             | Repo reads and merge checks by `result`: `ok`, `unreadable`, `error`.   |
+| `cardout_draining`                       | `1` once the server has begun [stopping](#stopping), else `0`.          |
+| `cardout_db_connections`                 | Connections of the database pool by `state`: `in_use`, `idle`.          |
+| `cardout_db_max_open_connections`        | The most the pool opens (`CARDOUT_DB_MAX_OPEN`; 1 on SQLite).           |
+| `cardout_db_wait_count_total`            | Times a query waited for a connection.                                  |
+| `cardout_db_wait_duration_seconds_total` | Seconds queries waited for one. Rising: raise `CARDOUT_DB_MAX_OPEN`.    |
+| `cardout_table_rows`                     | Rows of the tables that only grow, by `table`: `audit_log`, `activity`. |
+|                                          | Read at most every 10 minutes; an estimate on PostgreSQL.               |
+| `cardout_github_api_errors_total`        | Failed GitHub API requests by `class`: `rate_limited`, `unauthorized`,  |
+|                                          | `not_found`, `server`, `network`, `other`.                              |
+| `cardout_github_rate_limit_pauses_total` | Pauses begun on a GitHub rate limit.                                    |
+| `cardout_admin_alert_failures_total`     | [Alerts](#alerts) given up, by `channel`: `slack`, `telegram`.          |
 
 Requests refused by the loopback or `Host` checks are not counted, and neither is `/metrics` itself.
 
@@ -1681,10 +1897,12 @@ docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data cardout:dev \
   serve --listen 0.0.0.0:8080 --public-url http://localhost:8080
 ```
 
-In service mode, pass the token from the host's environment:
+In service mode, pass the token from the host's environment. Without GitHub sign-in no admin can approve a
+repository, so turn the [review](#reviewing-new-repositories) off:
 
 ```sh
-docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data -e CARDOUT_TOKEN cardout:dev \
+docker run --stop-timeout 15 -p 8080:8080 -v cardout-data:/data -e CARDOUT_TOKEN -e CARDOUT_REPO_REVIEW=0 \
+  cardout:dev \
   serve --mode service --listen 0.0.0.0:8080 --public-url http://localhost:8080
 curl -H "Authorization: Bearer $CARDOUT_TOKEN" http://localhost:8080/api/v1/repos
 ```
@@ -1740,15 +1958,19 @@ copy, which has no file capabilities, and keeps `read_only`, `cap_drop: ALL` and
 before it listens on 8080: `flock` on `<dsn>.leader.lock` for SQLite, and `pg_advisory_lock` on a dedicated
 connection for PostgreSQL. Until it holds the lock it listens only on 8081, where `/healthz` is 200 and `/readyz`
 is 503. Caddy retries a closed 8080 for 40 seconds (`lb_try_duration`) and checks `/readyz` with `Host:
-127.0.0.1:8080`, so a switch does not hand the client a 503 from the process that is not the writer. It forwards
+127.0.0.1:8080`, so a switch does not hand the client a 503 from the process that is not the writer. A request held
+longer, as during a long migration, gets a `502`; `CARDOUT_READY_WAIT` does not change that. Caddy probes every
+500 ms and drops a color after three failed probes in a row, so one slow answer does not take the only color away. It
+forwards
 the request `Host` with its port. The guard allows the listen port inside the container (`127.0.0.1:8080` or
 `localhost:8080`), so `make up` probes with that `Host` even when `CARDOUT_HOST_PORT` is not 8080. A browser on
 another published port needs `CARDOUT_PUBLIC_URL` set to that origin.
 
-By default the port is published on every IPv4 and IPv6 address of the host. On a laptop, set
-`CARDOUT_HOST_BIND=127.0.0.1` so only the machine itself reaches it. `CARDOUT_HOST_BIND` takes any host address,
-an IPv6 literal such as `::1` included, and `make up` checks readiness on it; `CARDOUT_HOST_PORT` stays the port
-number. Every service keeps its log in
+By default the port is published on `127.0.0.1`, so only the machine itself reaches it: a TLS proxy on the same host
+does, other hosts do not. To let them in, set `CARDOUT_HOST_BIND` to the host address they reach, or to `0.0.0.0` for
+every IPv4 address; an IPv6 literal such as `::1` works too. `make up` checks readiness on that address, and warns when
+it is unset while `CARDOUT_PUBLIC_URL` is not loopback; behind a proxy on the same host, set it to `127.0.0.1` to say
+that this is meant. `CARDOUT_HOST_PORT` stays the port number. Every service keeps its log in
 Docker's `json-file` driver, rotated at 10 MB with three files kept.
 
 Caddy trusts no peer by default: it sets `X-Forwarded-For` to the connecting address and `X-Forwarded-Proto` to the
@@ -1766,8 +1988,24 @@ place`. If the check passes, it stops the old color. The old process drains, clo
 lock. The new process then opens 8080. If that `/readyz` does not pass, `make up` prints `make up: new version did
 not become ready; rolling back to the previous version` and rolls back on its own (see [Rollback](#rollback)): it
 removes the new color, migrates the schema back to the version the previous color runs on, and starts that color
-again. After a successful switch the new color's restart policy is `unless-stopped`. Before it starts the new color, on
-SQLite, `make up` keeps a snapshot of the database in the volume (see [Backup and restore](#backup-and-restore)).
+again. After a successful switch the new color's restart policy is `unless-stopped`. Before it starts the new color,
+`make up` saves the database (see [Backup and restore](#backup-and-restore)). To go back after a switch that worked,
+see [Rollback](#rollback).
+
+Before it builds, `make up` stops, with nothing started or changed, when:
+
+- `CARDOUT_DB_DRIVER` is `postgres` and `POSTGRES_PASSWORD` is unset or `change-me`, even when the DSN names a
+  PostgreSQL elsewhere, since the bundled `postgres` service starts with it too;
+- on the bundled PostgreSQL, `CARDOUT_APP_DB_PASSWORD` is unset or `change-me`, the DSN names another database than
+  `cardout`, or service mode would connect as the superuser `cardout` (see
+  [A non-superuser role](#a-non-superuser-role));
+- in service mode, new repositories are reviewed and `CARDOUT_ADMINS` is empty (see
+  [Reviewing new repositories](#reviewing-new-repositories));
+- `CARDOUT_READY_WAIT` is not a whole number of 1 or more, or a CPU limit is more than the host has;
+- a backup, or another `make up`, `make rollback` or `make restore`, is running.
+
+It warns, and goes on, for each of `.env` and the files in `secrets/` that the group or others may read:
+`make up: warning: .env is readable by other users; chmod 600 .env`.
 
 If `make up`, `make import` or `make export` fails or is interrupted (Ctrl-C or `SIGTERM`), it puts things back
 before it exits: it removes the new color, starts the color that was serving, and deletes the export's temporary
@@ -1822,56 +2060,96 @@ CARDOUT_SECRET=<64 hex characters>
 CARDOUT_GITHUB_CLIENT_ID=<the app's client ID>
 CARDOUT_GITHUB_CLIENT_SECRET=<the app's client secret>
 CARDOUT_OWNER=<your email, verified on GitHub>
+CARDOUT_ADMINS=<your GitHub login>
 ```
+
+`CARDOUT_ADMINS`, or `CARDOUT_REPO_REVIEW=0`, is required (see
+[Reviewing new repositories](#reviewing-new-repositories)).
 
 Behind a TLS proxy, `CARDOUT_TRUSTED_PROXY` takes the comma-separated ranges the proxy connects from, such as the
 Docker network's; compose cannot add `--trusted-proxy` only when it is set, so the server reads the variable in
 service mode, and ignores it in public mode.
 
-The container gets only `CARDOUT_SECRET`, `CARDOUT_DB_DRIVER`, `CARDOUT_DB_DSN`, `CARDOUT_TOKEN`, `CARDOUT_OWNER`,
-`CARDOUT_TRUSTED_PROXY` and the `CARDOUT_GITHUB_*` variables from that environment, not the whole `.env`. The GitHub
+The container gets only the variables that `x-cardout.environment` in `deploy/compose.yaml` lists, which are all the
+server reads, and not the whole `.env`: the passwords of PostgreSQL stay out of it, but for the one in the DSN. The GitHub
 sign-in variables reach it in both modes. In public mode the container listens on `0.0.0.0`, so the server skips
 sign-in with a warning; the client ID and secret must still be set together, and need `CARDOUT_SECRET`. It runs
 with a read-only root filesystem (`/tmp` is a tmpfs, `/data` the volume), every Linux capability dropped and
 `no-new-privileges`.
 
-To use PostgreSQL, the `pg` profile adds a `postgres:19.0-alpine3.24` service. Set these in `.env`, then start it:
+#### Host settings
+
+`make`, the backup job and Compose itself read these from the environment or `.env`; the server never sees them.
+Write them in `.env` as plain `KEY=value` lines, since the scripts read no `export`, `${VAR}`, escapes or values over
+several lines.
+
+| Setting                          | Default                    | What it is                                          |
+| -------------------------------- | -------------------------- | --------------------------------------------------- |
+| `CARDOUT_HOST_BIND`              | `127.0.0.1`                | The host address the port is published on.          |
+| `CARDOUT_HOST_PORT`              | `8080`                     | The published port.                                 |
+| `CARDOUT_PROXY_TRUSTED`          | none                       | Space-separated ranges of a proxy before Caddy.     |
+| `CARDOUT_MEM_LIMIT`              | `1g`                       | Memory of one color.                                |
+| `CARDOUT_CPUS`                   | `2`                        | CPUs of one color.                                  |
+| `CARDOUT_PIDS_LIMIT`             | `512`                      | Processes of one color, its `git` ones included.    |
+| `CARDOUT_PG_MEM_LIMIT`           | `1g`                       | Memory of `postgres`.                               |
+| `CARDOUT_PG_CPUS`                | `2`                        | CPUs of `postgres`.                                 |
+| `CARDOUT_READY_WAIT`             | `60`                       | Seconds to wait for a new version's `/readyz`.      |
+| `CARDOUT_SNAPSHOT_DIR`           | `./cardout-data/snapshots` | Where `make up` dumps PostgreSQL before an upgrade. |
+| `CARDOUT_SNAPSHOT_KEEP`          | `5`                        | How many of those copies stay, on SQLite too.       |
+| `CARDOUT_STATE_DIR`              | `./cardout-data/deploy`    | Where the record for `make rollback` is.            |
+| `CARDOUT_BACKUP_DIR`             | none, required by the job  | Where the [nightly backup][nightly] writes.         |
+| `CARDOUT_BACKUP_KEEP`            | `14`                       | How many nightly backups stay.                      |
+| `POSTGRES_PASSWORD`              | none                       | The password of the administrator `cardout`.        |
+| `CARDOUT_APP_DB_PASSWORD`        | none                       | The password of `cardout_app`.                      |
+| `CARDOUT_ALLOW_WEAK_PG_PASSWORD` | off                        | `1` lets `POSTGRES_PASSWORD` be `change-me`.        |
+
+[nightly]: ../deploy/README.md#nightly-backup-of-the-compose-deployment
+
+Both colors run while `make up` switches, so the host needs twice the limits of one. The proxy and the number of
+processes of `postgres` have fixed limits. The defaults are starting values: watch `docker stats` under your own load.
+Raise `CARDOUT_READY_WAIT` when a migration takes longer than a minute, since `make up` otherwise takes the new version
+for failed; it also lengthens the waits for `/healthz`, for `postgres` and for the previous version after a failure.
+
+`make up` also reads `CARDOUT_MODE`, `CARDOUT_PUBLIC_URL`, `CARDOUT_ADMINS`, `CARDOUT_REPO_REVIEW`,
+`CARDOUT_ALLOW_RLS_BYPASS` and the two `CARDOUT_DB_*` that choose the database, for the checks above.
+
+#### PostgreSQL in Compose
+
+To use PostgreSQL, the `pg` profile adds a `postgres:19.0-alpine3.24` service. Set these in `.env`, then run `make up`:
 
 ```sh
 CARDOUT_DB_DRIVER=postgres
-CARDOUT_DB_DSN=postgres://cardout:<password>@postgres:5432/cardout?sslmode=disable
-POSTGRES_PASSWORD=<password>
-```
-
-```sh
-CARDOUT_DB_DRIVER=postgres make up
+CARDOUT_DB_DSN=postgres://cardout_app:<app password>@postgres:5432/cardout?sslmode=disable
+CARDOUT_APP_DB_PASSWORD=<app password>
+POSTGRES_PASSWORD=<another password>
 ```
 
 `make up` adds the `pg` profile only when `CARDOUT_DB_DRIVER` is `postgres` (the shell value wins over `.env`).
 `make down` always includes that profile and the `green` profile, and still keeps the volumes.
 
-`POSTGRES_PASSWORD` has no default: set your own before you use the profile, and use the same one in the DSN.
-Unset, compose passes postgres an empty password, which the image refuses to initialize a database with. While it
-is unset or `change-me`, `make up` stops before it builds or starts anything, exits non-zero and says what to set:
+Neither password has a default. `CARDOUT_APP_DB_PASSWORD` is the one in the DSN: it belongs to `cardout_app`, the role
+CardOut connects as (see [A non-superuser role](#a-non-superuser-role)). `POSTGRES_PASSWORD` belongs to the
+administrator `cardout`, a superuser. While either is unset or `change-me`, `make up` stops before it builds or starts
+anything, exits non-zero and says what to set. The database must be named `cardout`, the one `make up`, `make backup`
+and `make restore` dump and restore.
 
-```text
-make up: POSTGRES_PASSWORD is unset or the placeholder change-me, so nothing was started.
-make up: set POSTGRES_PASSWORD=<password> in .env, and use the same password in CARDOUT_DB_DSN.
-```
+With a DSN on a PostgreSQL elsewhere, the `postgres` service starts all the same and `POSTGRES_PASSWORD` is still
+needed; `CARDOUT_APP_DB_PASSWORD` and the database name are not checked.
 
 For a throwaway local development database only, `CARDOUT_ALLOW_WEAK_PG_PASSWORD=1` (in the shell or `.env`) lets
-`make up` start on `change-me` anyway with a warning. It does not start postgres with no password at all. Any other
+`make up` start with `POSTGRES_PASSWORD` at `change-me` anyway, with a warning. It does not start postgres with no
+password at all, and does not cover `CARDOUT_APP_DB_PASSWORD`. Any other
 value, or none, keeps the refusal. Never set it on a server that
 others use.
-
-That DSN connects as `POSTGRES_USER`, a superuser, which skips the row-level security between workspaces. Before
-the server serves anyone else, give CardOut a role of its own (see [A non-superuser role](#a-non-superuser-role) and
-the [Production checklist](#production-checklist)).
 
 The profile keeps its data in the `pg-data-19` volume. PostgreSQL 18 and later keep data under
 `/var/lib/postgresql/<major>/docker`, so the volume is mounted at `/var/lib/postgresql`.
 
 ### Rollback
+
+There are two: `make up` undoes a switch that failed on its own, and `make rollback` goes back after one that worked.
+
+#### When `make up` fails
 
 The new color upgrades the tables as soon as it holds the leader lock, and the previous binary reports not ready on
 a newer schema. So before a switch `make up` reads the schema version with the new image (`cardout migrate version`,
@@ -1892,7 +2170,8 @@ make up: rollback: the previous version (cardout-blue) is ready again
    with the new image, since only the new binary holds the down migrations of the versions it added. Going down keeps
    every row written before the switch and drops only what the newer versions added. When the new color did not
    migrate, it prints `the schema is still at version <n>; nothing to migrate back` and skips this step.
-3. It starts the previous container and waits up to a minute for its `/readyz`.
+3. It starts the previous container and waits up to a minute, or `CARDOUT_READY_WAIT` when that is longer, for its
+   `/readyz`.
 
 `make up` still exits non-zero, since the new version did not go live; the previous version serves. This works on
 SQLite and PostgreSQL alike. When the schema version cannot be read before the switch, `make up` stops with `make
@@ -1903,7 +2182,7 @@ stopped, since it would only report not ready, and prints the steps to finish by
 
 ```text
 make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:
-  1. deploy/compose.sh dc run --rm --no-deps cardout-blue migrate down-to 33
+  1. deploy/compose.sh dc run --rm --no-deps -T cardout-blue migrate down-to 33 </dev/null
      (on SQLite, if that fails: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)
   2. docker start <id>
 See Rollback in docs/modes.md.
@@ -1914,91 +2193,47 @@ See Rollback in docs/modes.md.
 2. On SQLite, when the down migration fails, restore the snapshot `make up` took before the switch instead. List
    them with `deploy/compose.sh dc run --rm --no-deps --entrypoint ls cardout-blue /data/snapshots` and pick the newest.
    Rows written between that snapshot and the switch are lost, and the replaced database is kept as
-   `cardout.db.pre-restore-<time>`. On PostgreSQL, restore your latest `pg_dump` (see
-   [Backup and restore](#backup-and-restore)).
+   `cardout.db.pre-restore-<time>`. On the bundled PostgreSQL, restore the newest dump in `CARDOUT_SNAPSHOT_DIR`,
+   which `make up` took before the switch, with `make restore FILE=<dump>` (see [With Compose](#with-compose)); on
+   one of your own, your latest `pg_dump`.
 3. Start the previous container with `docker start <id>` and check that
    `curl -H 'Host: 127.0.0.1:8080' http://127.0.0.1:8080/readyz` returns `{"status":"ready"}`. When the previous
    color does not become ready after the start, `make up` prints
    `the previous version (<color>) did not become ready; see Rollback in docs/modes.md`; check `docker logs <id>`
    for the schema version it expects.
 
-### Upgrading from PostgreSQL 17
+#### Going back with `make rollback`
 
-A PostgreSQL 19 server cannot read a 17 data directory, and the profile does not upgrade it in place. Move the data
-with a dump instead. Do not pull this version first: it starts CardOut on a new, empty database. If you already did,
-see [Pulled before dumping](#pulled-before-dumping).
+After each successful switch `make up` notes, in `rollback` in `CARDOUT_STATE_DIR`, the image and table version now
+serving and the ones before them. It tags every build `cardout:<commit>` (`-dirty` with uncommitted changes) beside
+`cardout:local`, and keeps the current and the previous tag. `make rollback` goes back to the previous one. Alone, it
+changes nothing: it prints the plan and how to confirm it, and exits non-zero:
 
-1. **Before** you pull this version, stop CardOut so nothing writes while you dump, then note how many cards the
-   running 17 container holds and dump everything to a file:
-
-   ```sh
-   deploy/compose.sh dc --profile pg --profile green stop cardout-blue cardout-green
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
-   (umask 077; deploy/compose.sh dc --profile pg exec -T postgres pg_dumpall -U cardout > cardout-pg17.sql)
-   ```
-
-   The dump holds all of your data and the role's password hash. Keep it outside the repository, readable only by
-   you (the `umask` above creates it with mode `600`), and delete it after step 4.
-
-2. Stop the stack. The old `pg-data` volume is left as it is; Docker cannot rename volumes.
-
-   ```sh
-   deploy/compose.sh dc --profile pg down
-   ```
-
-3. Pull this version and start it on 19, which creates the new, empty `pg-data-19` volume. Restore the dump into
-   it:
-
-   ```sh
-   deploy/compose.sh dc --profile pg up -d postgres
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -f - < cardout-pg17.sql
-   deploy/compose.sh dc --profile pg exec -T postgres psql -U cardout -d cardout -c 'SELECT count(*) FROM cards'
-   CARDOUT_DB_DRIVER=postgres make up
-   ```
-
-   Start only `postgres` first, so CardOut does not create its tables before the restore. `psql` reports that
-   the role and the database `cardout` already exist: the image created them, and those two errors are expected.
-   `psql` carries on past errors, so read its output: if any other error appears, or the count differs from step 1,
-   the restore is incomplete. Stop there and roll back.
-
-4. Once you are satisfied, remove the old volume and the dump. The volume's name carries the compose project's
-   prefix:
-
-   ```sh
-   docker volume ls --filter name=pg-data
-   docker volume rm <project>_pg-data
-   rm cardout-pg17.sql
-   ```
-
-To roll back before step 4, put the 17 image and the old volume at its old path in a `compose.override.yaml`, and
-start the stack again:
-
-```yaml
-services:
-  postgres:
-    image: postgres:17.12-alpine3.24@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
-    volumes: !override
-      - pg-data:/var/lib/postgresql/data
+```sh
+make rollback
+make rollback CONFIRM=cardout:<commit>
 ```
 
-Rolling back returns to the data as it was at step 1: every write made on 19 since the upgrade is lost. To keep
-those writes, dump them from 19 with `pg_dumpall` before you roll back.
+With the previous image as `CONFIRM`:
 
-#### Pulled before dumping
+1. It stops both colors. CardOut is down from here until step 3 is done.
+2. When the previous version has an older table version, it runs `cardout migrate down-to <version>` with the current
+   image. Rows written since the switch stay; what the newer versions added goes, with its values.
+3. It tags the previous image `cardout:local`, starts it and waits up to `CARDOUT_READY_WAIT` seconds for `/readyz`.
 
-If the stack already started on 19, CardOut is running on the empty `pg-data-19` volume, and your data is still in
-`pg-data`. Recover it:
+It goes back one version only: afterwards there is no previous one until the next `make up`. The checkout stays as it
+is, so check out the older commit as well, or the next `make up` builds and installs the newer version again.
 
-1. Add the rollback override above and start the stack again, so it runs on 17 with your data.
-2. Run step 1 to dump it.
-3. Remove the override, then stop the stack and drop the empty 19 volume:
+It refuses, with nothing changed, when there is no record or no previous version in it, when the image is gone (such as
+after `docker image prune -a`), and when others may write to the state directory (`chmod 700` it and check the record
+first). `make up` writes no record into such a directory, and says so in a warning.
 
-   ```sh
-   deploy/compose.sh dc --profile pg down
-   docker volume rm <project>_pg-data-19
-   ```
-
-4. Continue from step 3.
+**When the down migration fails**, CardOut stays stopped. The output names the newest copy `make up` took before an
+upgrade and the commands that restore it: on SQLite a `cardout restore` of the snapshot in the volume; on the bundled
+PostgreSQL the commands that set the database aside, then `make restore FILE=<dump>` (see
+[With Compose](#with-compose)). For a PostgreSQL elsewhere there is no such copy: restore your own backup with
+`pg_restore`. Rows written after that copy are lost. Then run the same `make rollback CONFIRM=…` again, which finds
+the older table version and starts the previous image. An interrupted run is finished the same way.
 
 ## CI and releases
 
