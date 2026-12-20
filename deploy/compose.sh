@@ -9,11 +9,30 @@ set -euo pipefail
 cd "$(cd "$(dirname "$0")" && pwd)/.."
 . deploy/lib.sh
 
+# shared is the parent compose file that includes CardOut beside other services, from
+# CARDOUT_COMPOSE_FILE, or empty when CardOut is a project of its own. orphans is the flag that
+# removes what the compose files no longer define: never in a project others share.
+shared=$(env_file_value CARDOUT_COMPOSE_FILE)
+orphans=--remove-orphans
+if [ -n "$shared" ]; then
+	orphans=""
+fi
+
 # dc is docker compose on deploy/compose.yaml with the repository root as its project
 # directory, so .env, the project name and the volumes are the root's; the root's
 # compose.override.yaml is added as compose itself would. `deploy/compose.sh dc ARGS...`
 # runs it for a command the targets above do not cover.
+# In shared mode it is docker compose on the parent file, from its directory, as typed there by
+# hand: the same project, where no service is taken for an orphan.
 dc() {
+	if [ -n "$shared" ]; then
+		(
+			cd "$(dirname "$shared")" || exit 1
+			COMPOSE_REMOVE_ORPHANS=0 COMPOSE_IGNORE_ORPHANS=1 \
+				docker compose -f "$shared" --profile cardout "$@"
+		)
+		return
+	fi
 	local files=(-f deploy/compose.yaml)
 	if [ -f compose.override.yaml ]; then
 		files+=(-f compose.override.yaml)
@@ -29,6 +48,73 @@ if ! command -v curl >/dev/null 2>&1; then
 	echo "make: curl is required" >&2
 	exit 1
 fi
+
+# check_shared stops every command in shared mode on a setting compose and this script would
+# read differently, or that shared mode does not support, before anything is changed.
+check_shared() {
+	local env keys
+	case "$shared" in
+	/*) ;;
+	*)
+		echo "make: CARDOUT_COMPOSE_FILE must be an absolute path; nothing was changed" >&2
+		exit 1
+		;;
+	esac
+	if [ ! -f "$shared" ]; then
+		echo "make: CARDOUT_COMPOSE_FILE names $shared, which is not a file; nothing was changed" >&2
+		exit 1
+	fi
+	# compose puts this .env over the one CardOut is included with, which is all this script reads.
+	env=$(dirname "$shared")/.env
+	if [ -f "$env" ]; then
+		if [ "$env" -ef .env ]; then
+			echo "make: $env is CardOut's own .env, so the parent file CARDOUT_COMPOSE_FILE names must be in another directory; nothing was changed" >&2
+			exit 1
+		fi
+		# compose skips a byte order mark, so a key after one counts
+		keys=$(LC_ALL=C sed -nE -e $'1s/^\xef\xbb\xbf//' -e 's/^[[:space:]]*(export[[:space:]]+)?(CARDOUT_[A-Za-z0-9_]*)[[:space:]]*[=:].*/\2/p' "$env" |
+			sort -u | tr '\n' ' ')
+		if [ -n "$keys" ]; then
+			echo "make: $env sets ${keys% }, which would win over $PWD/.env; move it there; nothing was changed" >&2
+			exit 1
+		fi
+	fi
+	if [ "$(db_driver)" != "sqlite" ]; then
+		echo "make: CARDOUT_COMPOSE_FILE supports SQLite only, so CARDOUT_DB_DRIVER must be sqlite or unset; nothing was changed" >&2
+		exit 1
+	fi
+}
+if [ -n "$shared" ]; then
+	check_shared
+fi
+
+# check_network stops $1 in shared mode when CardOut's network exists with another subnet or
+# gateway than the settings name. compose run and up would replace it: they detach the running
+# containers, then fail on a service of the parent that was never attached, and nothing serves.
+# The defaults are those of compose.shared.yaml.
+check_network() {
+	if [ -z "$shared" ]; then
+		return 0
+	fi
+	local project have subnet gateway
+	if ! project=$(dc config | sed -n 's/^name: //p') || [ -z "$project" ]; then
+		echo "$1: could not read $shared; nothing was changed" >&2
+		exit 1
+	fi
+	project=${project//\"/}
+	have=$(docker network inspect "${project}_cardout" \
+		--format '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{end}}' 2>/dev/null) || return 0
+	subnet=$(compose_value CARDOUT_SUBNET)
+	gateway=$(compose_value CARDOUT_GATEWAY)
+	if [ "$have" = "${subnet:-172.31.250.0/28} ${gateway:-172.31.250.1}" ]; then
+		return 0
+	fi
+	cat >&2 <<MSG
+$1: the network ${project}_cardout has the subnet and gateway $have, not those of CARDOUT_SUBNET and CARDOUT_GATEWAY; nothing was changed
+$1: to apply the settings, run make down, docker network rm ${project}_cardout, and make up
+MSG
+	exit 1
+}
 
 # try_lock takes the lock on descriptor 9, and fails with 1 when another process holds it and
 # with another status when it cannot lock here. macOS has perl but no flock.
@@ -223,15 +309,25 @@ check_cpus() {
 	fi
 }
 
-# warn_modes names each of .env and the files in secrets/ that its group or others may read.
+# warn_modes names each of .env and the files in secrets/ that its group or others may read. In
+# shared mode the group may read .env: whoever runs compose on the parent file has to.
 warn_modes() {
-	local file
+	local file mode
 	for file in .env secrets/* secrets/.[!.]*; do
 		if [ ! -f "$file" ]; then
 			continue
 		fi
 		# ls prints the mode alike on GNU and BSD, which stat does not; -L reads a link's target.
-		case "$(ls -ldL "$file" 2>/dev/null)" in
+		mode=$(ls -ldL "$file" 2>/dev/null || true)
+		if [ -n "$shared" ] && [ "$file" = .env ]; then
+			case "$mode" in
+			???????r*)
+				echo "make up: warning: $file is readable by other users; chmod 640 $file" >&2
+				;;
+			esac
+			continue
+		fi
+		case "$mode" in
 		????r* | ???????r*)
 			echo "make up: warning: $file is readable by other users; chmod 600 $file" >&2
 			;;
@@ -732,7 +828,7 @@ switch_to() {
 		echo "make up: could not read the schema version; the running version was left in place" >&2
 		exit 1
 	fi
-	compose up -d --no-build --remove-orphans proxy >/dev/null
+	compose up -d --no-build ${orphans:+"$orphans"} proxy >/dev/null
 	# The service restart policy is no, so a color that exits is not started again.
 	compose up -d --no-build --no-deps --force-recreate "$new" >/dev/null
 	local id
@@ -769,7 +865,7 @@ fresh_blue() {
 	fi
 	# --remove-orphans drops the single cardout service of the old compose file, which
 	# would otherwise keep host port 8080 and stop the proxy from starting.
-	compose up -d --no-build --remove-orphans "${services[@]}"
+	compose up -d --no-build ${orphans:+"$orphans"} "${services[@]}"
 	if ! wait_url "$(ready_url)" "$ready_wait"; then
 		echo "make up: CardOut did not become ready" >&2
 		exit 1
@@ -974,6 +1070,7 @@ cmd_up() {
 	check_admins
 	ready_wait=$(ready_tries up) || exit 1
 	check_cpus
+	check_network "make up"
 	warn_modes
 	local version commit image
 	version=$(build_version)
@@ -1148,6 +1245,7 @@ cmd_rollback() {
 		echo "make rollback: the image $previous_image is gone; nothing was changed" >&2
 		exit 1
 	fi
+	check_network "make rollback"
 	stop_colors
 	if [ -n "$stop_failed" ]; then
 		echo "make rollback: could not stop CardOut; nothing was changed" >&2
@@ -1175,7 +1273,7 @@ cmd_rollback() {
 		exit 1
 	fi
 	drop_color cardout-green
-	compose up -d --no-build --remove-orphans proxy >/dev/null
+	compose up -d --no-build ${orphans:+"$orphans"} proxy >/dev/null
 	compose up -d --no-build --no-deps --force-recreate cardout-blue >/dev/null
 	if ! wait_exec cardout-blue 8080 /readyz '"status":"ready"' "$ready_wait" || ! wait_url "$(ready_url)" 60; then
 		cleanup_rollback=""
@@ -1200,7 +1298,15 @@ cmd_rollback() {
 	echo "CardOut is back on $previous_image at $(public_url)"
 }
 
+# cmd_down removes the whole project, or in shared mode CardOut's three containers alone: down
+# would take the other services and the network with it.
 cmd_down() {
+	if [ -n "$shared" ]; then
+		take_lock "make down"
+		dc stop proxy cardout-blue cardout-green
+		dc rm -f proxy cardout-blue cardout-green
+		return
+	fi
 	dc --profile green --profile pg down --remove-orphans
 }
 
@@ -1239,6 +1345,7 @@ cmd_import() {
 		exit 1
 		;;
 	esac
+	check_network "make import"
 	stop_colors
 	compose run --rm --no-deps --pull never -T cardout-blue import --file - --on-conflict="$mode" <"$file"
 }
@@ -1304,6 +1411,7 @@ cmd_backup() {
 	elif active=$(active_color); then
 		compose exec -T "$active" cardout backup --file - >"$tmp"
 	else
+		check_network "make backup"
 		compose run --rm --no-deps --pull never -T cardout-blue backup --file - >"$tmp"
 	fi
 	if ! publish "$tmp" "$file"; then
@@ -1516,6 +1624,7 @@ cmd_restore() {
 		return
 	fi
 	take_lock "make restore"
+	check_network "make restore"
 	stop_colors
 	if [ -n "$damaged" ]; then
 		if [ -n "$stop_failed" ]; then
@@ -1544,6 +1653,9 @@ down) cmd_down ;;
 rollback) cmd_rollback "${2:-}" ;;
 dc)
 	shift
+	case " $* " in
+	*" run "* | *" up "* | *" create "*) check_network "compose.sh dc" ;;
+	esac
 	dc "$@"
 	;;
 export) cmd_export "${2:-}" ;;

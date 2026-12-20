@@ -3,6 +3,7 @@ bin/
 dist/
 cardout.db*
 .env
+.env.image
 compose.override.yaml
 secrets/
 cardout-data/
