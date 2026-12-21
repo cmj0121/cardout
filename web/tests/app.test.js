@@ -1,0 +1,118 @@
+// Tests for app.js mount(): a new filter on the same workspace's board goes to
+// the board on screen, which redraws in place, while a repo or workspace
+// change, or a board that declines, still remounts. app.js runs against the
+// fake DOM with the board view swapped for a recorder.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { installDom } from "./support/fake-dom.js";
+import { settleAll } from "./support/helpers.js";
+
+const FAKE_BOARD = new URL("./support/fake-board.js", import.meta.url).href;
+
+// Only app.js's own import of the board view is swapped; other views keep the real one.
+registerHooks({
+  resolve(specifier, context, next) {
+    if (
+      specifier === "./js/views/board.js" &&
+      context.parentURL?.endsWith("/static/app.js")
+    )
+      return { url: FAKE_BOARD, shortCircuit: true };
+    return next(specifier, context);
+  },
+});
+
+const { doc } = installDom();
+const app = doc.createElement("div");
+app.id = "app";
+const dialog = doc.createElement("dialog");
+dialog.id = "dialog";
+doc.body.append(app, dialog);
+
+const hashListeners = [];
+const win = globalThis.window;
+win.addEventListener = (type, fn) =>
+  type === "hashchange" && hashListeners.push(fn);
+win.removeEventListener = () => {};
+// Node has its own navigator and localStorage, which only a defined property replaces.
+const define = (name, value) =>
+  Object.defineProperty(globalThis, name, { value, configurable: true });
+define("navigator", { languages: ["en"], language: "en" });
+define("localStorage", {
+  getItem: () => null,
+  setItem: () => {},
+  removeItem: () => {},
+});
+globalThis.location = {
+  hash: "#/board?repo=AAAAAAAA",
+  replace(hash) {
+    this.hash = hash;
+  },
+};
+globalThis.EventSource = class {
+  addEventListener() {}
+  close() {}
+};
+// With no repo the follower polls; its timer must not keep the test process alive.
+const every = globalThis.setInterval;
+globalThis.setInterval = (...args) => every(...args).unref();
+const json = (body) => ({
+  ok: true,
+  status: 200,
+  json: async () => body,
+  headers: { get: () => null },
+});
+globalThis.fetch = async (url) => {
+  if (url.endsWith("/session")) return json({ authEnabled: false });
+  if (url.endsWith("/version")) return json({ version: "1", commit: "c" });
+  return json([]);
+};
+
+const board = (await import("./support/fake-board.js")).default;
+await import("../static/app.js");
+
+// The browser's hashchange: the hash moves, then app.js renders it.
+async function navigate(hash) {
+  location.hash = hash;
+  for (const fn of hashListeners) fn();
+  await settleAll();
+}
+
+const view = () => app.children.find((c) => c.className === "view");
+
+test("a filter-only change goes to the board's update and keeps the view", async () => {
+  await settleAll();
+  assert.equal(board.renders.length, 1);
+  board.answer = true;
+  const before = view();
+  await navigate("#/board?repo=AAAAAAAA&type=story");
+  assert.equal(board.renders.length, 1);
+  assert.equal(board.stops, 0);
+  assert.equal(view(), before);
+  assert.equal(board.updates.length, 1);
+  assert.equal(board.updates[0].name, "board");
+  assert.equal(board.updates[0].query.get("type"), "story");
+});
+
+test("a board that does not handle the change in place is remounted", async () => {
+  board.answer = false;
+  const before = view();
+  await navigate("#/board?repo=BBBBBBBB");
+  assert.equal(board.renders.length, 2);
+  assert.equal(board.stops, 1);
+  assert.notEqual(view(), before);
+  assert.equal(
+    board.renders[1].query.get("repo"),
+    "BBBBBBBB",
+    "the new board is drawn for the new repo",
+  );
+});
+
+test("a workspace change remounts without asking the board", async () => {
+  board.answer = true;
+  const asked = board.updates.length;
+  await navigate("#/w/other-team/board?repo=BBBBBBBB");
+  assert.equal(board.updates.length, asked);
+  assert.equal(board.renders.length, 3);
+  assert.equal(board.renders[2].workspace, "other-team");
+});
