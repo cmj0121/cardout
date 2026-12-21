@@ -1,0 +1,12 @@
+# Starts cardout-upgrade.service when WUD's container has written a notice of a new release; one
+# that comes during a run starts the next. For CARDOUT_COMPOSE_FILE only. Set the path to the
+# checkout's.
+[Unit]
+Description=Watch for a notice of a new CardOut release
+Documentation=https://github.com/cmj0121/cardout
+
+[Path]
+PathExists=/opt/cardout/cardout-data/notice/version
+
+[Install]
+WantedBy=paths.target

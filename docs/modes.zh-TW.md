@@ -1055,7 +1055,8 @@ make restore FILE="$HOME/cardout-backup.dump"
 以下情況會拒絕：
 
 - `FILE` 已經存在；
-- 目錄可由 group 或其他人寫入。以 umask `002` 建立的 checkout 就是如此：請執行 `chmod go-w .`，或把 `FILE` 指定到其他目錄；
+- 目錄可由 group 或其他人寫入，或屬於其他使用者。以 umask `002` 建立的 checkout 就是前者：請執行 `chmod go-w .`，或把
+  `FILE` 指定到其他目錄；
 - `CARDOUT_DB_DSN` 位於其他 host，或在內附的 PostgreSQL 中使用 `cardout` 以外的資料庫名稱。
 
 `make backup`、`make up`、`make rollback`、`make restore` 與 `put-back`（見下文）彼此互斥。備份最多等待 15 分鐘；其他的會立刻
@@ -1124,8 +1125,8 @@ deploy/compose.sh dc --profile pg exec -T postgres dropdb -U cardout cardout_asi
 這些副本與資料在同一台 host 上，所以不能取代備份。使用其他地方的 PostgreSQL 時，只有在有顏色執行中時，`make up` 才會警告它不保存
 副本；CardOut 停止時，它會直接 migrate 資料庫，不給任何警告。
 
-`CARDOUT_SNAPSHOT_DIR` 預設為 `./cardout-data/snapshots`，由 `make up` 建立，只有你能存取。自行指定的目錄不得讓 group 或
-其他人寫入（`chmod 700`）。不論目錄在哪裡，其中的 dump 都會依檔名排除在映像建置之外。
+`CARDOUT_SNAPSHOT_DIR` 預設為 `./cardout-data/snapshots`，由 `make up` 建立，只有你能存取。自行指定的目錄必須屬於你，且不得讓
+group 或其他人寫入（`chmod 700`）。不論目錄在哪裡，其中的 dump 都會依檔名排除在映像建置之外。
 
 PostgreSQL 的 dump 依上文以 `make restore FILE=<dump>` 還原。SQLite 的 snapshot 要先從 volume 複製出來：
 
@@ -1860,7 +1861,7 @@ compose 無法只在設定時才加上 `--trusted-proxy`，因此伺服器在 se
 | -------------------------------- | -------------------------- | --------------------------------------------- |
 | `CARDOUT_HOST_BIND`              | `127.0.0.1`                | 發佈埠所在的 host 位址。                      |
 | `CARDOUT_HOST_PORT`              | `8080`                     | 發佈的埠。                                    |
-| `CARDOUT_PROXY_TRUSTED`          | 無                         | Caddy 前方 proxy 的位址範圍，以空白分隔。     |
+| `CARDOUT_PROXY_TRUSTED`          | 無；共用時為 gateway       | Caddy 前方 proxy 的位址範圍，以空白分隔。     |
 | `CARDOUT_MEM_LIMIT`              | `1g`                       | 一個顏色的記憶體。                            |
 | `CARDOUT_CPUS`                   | `2`                        | 一個顏色的 CPU。                              |
 | `CARDOUT_PIDS_LIMIT`             | `512`                      | 一個顏色的行程數，包括它的 `git` 行程。       |
@@ -1870,6 +1871,11 @@ compose 無法只在設定時才加上 `--trusted-proxy`，因此伺服器在 se
 | `CARDOUT_SNAPSHOT_DIR`           | `./cardout-data/snapshots` | `make up` 在升級前 dump PostgreSQL 的位置。   |
 | `CARDOUT_SNAPSHOT_KEEP`          | `5`                        | 保留幾份這類副本，SQLite 也適用。             |
 | `CARDOUT_STATE_DIR`              | `./cardout-data/deploy`    | `make rollback` 所用紀錄的位置。              |
+| `CARDOUT_COMPOSE_FILE`           | 無                         | [共用 project][shared] 的上層檔案。           |
+| `CARDOUT_SUBNET`                 | `172.31.250.0/28`          | CardOut 在那裡的網路的 subnet。               |
+| `CARDOUT_GATEWAY`                | `172.31.250.1`             | 該網路的 gateway。                            |
+| `CARDOUT_PROXY_ADDRESS`          | `172.31.250.2`             | `proxy` 在該網路中的固定位址。                |
+| `CARDOUT_IP_RANGE`               | `172.31.250.8/29`          | 該網路其他位址的來源範圍。                    |
 | `CARDOUT_BACKUP_DIR`             | 無，備份工作必填           | [每晚備份][nightly]寫入的位置。               |
 | `CARDOUT_BACKUP_KEEP`            | `14`                       | 保留幾份每晚備份。                            |
 | `POSTGRES_PASSWORD`              | 無                         | 管理者 `cardout` 的密碼。                     |
@@ -1877,6 +1883,7 @@ compose 無法只在設定時才加上 `--trusted-proxy`，因此伺服器在 se
 | `CARDOUT_ALLOW_WEAK_PG_PASSWORD` | 關閉                       | `1` 允許 `POSTGRES_PASSWORD` 為 `change-me`。 |
 
 [nightly]: ../deploy/README.zh-TW.md#compose-部署的每晚備份
+[shared]: #共用的-compose-project
 
 `make up` 切換時兩個顏色同時執行，所以 host 需要單一顏色上限的兩倍。Proxy 的上限與 `postgres` 的行程數是固定的。預設值只是
 起始值：請在你自己的負載下觀察 `docker stats`。Migration 超過一分鐘時請調高 `CARDOUT_READY_WAIT`，否則 `make up` 會把新版本
@@ -1988,14 +1995,247 @@ make rollback CONFIRM=cardout:<commit>
 它只能退回一個版本：之後就沒有先前的版本，直到下一次 `make up`。Checkout 維持原樣，所以請一併 checkout 較舊的 commit，
 否則下一次 `make up` 會再次建置並安裝較新的版本。
 
-沒有紀錄、紀錄中沒有先前的版本、映像檔已不存在（例如執行過 `docker image prune -a`），或其他人可以寫入 state 目錄時，它會
-拒絕且不做任何變更；最後一種情況請先 `chmod 700` 並檢查紀錄。`make up` 不會在這樣的目錄中寫入紀錄，並會以警告說明。
+沒有紀錄、紀錄中沒有先前的版本、映像檔已不存在（例如執行過 `docker image prune -a`），或其他人可以寫入 state 目錄、或該目錄
+屬於其他使用者時，它會拒絕且不做任何變更；最後一種情況請先以 `chown` 把它改為屬於你、再 `chmod 700`，並檢查紀錄。`make up` 不會在這樣的目錄中寫入紀錄，並會以警告說明。
 
 **Down migration 失敗時**，CardOut 維持停止。輸出會指出 `make up` 在升級前留下的最新副本，以及還原它的指令：SQLite 為對
 volume 中的 snapshot 執行 `cardout restore`；內附的 PostgreSQL 為把資料庫改名保留的指令，再執行
 `make restore FILE=<dump>`（見[使用 Compose](#使用-compose)）。其他地方的 PostgreSQL 沒有這樣的副本：請以 `pg_restore`
 還原你自己的備份。該副本之後寫入的資料列會遺失。接著再執行一次相同的 `make rollback CONFIRM=…`，它會發現資料表版本已是較舊的
 那一個，並啟動先前的映像檔。被中斷的執行也以同樣方式完成。
+
+### 共用的 compose project
+
+Host 上已有一個 compose project 在執行其他服務時，CardOut 可以加入那個 project，而不自成一個：上層 compose 檔以 include
+納入 `deploy/compose.yaml`，並在其上疊加 [`deploy/compose.shared.yaml`](../deploy/compose.shared.yaml)，CardOut 的 `.env`
+則以 `CARDOUT_COMPOSE_FILE` 指向上層檔案。在這個共用模式下，`make up` 執行發行的映像檔
+`ghcr.io/cmj0121/cardout:<version>`，絕不建置 checkout；WUD 看到新的發行版時，host 也能自行安裝（見
+[自動升級](../deploy/README.zh-TW.md#共用-compose-project-的自動升級)）。`CARDOUT_COMPOSE_FILE` 未設定或為空時一切不變：
+CardOut 如上自成一個 project。
+
+範例使用 checkout `/opt/cardout`、上層檔案 `/srv/docker-compose/all-in-one.yml` 與公開 URL
+`https://cards.example.com`；請換成你自己的。
+
+#### 納入 CardOut
+
+1. 把 checkout 交給 root，因為[升級的 unit](../deploy/README.zh-TW.md#共用-compose-project-的自動升級)以 root 執行其中的
+   script；並讓 group `docker` 可以讀取 `.env`，讓其成員仍能對上層檔案執行 `docker compose`：
+
+   ```sh
+   sudo chown -R root:root /opt/cardout
+   sudo chmod -R go-w /opt/cardout
+   sudo chown root:docker /opt/cardout/.env
+   sudo chmod 640 /opt/cardout/.env
+   ```
+
+   共用模式下，`make up` 預期 group 會讀取 `.env`，只在其他人也能讀取時才警告（`chmod 640 .env`）。
+
+2. 在 `/opt/cardout/.env` 加入共用模式的設定，與 [service 模式](#compose)的設定以及通知用的
+   `CARDOUT_ALERT_SLACK_WEBHOOK` 並列：
+
+   ```sh
+   CARDOUT_COMPOSE_FILE=/srv/docker-compose/all-in-one.yml
+   CARDOUT_MODE=service
+   CARDOUT_DB_DRIVER=sqlite
+   CARDOUT_PUBLIC_URL=https://cards.example.com
+   CARDOUT_HOST_BIND=127.0.0.1
+   CARDOUT_HOST_PORT=8090
+   CARDOUT_SUBNET=172.31.250.0/28
+   CARDOUT_GATEWAY=172.31.250.1
+   ```
+
+   `CARDOUT_HOST_PORT` 請選 host 上沒有其他服務占用的埠，subnet 則選 host 的路由都不涵蓋的範圍（`ip route`）；見
+   [網路](#網路)。
+
+3. 只在沒有 `.env.image` 時建立一次空的 `.env.image`。Include 會讀取它，它不存在時，對上層檔案的每個指令都會失敗。
+   之後由 `make up` 寫入；不要手動編輯。
+
+   ```sh
+   cd /opt/cardout
+   [ -e .env.image ] || sudo install -m 0644 /dev/null .env.image
+   ```
+
+4. 把 CardOut 加入上層檔案。後面的 env file 優先，所以 `.env.image` 放在 `.env` 之後：
+
+   ```yaml
+   include:
+     - path:
+         - /opt/cardout/deploy/compose.yaml
+         - /opt/cardout/deploy/compose.shared.yaml
+       project_directory: /opt/cardout
+       env_file:
+         - /opt/cardout/.env
+         - /opt/cardout/.env.image
+   ```
+
+5. 安裝一個發行版，並查看正在執行的服務：
+
+   ```sh
+   cd /opt/cardout
+   sudo make up RELEASE=0.1.0
+   sudo deploy/compose.sh dc ps
+   ```
+
+   第一次安裝失敗時沒有需要復原的東西：排除原因後再執行一次。
+
+共用模式對上層 project 的要求：
+
+- **絕對路徑。** `CARDOUT_COMPOSE_FILE` 必須是一個存在的檔案的絕對路徑，且位於 checkout 以外的目錄。否則每個指令都會拒絕，
+  不做任何變更。
+- **上層旁不放 `CARDOUT_*`。** Compose 讓上層檔案旁的 `.env` 優先於 include 的 env file，而 `compose.sh` 只讀
+  `/opt/cardout/.env`。那個 `.env` 設定任何 `CARDOUT_*` key 時，每個指令都會拒絕並指出該 key：請把它移到
+  `/opt/cardout/.env`。
+- **只支援 SQLite。** `CARDOUT_DB_DRIVER` 必須是 `sqlite` 或未設定；共用模式不支援 PostgreSQL。
+- **保留的名稱。** Service `proxy`、`postgres`、`cardout-blue`、`cardout-green` 與網路 `cardout` 會成為上層 project 的，
+  所以上層檔案與它的其他 include 不得定義它們。
+- **Profile `cardout`。** `proxy` 與兩個顏色都屬於它，所以對上層檔案單純執行 `docker compose up -d`，既不會啟動第二個寫入者，
+  也不會在沒有 `Caddyfile` checksum 的情況下重建 proxy。請以 `make` 與 `deploy/compose.sh dc <args>` 操作 CardOut；後者就是
+  在上層檔案的目錄執行 `docker compose -f <parent> --profile cardout <args>`，與在那裡手動輸入的指令屬於同一個 project。
+- **其他服務保留。** 共用模式絕不移除 orphan。`make down` 只停止並移除 `proxy`、`cardout-blue` 與 `cardout-green`；
+  volume、網路與其他每個服務都保留。
+- **沒有 override。** 不會納入 checkout 的 `compose.override.yaml`，所以無法掛載 GitHub App 金鑰。
+
+#### 以發行版取代建置
+
+| 指令                              | 在共用模式下的作用                                               |
+| --------------------------------- | ---------------------------------------------------------------- |
+| `make up RELEASE=X.Y.Z`           | 拉取 `ghcr.io/cmj0121/cardout:X.Y.Z` 並切換過去。                |
+| `make up`                         | 再次套用已儲存的映像檔，例如編輯 `.env` 之後；只在缺少時才拉取。 |
+| `make rollback CONFIRM=<image>`   | 退回先前的發行版，並擋下（hold）它離開的那一版。                 |
+| `deploy/compose.sh upgrade X.Y.Z` | 升級工作執行的切換，限於下述範圍。                               |
+| `deploy/compose.sh recover`       | 完成或復原被中斷的切換（見下文）。                               |
+
+`make up RELEASE=X.Y.Z` 在動到任何執行中的東西之前先拉取，所以拉取失敗不會改變任何東西；拉取也在取得 lock 之前，所以
+緩慢的 registry 不會擋住備份；接著如上文的 `make up` 切換顏色，
+新版本沒有變成 ready 時自行 rollback。新色開始服務後，它把映像檔存進 `.env.image`（`CARDOUT_IMAGE`，以及
+`CARDOUT_WUD_TAGS`，WUD 要找的 tag），因此之後單純的 compose 指令與重新開機都會維持這個版本。不要在 `.env` 設定這兩者：
+`compose.sh` 會自己設定。還沒有安裝任何版本時，不帶 `RELEASE` 的 `make up` 會拒絕並提示 `RELEASE=`；比已安裝版本舊的
+`RELEASE` 也會被拒絕，並指向 `make rollback`。在共用模式之外，`make up` 建置 checkout，並拒絕 `RELEASE`。
+
+Host 保留目前與先前的發行版映像檔，移除更舊的。`make rollback` 如[上文](#以-make-rollback-退回)運作，
+`CONFIRM=ghcr.io/cmj0121/cardout:<先前的版本>`，並直接執行該映像檔，不會把它重新標為 `cardout:local`。
+
+`deploy/compose.sh upgrade X.Y.Z` 是給工作用的 `make up RELEASE=X.Y.Z`：取得 lock 後，版本不比已安裝的新、不在下述範圍內，
+或已被擋下時，它先以 3 結束，不做任何變更。它絕不從無到有啟動 CardOut：沒有任何顏色在執行時以 1 結束。它可自行升級的範圍：
+
+- 主版號為 0 時，只限目前 minor 的 patch（`0.1.0` 到 `0.1.4`，不到 `0.2.0`）；
+- 從 1.0 起，目前主版號的 patch 與 minor（`1.2.0` 到 `1.3.1`，不到 `2.0.0`）。
+
+其他的都交給操作者，以 `make up RELEASE=X.Y.Z` 進行。`CARDOUT_WUD_TAGS` 跟著已安裝的版本（0.1 時為 `^0\.1\.\d+$`，
+1.0 起為 `^1\.\d+\.\d+$`），因此手動升級到新的 minor 之後，WUD 會提供那個 minor 的 patch。
+
+**被擋下**的版本列在 `CARDOUT_STATE_DIR` 的 `held` 檔案中，`upgrade` 會略過它：沒有變成 ready 的發行版，以及
+`make rollback` 離開的那一版。對它執行 `make up RELEASE=` 會再試一次，成功時把它移出清單。
+
+共用模式下，`make up`、`upgrade`、`recover` 與 `make rollback` 的結束狀態：
+
+| 狀態 | 意義                                                                                         |
+| ---- | -------------------------------------------------------------------------------------------- |
+| 0    | CardOut 提供想要的版本。                                                                     |
+| 3    | 只限 `upgrade`：沒有要做的事（不比較新、超出範圍，或被擋下）。                               |
+| 5    | 新版本沒有變成 ready；先前的版本再次提供服務；新版本被擋下。                                 |
+| 6    | Rollback 失敗，沒有任何版本在服務；journal 保留（見下文）。                                  |
+| 75   | 另一個指令持有 lock；沒有任何變更。                                                          |
+| 其他 | 沒有升級；執行中的版本沒被動過，或再次提供服務（拉取、磁碟、snapshot、schema、設定、signal， |
+|      | 或 proxy 沒有回應）。                                                                        |
+
+共用模式下，每個會取得 lock 的指令在 lock 被別人持有時都以 75 結束，`make backup` 也是。
+
+#### 網路
+
+CardOut 有自己的網路 `<project>_cardout`，subnet 為 `CARDOUT_SUBNET`（預設 `172.31.250.0/28`），gateway 為
+`CARDOUT_GATEWAY`（預設 `172.31.250.1`）。Host 上的 proxy 從這個 gateway 連到 Caddy，所以共用模式下
+`CARDOUT_PROXY_TRUSTED` 預設只有該 gateway（`/32`）。Caddy 本身有固定位址 `CARDOUT_PROXY_ADDRESS`（預設 `172.31.250.2`），
+`CARDOUT_TRUSTED_PROXY` 預設只有這個位址（`/32`）：host 上的程序從 gateway 連到顏色，CardOut 不採信它的 header。只在要覆寫時
+才設定。Docker 不會保留固定位址，所以顏色與其他容器只從 `CARDOUT_IP_RANGE`（預設 `172.31.250.8/29`）取得位址，不論啟動順序
+為何，都拿不到 proxy 的位址。`CARDOUT_PROXY_ADDRESS` 必須是該 subnet 中第一個、最後一個與 gateway 以外的位址；
+`CARDOUT_IP_RANGE` 必須是該 subnet 內、不含 gateway 也不含 proxy 位址的範圍。換用其他 subnet 時，兩者也要一併設定。
+除非上層檔案設定了 `name:`，project 以上層檔案所在目錄命名：`/srv/docker-compose` 的網路是 `docker-compose_cardout`，
+`deploy/compose.sh dc config` 會印出名稱。
+
+Subnet、gateway 或範圍不再相符的網路會被 Compose 取代，讓正在服務的顏色斷線。因此設定與網路不一致時，`make up`、
+`make rollback`、`make import`、`make restore`、沒有顏色在執行時的備份、`deploy/compose.sh recover` 與
+`deploy/compose.sh dc run|up|create` 都會拒絕，不做任何變更；設定彼此不相容時也會拒絕。舊版 CardOut 建立的網路沒有範圍，
+因此在重建之前都會被拒絕。要套用新的 subnet、gateway、範圍或 proxy 位址，或讓舊網路取得範圍，請讓 CardOut 短暫停機：
+
+```sh
+cd /opt/cardout
+sudo make down
+docker network rm docker-compose_cardout   # <project>_cardout
+sudo make up
+```
+
+#### 在 nginx 後方
+
+Host 上的 nginx 已在為其他網站終止 TLS 時，讓它把流量轉給 `127.0.0.1:8090` 上的 Caddy（即上面的 `CARDOUT_HOST_BIND` 與
+`CARDOUT_HOST_PORT`）。它必須傳遞 `Host`、送出 `X-Forwarded-Proto: https`、使用 HTTP/1.1，並讓 event stream 持續流動：
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name cards.example.com;
+    ssl_certificate     /etc/letsencrypt/live/cards.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/cards.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+若還沒有其他 server 這樣做，請把 port 80 轉址到它。不要加上拒絕沒有 `User-Agent` 請求的規則：API 與 webhook 的用戶端可能
+不送。nginx 從網路的 gateway 連入，Caddy 預設信任它，所以 Caddy 會把 `X-Forwarded-Proto: https` 與 client 位址傳下去，而
+信任 Caddy 位址的 CardOut 會採信。Caddy 分不出 nginx 與 host 上的其他程序，它們都從同一個 gateway `/32` 連入：任何本機程序
+都能經由發布的 port 送出 `X-Forwarded-For` 與 `X-Forwarded-Proto`，決定 rate limit 與稽核日誌記下的 client 位址。請讓 port
+留在 `127.0.0.1`，並且不要在 host 上執行不受信任的程式。請確認 CardOut 日誌中的位址是真正的 client（`sudo deploy/compose.sh dc logs cardout-blue`，
+或 `cardout-green`），以及 `curl -sI https://cards.example.com/` 顯示 `Strict-Transport-Security`。
+
+#### 中斷的切換
+
+共用模式下，切換會留下一份 journal，即 `CARDOUT_STATE_DIR` 中的 `switch` 檔案：從建立新色之前，或 `make rollback` 停止任何
+東西之前，一直到切換完成或復原為止。被強制終止、重新開機或斷電時，它可能留下來，而且沒有任何版本在服務，因為 Docker
+兩個顏色都不會再啟動。這時：
+
+```sh
+cd /opt/cardout
+sudo deploy/compose.sh recover
+```
+
+新色變成 ready 時它完成切換；否則先前那一色 ready 時保留它，或移除新色、以新映像檔把 schema 降回，再啟動先前的版本。
+沒有 journal 時它什麼都不做。`make up`、`make rollback` 與 `upgrade` 會自行先 recover，有 journal 時 `make import`、
+`make restore` 與 `make backup` 會拒絕，`cardout-recover.service` 則在開機時執行它。`make down` 會保留 journal，並警告下一次 recover
+（包括開機時那一次）會再次啟動 CardOut。
+
+復原失敗時，指令以 6 結束、把 journal 標為 `stuck=1`，並印出該怎麼做：看錯誤訊息、排除原因（拉取、磁碟、Docker），再執行
+一次 `sudo deploy/compose.sh recover`。升級工作會把 stuck 的 journal 留給你，並發出通知。先前的版本永遠無法再變成 ready 時，
+例如它的映像檔已從 host 與 registry 消失，recover 就無法完成。只有在這種情況下，並且在 CardOut 已提供你要的版本，或你要
+安裝一個 schema 與資料庫相符的版本時，才手動移除 journal：
+
+```sh
+sudo cat /opt/cardout/cardout-data/deploy/switch      # 這次切換取代了什麼
+sudo rm /opt/cardout/cardout-data/deploy/switch
+sudo make up RELEASE=X.Y.Z
+```
+
+沒有 journal 之後，就再也沒有東西會復原那次切換，它的 schema migration 也會留著。使用 SQLite 時，切換前的 snapshot 可以
+帶回較舊的 schema（見[`make up` 失敗時](#make-up-失敗時)）。
+
+#### 會略過防護的指令
+
+`make` 與 `deploy/compose.sh` 在改變任何東西之前會取得 lock、保留 journal 並檢查網路。以下指令這些都不做：
+
+- **手動輸入的 `docker compose -f <parent> --profile cardout run` 或 `up`**：subnet 改過時，它會取代網路、讓正在服務的
+  顏色斷線，而 `up` 可能同時啟動兩個顏色，或在沒有 `Caddyfile` checksum 的情況下重建 proxy。請使用 `make up` 或
+  `deploy/compose.sh dc run|up`。
+- **不帶 service 名稱的 `deploy/compose.sh dc down`、`stop` 或 `rm`**：`dc` 會把它們交給 compose，作用於整個上層 project，
+  所以 `down` 會移除其中每個服務與它的網路，`stop` 與 `rm` 也會動到每個服務。請使用 `make down`，或指名 `proxy`、
+  `cardout-blue` 與 `cardout-green`。
 
 ## CI 與發行
 

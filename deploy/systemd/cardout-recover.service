@@ -1,0 +1,33 @@
+# At boot, finishes or undoes a switch of versions that a reboot or a power cut stopped part-way:
+# Docker starts neither version again then. It does nothing when there is none. Only for a
+# deployment with CARDOUT_COMPOSE_FILE in its .env: without it the job fails and says so. Set
+# WorkingDirectory as in cardout-upgrade.service, whose notes on the checkout's owner apply.
+[Unit]
+Description=Finish or undo a CardOut upgrade that was cut short
+Documentation=https://github.com/cmj0121/cardout
+# Not Requires=: without Docker the job must still run, to wait for it and then alert by itself.
+Wants=docker.service network-online.target
+After=docker.service network-online.target
+Before=cardout-upgrade.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/cardout
+ExecStart=/bin/bash deploy/upgrade.sh recover
+# Alerts on a failure the script could not report itself. Not OnFailure=: systemd tells
+# cardout-upgrade-alert.service no exit status once two units name it, and it would alert twice.
+ExecStopPost=/bin/bash deploy/upgrade.sh alert
+KillMode=mixed
+TimeoutStartSec=1h
+TimeoutStopSec=10min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+RestrictRealtime=yes
+
+[Install]
+WantedBy=multi-user.target

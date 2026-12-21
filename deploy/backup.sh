@@ -15,35 +15,9 @@ cd "$(cd "$(dirname "$0")" && pwd)/.."
 # status by systemd, then posts no second one.
 alerted=79
 
-# alert posts why the backup failed, $1, to the Slack webhook in up to 3 attempts, and fails when
-# none was posted. $1 goes into JSON as it is, so it is always fixed text. The URL is a
-# credential: curl reads it from its input, so it is in no argument list, and nothing here
-# prints it.
+# alert posts why the backup failed, $1, which is always fixed text.
 alert() {
-	local url try text
-	text="CardOut backup failed on $(uname -n | tr -cd 'A-Za-z0-9._-'): $1"
-	url=$(compose_value CARDOUT_ALERT_SLACK_WEBHOOK)
-	case "$url" in
-	"") return 1 ;;
-	*[[:space:]\"\\]*) url="" ;;
-	https://*) ;;
-	*) url="" ;;
-	esac
-	if [ -z "$url" ]; then
-		echo "backup: CARDOUT_ALERT_SLACK_WEBHOOK is not an https:// URL, so no alert was sent" >&2
-		return 1
-	fi
-	for try in 1 2 3; do
-		if printf 'url = "%s"\n' "$url" | curl -fs -g --max-time 10 -o /dev/null --config - \
-			-H "Content-Type: application/json" --data "{\"text\":\"$text\"}"; then
-			return 0
-		fi
-		if [ "$try" -lt 3 ]; then
-			sleep 5
-		fi
-	done
-	echo "backup: could not post the alert to Slack" >&2
-	return 1
+	slack_alert backup "CardOut backup failed" "$1"
 }
 
 case "${1:-}" in
@@ -84,11 +58,6 @@ fail() {
 	exit 1
 }
 
-# device prints the filesystem the path $1 is on, or nothing when it cannot be read.
-device() {
-	df -P -- "$1" 2>/dev/null | awk 'NR == 2 { print $1 }' || true
-}
-
 # warn_same_disk says when the backups share a filesystem with Docker's data: losing that disk
 # would lose both. Docker Desktop keeps its data in a VM, where the path means nothing here.
 warn_same_disk() {
@@ -113,7 +82,9 @@ fi
 if [ ! -f "$dir/.cardout-backup" ]; then
 	fail "CARDOUT_BACKUP_DIR holds no file .cardout-backup; mount the share, or if this is the right directory create the file once with touch"
 fi
-if ! dir_private "$dir"; then
+if [ ! -O "$dir" ]; then
+	fail "CARDOUT_BACKUP_DIR belongs to another user; chown it to the user the job runs as and chmod 700 it"
+elif ! dir_private "$dir"; then
 	fail "CARDOUT_BACKUP_DIR is writable by other users; chmod 700 it"
 fi
 keep=$(env_file_value CARDOUT_BACKUP_KEEP)

@@ -50,9 +50,10 @@ card 都存放在 `./cardout.db`；`migrate down-to` 也在該節說明。
 | `deploy`   | Docker、compose 與 service 檔 | `up`、`down`、`export`、`import`、`backup`、`restore` |
 
 `make run` 不需建置即可執行 `cardout serve`；`make test` 會執行 pre-commit，再於每一層執行 `gofmt`、`go vet` 與
-`make cover`（Go 測試與網頁介面測試，需 Node 22.8 以上），並在 `deploy` 執行 `deploy/compose.sh` 的測試；
-`make -C web test` 只跑單一層。`make test-pg` 會另外以 `CARDOUT_TEST_PG_DSN` 指定的 PostgreSQL 資料庫執行 Go 測試；
-`make clean` 會移除 `bin/` 與每一層的 `coverage.out`。
+`make cover`（Go 測試與網頁介面測試，需 Node 22.8 以上），並在 `deploy` 執行
+`deploy/compose.sh`、`deploy/backup.sh` 與 `deploy/upgrade.sh` 的測試；`make -C web test` 只跑單一層。
+`make test-pg` 會另外以 `CARDOUT_TEST_PG_DSN` 指定的 PostgreSQL 資料庫執行 Go 測試；`make clean` 會移除 `bin/` 與每一層的
+`coverage.out`。
 `make stress` 會把 `cardout` 建置到暫存目錄、以 SQLite 啟動，再由 `tests/stress` 從外部做壓力測試，寫出
 `bin/stress/report.json` 與 `bin/stress/summary.md`；任一場景超過門檻就以非零值結束。場景有 `card_wait`（waiter 上限）、
 `sse_fanout`（repo 與 member 的事件串流上限，以及 card 變更送到串流的速度與完整度）、`concurrent_writes`（多個 agent 經 MCP 搶同一批 card，每張最後都須是一致的狀態）
@@ -78,6 +79,8 @@ push 與 pull request 時以 job `e2e` 執行它，每個資料庫各一次，�
 `make down` 停止並移除容器，資料 volume 保留。`make rollback` 回到上一次 `make up` 之前的版本，`make backup` 與
 `make restore` 複製整個資料庫。`make export FILE=board.json` 與 `make import FILE=board.json`
 複製整面 board。`ON_CONFLICT=replace` 會取代 server 上已存在的 repository。見 [Docker](modes.zh-TW.md#docker)。
+設定 `CARDOUT_COMPOSE_FILE` 時，CardOut 在另一個 compose project 中執行，`make up RELEASE=X.Y.Z` 會拉取該發行版，
+而不建置 checkout；見[共用的 compose project](modes.zh-TW.md#共用的-compose-project)。
 
 `cardout serve` 在開啟資料庫之前先取得 leader lock，因此不會有兩個行程寫入同一個檔案。SQLite 以 `flock` 鎖住
 `<dsn>.leader.lock`。PostgreSQL 在自己的連線上持有 `pg_advisory_lock`。在拿到 lock 之前，主要的 `--listen` port

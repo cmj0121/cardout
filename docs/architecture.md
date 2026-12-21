@@ -159,7 +159,7 @@ that never made another, so a single-owner server works as it always did. In
 | `tests/e2e`                     | End-to-end tests (build tag `e2e`): a real `serve` in headless Chrome, over MCP.  |
 | `tests/kit`                     | Test harness: runs a real `serve`, and a fake GitHub on a local bare repo.        |
 | `tests/stress`                  | The load tester behind `make stress`.                                             |
-| `deploy`                        | Dockerfiles, `compose.yaml`, the `make up` script; Caddy, systemd, launchd files. |
+| `deploy`                        | Dockerfiles, compose files, `make up` and `upgrade.sh`; Caddy, systemd, launchd.  |
 
 Every top-level directory is a layer of the build with a `Makefile` of its own; see
 [Make targets](build.md#make-targets).

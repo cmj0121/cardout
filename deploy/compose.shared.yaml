@@ -1,0 +1,53 @@
+# CardOut inside another compose project: the parent file includes compose.yaml with this file
+# over it, and .env names the parent in CARDOUT_COMPOSE_FILE for compose.sh.
+#
+#   include:
+#     - path: [/opt/cardout/deploy/compose.yaml, /opt/cardout/deploy/compose.shared.yaml]
+#       project_directory: /opt/cardout
+#       env_file: [/opt/cardout/.env, /opt/cardout/.env.image]
+#
+# The profile keeps a plain up -d of the parent off CardOut: it would start a second writer, or
+# recreate the proxy without its Caddyfile checksum. No variable here is required: an error
+# would fail every command on the parent file.
+x-color: &color
+  image: ${CARDOUT_IMAGE:-cardout:local}
+  profiles: [cardout]
+  networks: [cardout]
+  # Only the proxy's own address: a process on the host reaches a color from the gateway.
+  environment:
+    CARDOUT_TRUSTED_PROXY: ${CARDOUT_TRUSTED_PROXY:-${CARDOUT_PROXY_ADDRESS:-172.31.250.2}/32}
+  # WUD only runs its command trigger, never the one that recreates containers. Unset, the
+  # pattern matches no tag.
+  labels:
+    wud.watch: "true"
+    wud.trigger.include: command.cardout
+    wud.tag.include: ${CARDOUT_WUD_TAGS:-^$$}
+
+services:
+  proxy:
+    profiles: [cardout]
+    networks:
+      cardout:
+        ipv4_address: ${CARDOUT_PROXY_ADDRESS:-172.31.250.2}
+    environment:
+      CARDOUT_PROXY_TRUSTED: ${CARDOUT_PROXY_TRUSTED:-${CARDOUT_GATEWAY:-172.31.250.1}/32}
+
+  # On each color, as a !reset in the anchor has no effect.
+  cardout-blue:
+    <<: *color
+    build: !reset null
+
+  cardout-green:
+    <<: *color
+    build: !reset null
+
+# A fixed gateway: a proxy on the host arrives from it, so it is the one peer Caddy trusts.
+# Dynamic addresses come from ip_range alone: a fixed address is not reserved, and a color
+# started while the proxy is not would otherwise take it.
+networks:
+  cardout:
+    ipam:
+      config:
+        - subnet: ${CARDOUT_SUBNET:-172.31.250.0/28}
+          gateway: ${CARDOUT_GATEWAY:-172.31.250.1}
+          ip_range: ${CARDOUT_IP_RANGE:-172.31.250.8/29}

@@ -1,6 +1,7 @@
 #!/bin/bash
 # make up / make down / make rollback / make export / make import / make backup / make restore,
-# and put-back, which undoes the commands make restore prints to set a database aside.
+# put-back, which undoes the commands make restore prints to set a database aside, and, for a
+# project others share, upgrade and recover, which deploy/upgrade.sh runs.
 # The idle color does not listen on 8080 until it holds the leader lock.
 # A failed new color is removed, the schema it migrated is rolled back, and the previous
 # color is started again.
@@ -9,11 +10,33 @@ set -euo pipefail
 cd "$(cd "$(dirname "$0")" && pwd)/.."
 . deploy/lib.sh
 
+# shared is the parent compose file that includes CardOut beside other services, from
+# CARDOUT_COMPOSE_FILE, or empty when CardOut is a project of its own. orphans is the flag that
+# removes what the compose files no longer define: never in a project others share.
+shared=$(env_file_value CARDOUT_COMPOSE_FILE)
+orphans=--remove-orphans
+# untouched is what shared mode says of a failure before any change: it may not know what runs.
+untouched=""
+if [ -n "$shared" ]; then
+	orphans=""
+	untouched="no color was touched"
+fi
+
 # dc is docker compose on deploy/compose.yaml with the repository root as its project
 # directory, so .env, the project name and the volumes are the root's; the root's
 # compose.override.yaml is added as compose itself would. `deploy/compose.sh dc ARGS...`
 # runs it for a command the targets above do not cover.
+# In shared mode it is docker compose on the parent file, from its directory, as typed there by
+# hand: the same project, where no service is taken for an orphan.
 dc() {
+	if [ -n "$shared" ]; then
+		(
+			cd "$(dirname "$shared")" || exit 1
+			COMPOSE_REMOVE_ORPHANS=0 COMPOSE_IGNORE_ORPHANS=1 \
+				docker compose -f "$shared" --profile cardout "$@"
+		)
+		return
+	fi
 	local files=(-f deploy/compose.yaml)
 	if [ -f compose.override.yaml ]; then
 		files+=(-f compose.override.yaml)
@@ -29,6 +52,144 @@ if ! command -v curl >/dev/null 2>&1; then
 	echo "make: curl is required" >&2
 	exit 1
 fi
+
+# refuse_settings ends any command in shared mode over the settings $1 names. on_exit then tells
+# whether a switch that was not finished left nothing serving.
+refuse_settings() {
+	echo "make: $1; nothing was changed" >&2
+	local journal
+	journal=$(state_file switch)
+	if [ -e "$journal" ] || [ -L "$journal" ]; then
+		unfinished=1
+	fi
+	exit 1
+}
+
+# check_shared stops every command in shared mode on a setting compose and this script would
+# read differently, or that shared mode does not support, before anything is changed.
+check_shared() {
+	local env keys
+	case "$shared" in
+	/*) ;;
+	*)
+		refuse_settings "CARDOUT_COMPOSE_FILE must be an absolute path"
+		;;
+	esac
+	if [ ! -f "$shared" ]; then
+		refuse_settings "CARDOUT_COMPOSE_FILE names $shared, which is not a file"
+	fi
+	# compose puts this .env over the one CardOut is included with, which is all this script reads.
+	env=$(dirname "$shared")/.env
+	if [ -f "$env" ]; then
+		if [ "$env" -ef .env ]; then
+			refuse_settings "$env is CardOut's own .env, so the parent file CARDOUT_COMPOSE_FILE names must be in another directory"
+		fi
+		# compose skips a byte order mark, so a key after one counts
+		keys=$(LC_ALL=C sed -nE -e $'1s/^\xef\xbb\xbf//' -e 's/^[[:space:]]*(export[[:space:]]+)?(CARDOUT_[A-Za-z0-9_]*)[[:space:]]*[=:].*/\2/p' "$env" |
+			sort -u | tr '\n' ' ')
+		if [ -n "$keys" ]; then
+			refuse_settings "$env sets ${keys% }, which would win over $PWD/.env; move it there"
+		fi
+	fi
+	if [ "$(db_driver)" != "sqlite" ]; then
+		refuse_settings "CARDOUT_COMPOSE_FILE supports SQLite only, so CARDOUT_DB_DRIVER must be sqlite or unset"
+	fi
+}
+
+# ipv4_number prints the dotted quad $1 as a number, and fails on anything else.
+ipv4_number() {
+	local part='(0|[1-9][0-9]{0,2})' re n=0 i
+	re="^$part\\.$part\\.$part\\.$part\$"
+	[[ $1 =~ $re ]] || return 1
+	for i in 1 2 3 4; do
+		((BASH_REMATCH[i] <= 255)) || return 1
+		n=$((n * 256 + BASH_REMATCH[i]))
+	done
+	printf '%s' "$n"
+}
+
+# ipv4_cidr sets cidr_net and cidr_mask from the IPv4 range $1, and fails on anything else, on
+# host bits that are set, and on a range of fewer than four addresses.
+ipv4_cidr() {
+	local bits=${1#*/}
+	[[ $1 == */* && $bits =~ ^(0|[1-9][0-9]?)$ ]] && ((bits <= 30)) || return 1
+	cidr_net=$(ipv4_number "${1%/*}") || return 1
+	cidr_mask=$(((0xffffffff << (32 - bits)) & 0xffffffff))
+	((cidr_net == (cidr_net & cidr_mask)))
+}
+
+# network_fits passes when, in the subnet $1 with the gateway $2, $3 is an address a container can
+# have other than the gateway, and $4 is a range of the subnet that holds neither: Docker gives
+# dynamic addresses from $4 alone, so no color can take the proxy's.
+network_fits() {
+	local cidr_net cidr_mask net mask gateway address
+	ipv4_cidr "$1" && gateway=$(ipv4_number "$2") && address=$(ipv4_number "$3") || return 1
+	net=$cidr_net mask=$cidr_mask
+	((
+		(address & mask) == net && address != net && address != (net | (~mask & 0xffffffff)) &&
+			address != gateway
+	)) || return 2
+	ipv4_cidr "$4" || return 3
+	((
+		cidr_mask >= mask && (cidr_net & mask) == net &&
+			(address & cidr_mask) != cidr_net && (gateway & cidr_mask) != cidr_net
+	)) || return 3
+}
+
+# check_network stops $1 in shared mode when the network settings do not fit together, or when
+# CardOut's network exists with another subnet, gateway or range than the settings name. compose
+# run and up would replace it: they detach the running containers, then fail on a service of the
+# parent that was never attached, and nothing serves. The defaults are those of
+# compose.shared.yaml.
+check_network() {
+	if [ -z "$shared" ]; then
+		return 0
+	fi
+	local project have subnet gateway address range rc=0
+	subnet=$(compose_value CARDOUT_SUBNET)
+	subnet=${subnet:-172.31.250.0/28}
+	gateway=$(compose_value CARDOUT_GATEWAY)
+	gateway=${gateway:-172.31.250.1}
+	address=$(compose_value CARDOUT_PROXY_ADDRESS)
+	address=${address:-172.31.250.2}
+	range=$(compose_value CARDOUT_IP_RANGE)
+	range=${range:-172.31.250.8/29}
+	network_fits "$subnet" "$gateway" "$address" "$range" || rc=$?
+	case $rc in
+	0) ;;
+	3)
+		echo "$1: CARDOUT_IP_RANGE $range must be a range of CARDOUT_SUBNET $subnet that holds neither CARDOUT_GATEWAY $gateway nor CARDOUT_PROXY_ADDRESS $address; nothing was changed" >&2
+		exit 1
+		;;
+	*)
+		echo "$1: CARDOUT_PROXY_ADDRESS $address must be an address of CARDOUT_SUBNET $subnet other than its first, its last and CARDOUT_GATEWAY $gateway; nothing was changed" >&2
+		exit 1
+		;;
+	esac
+	if ! project=$(dc config | sed -n 's/^name: //p') || [ -z "$project" ]; then
+		echo "$1: could not read $shared; nothing was changed" >&2
+		exit 1
+	fi
+	project=${project//\"/}
+	if ! have=$(docker network inspect "${project}_cardout" \
+		--format '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}} {{.IPRange}}{{end}}' 2>/dev/null); then
+		if have=$(docker network ls --filter "name=^${project}_cardout\$" --format '{{.Name}}') && [ -z "$have" ]; then
+			return 0
+		fi
+		echo "$1: could not read the network ${project}_cardout; nothing was changed" >&2
+		exit 1
+	fi
+	# Docker prints this for a network with no range
+	have=${have%invalid Prefix}
+	if [ "$have" = "$subnet $gateway $range" ]; then
+		return 0
+	fi
+	cat >&2 <<MSG
+$1: the network ${project}_cardout has the subnet, gateway and range ${have% }, not those of CARDOUT_SUBNET, CARDOUT_GATEWAY and CARDOUT_IP_RANGE; nothing was changed
+$1: to apply the settings, run make down, docker network rm ${project}_cardout, and make up
+MSG
+	exit 1
+}
 
 # try_lock takes the lock on descriptor 9, and fails with 1 when another process holds it and
 # with another status when it cannot lock here. macOS has perl but no flock.
@@ -53,15 +214,18 @@ take_lock() {
 		rc=0
 		try_lock || rc=$?
 		case "$rc" in
-		0) return 0 ;;
+		0) break ;;
 		1) ;;
 		*)
 			echo "$1: warning: could not lock $PWD, so a backup running at the same time is not noticed" >&2
-			return 0
+			break
 			;;
 		esac
 		if [ "$tries" -le 0 ]; then
 			echo "$1: a backup is running, or another make up, rollback or restore; nothing was changed, run this again once it is done" >&2
+			if [ -n "$shared" ]; then
+				quit 75
+			fi
 			exit 1
 		fi
 		if [ "$tries" -eq "${2:-0}" ]; then
@@ -70,6 +234,10 @@ take_lock() {
 		tries=$((tries - 1))
 		sleep 5
 	done
+	# the run that held the lock may have switched versions
+	if [ -n "$shared" ]; then
+		load_image
+	fi
 }
 
 host_port() {
@@ -223,15 +391,25 @@ check_cpus() {
 	fi
 }
 
-# warn_modes names each of .env and the files in secrets/ that its group or others may read.
+# warn_modes names each of .env and the files in secrets/ that its group or others may read. In
+# shared mode the group may read .env: whoever runs compose on the parent file has to.
 warn_modes() {
-	local file
+	local file mode
 	for file in .env secrets/* secrets/.[!.]*; do
 		if [ ! -f "$file" ]; then
 			continue
 		fi
 		# ls prints the mode alike on GNU and BSD, which stat does not; -L reads a link's target.
-		case "$(ls -ldL "$file" 2>/dev/null)" in
+		mode=$(ls -ldL "$file" 2>/dev/null || true)
+		if [ -n "$shared" ] && [ "$file" = .env ]; then
+			case "$mode" in
+			???????r*)
+				echo "make up: warning: $file is readable by other users; chmod 640 $file" >&2
+				;;
+			esac
+			continue
+		fi
+		case "$mode" in
 		????r* | ???????r*)
 			echo "make up: warning: $file is readable by other users; chmod 600 $file" >&2
 			;;
@@ -270,7 +448,8 @@ wait_tries() {
 # Work an interrupted or failed run must undo: a temp file to remove, a color to drop,
 # the schema version to migrate back to, a stopped container to start again and the color
 # it is, whose /readyz is then awaited; a PostgreSQL restore to report on; and the image a make rollback that has begun to
-# change things was going back to, so one cut short says how to finish.
+# change things was going back to, so one cut short says how to finish. In shared mode,
+# cleanup_journal says that the journal notes that work too, and goes once it is undone.
 cleanup_tmp=""
 cleanup_restore=""
 cleanup_drop=""
@@ -278,12 +457,113 @@ cleanup_schema=""
 cleanup_start=""
 cleanup_old=""
 cleanup_rollback=""
+cleanup_journal=""
+
+# unfinished is set while the journal notes a switch that is neither finished nor undone.
+unfinished=""
+
+# stuck is set when undoing or finishing that switch failed. on_exit marks the journal with it
+# when nothing serves in the end.
+stuck=""
+
+# bad_release is set when the new image itself failed /healthz or /readyz.
+bad_release=""
+
+# The exit statuses deploy/upgrade.sh tells apart are given by quit alone. releasing is set while
+# a command that switches versions runs in shared mode: any other failure of it, such as the
+# status of a docker command, becomes 1.
+verdict=""
+releasing=""
+quit() {
+	verdict=$1
+	exit "$1"
+}
+
+clear_cleanup() {
+	cleanup_drop=""
+	cleanup_schema=""
+	cleanup_start=""
+	cleanup_old=""
+	cleanup_journal=""
+}
+
+# undo_switch does the work the cleanup variables name, from dropping the new color to waiting
+# for the previous one. It fails with 2 when that does not start, and with 1 for the rest.
+undo_switch() {
+	local runs=1
+	if [ -n "$cleanup_drop" ]; then
+		if [ -n "$cleanup_old" ]; then
+			echo "make up: rollback: removing the new version ($cleanup_drop)" >&2
+		fi
+		drop_color "$cleanup_drop"
+	fi
+	if [ -n "$cleanup_journal" ]; then
+		if [ -n "$cleanup_drop" ]; then
+			runs=0
+			running_service "$cleanup_drop" || runs=$?
+		fi
+		# the new version may have had the color of the previous one
+		if [ -n "$cleanup_old" ] && { [ "$runs" -eq 1 ] || [ "$cleanup_old" != "$cleanup_drop" ]; } &&
+			color_ready "$cleanup_old"; then
+			echo "make up: rollback: the previous version ($cleanup_old) is still serving" >&2
+			keep_color "$cleanup_old" && [ "$runs" -eq 1 ]
+			return
+		fi
+		# migrating under a running server, or starting the previous one beside it, would not work
+		if [ "$runs" -ne 1 ]; then
+			echo "make up: rollback: could not stop the new version ($cleanup_drop)" >&2
+			rollback_manual "$cleanup_schema" "$cleanup_start"
+			return 1
+		fi
+		if [ "$journal_op" = up ] && [ -z "$cleanup_old" ]; then
+			# the saved version did not start, and nothing ran before it
+			compose stop -t 20 "$journal_new_color" >/dev/null 2>&1
+			return
+		fi
+	fi
+	if [ -n "$cleanup_schema" ] && ! rollback_schema "$cleanup_schema"; then
+		rollback_manual "$cleanup_schema" "$cleanup_start"
+		return 1
+	fi
+	if [ -n "$cleanup_old" ]; then
+		echo "make up: rollback: starting the previous version ($cleanup_old)" >&2
+	fi
+	if [ -n "$cleanup_journal" ] && [ -n "$cleanup_old" ]; then
+		if ! start_previous; then
+			echo "make up: rollback: could not start the previous version ($cleanup_old)" >&2
+			previous_manual "$cleanup_old"
+			return 1
+		fi
+	elif [ -n "$cleanup_start" ] && ! start_id "$cleanup_start"; then
+		echo "make: could not start the previous version again; run docker start $cleanup_start" >&2
+		return 2
+	fi
+	if [ -n "$cleanup_old" ]; then
+		if wait_exec "$cleanup_old" 8080 /readyz '"status":"ready"' "$(wait_tries 120)"; then
+			echo "make up: rollback: the previous version ($cleanup_old) is ready again" >&2
+			[ -z "$cleanup_journal" ] || keep_color "$cleanup_old"
+		else
+			echo "make up: rollback: the previous version ($cleanup_old) did not become ready; see Rollback in docs/modes.md" >&2
+			[ -z "$cleanup_journal" ] || previous_manual "$cleanup_old"
+			return 1
+		fi
+	fi
+}
 
 on_exit() {
-	local rc=$?
+	local rc=$? undone=0
 	trap - EXIT
 	trap '' INT TERM
-	if [ -n "$cleanup_rollback" ]; then
+	# a pull that a signal cut short
+	local job
+	for job in $(jobs -p); do
+		kill -KILL "$job" 2>/dev/null || true
+		wait "$job" 2>/dev/null || true
+	done
+	if [ -n "$releasing" ] && [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && [ "$rc" != "$verdict" ]; then
+		rc=1
+	fi
+	if [ -n "$cleanup_rollback" ] && [ -z "$shared" ]; then
 		echo "make rollback: stopped part-way; run make rollback CONFIRM=$cleanup_rollback again" >&2
 		if [ "$rc" -eq 0 ]; then
 			rc=1
@@ -295,37 +575,39 @@ on_exit() {
 	if [ -n "$cleanup_restore" ]; then
 		echo "make restore: interrupted; it is one transaction, so the database is either still empty or fully restored: run it again, and it refuses a database that is restored" >&2
 	fi
-	if [ -n "$cleanup_drop" ]; then
-		if [ -n "$cleanup_old" ]; then
-			echo "make up: rollback: removing the new version ($cleanup_drop)" >&2
+	if [ -n "$cleanup_journal" ]; then
+		# past the point of no return a rollback is for recover to finish
+		if [ -z "$cleanup_rollback" ] && undo_journal && [ -n "$bad_release" ]; then
+			rc=5
 		fi
-		drop_color "$cleanup_drop"
-	fi
-	if [ -n "$cleanup_schema" ] && ! rollback_schema "$cleanup_schema"; then
-		rollback_manual "$cleanup_schema" "$cleanup_start"
-		exit 1
-	fi
-	if [ -n "$cleanup_old" ]; then
-		echo "make up: rollback: starting the previous version ($cleanup_old)" >&2
-	fi
-	if [ -n "$cleanup_start" ] && ! start_id "$cleanup_start"; then
-		echo "make: could not start the previous version again; run docker start $cleanup_start" >&2
-		if [ "$rc" -eq 0 ]; then
+	else
+		undo_switch || undone=$?
+		if [ "$undone" -eq 1 ] || { [ "$undone" -ne 0 ] && [ "$rc" -eq 0 ]; }; then
 			rc=1
 		fi
-	elif [ -n "$cleanup_old" ]; then
-		if wait_exec "$cleanup_old" 8080 /readyz '"status":"ready"' "$(wait_tries 120)"; then
-			echo "make up: rollback: the previous version ($cleanup_old) is ready again" >&2
+	fi
+	if [ -n "$unfinished" ]; then
+		if any_ready; then
+			echo "make: a version of CardOut serves, but the switch was not finished; run deploy/compose.sh recover" >&2
+			if [ "$rc" -eq 0 ]; then
+				rc=1
+			fi
 		else
-			echo "make up: rollback: the previous version ($cleanup_old) did not become ready; see Rollback in docs/modes.md" >&2
-			rc=1
+			echo "make: nothing serves as far as docker compose can tell, and the switch was not finished; run deploy/compose.sh recover" >&2
+			if [ -n "$stuck" ] && ! write_journal 1; then
+				echo "make: warning: could not mark $(state_file switch) as stuck" >&2
+			fi
+			rc=6
 		fi
 	fi
 	exit "$rc"
 }
 trap on_exit EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+catch_signals() {
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+}
+catch_signals
 
 # schema_version prints the schema version the database is at, read by the newly built image
 # without migrating or locking it, so it can run while the previous version serves.
@@ -362,11 +644,47 @@ rollback_schema() {
 # since it is not ready on a newer schema.
 rollback_manual() {
 	local want=$1 id=$2
+	if [ -n "$shared" ]; then
+		{
+			echo "make up: rollback failed before the previous version could be started."
+			if [ -n "$cleanup_journal" ]; then
+				echo "Once the cause is fixed, finish it with: deploy/compose.sh recover"
+				echo "Only once CardOut serves the version you want, and recover still fails, remove $(journal_path)"
+			fi
+			echo "Without the down migration, a snapshot brings schema $want back; then run make up:"
+			echo "  deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db"
+			echo "See Rollback in docs/modes.md."
+		} >&2
+		return
+	fi
 	{
 		echo "make up: rollback failed; the previous version is stopped and nothing serves. To finish by hand:"
 		echo "  1. deploy/compose.sh dc run --rm --no-deps -T cardout-blue migrate down-to $want </dev/null"
 		echo "     (on SQLite, if that fails: deploy/compose.sh dc run --rm --no-deps cardout-blue restore --file /data/snapshots/<newest>.db)"
 		echo "  2. docker start $id"
+		echo "See Rollback in docs/modes.md."
+	} >&2
+}
+
+# journal_path prints the absolute path of the journal, for a message.
+journal_path() {
+	local file
+	file=$(state_file switch)
+	case "$file" in
+	/*) printf '%s' "$file" ;;
+	*) printf '%s/%s' "$PWD" "${file#./}" ;;
+	esac
+}
+
+# previous_manual tells how to go on when the previous version, the color $1, does not come back.
+previous_manual() {
+	local id
+	id=$(container_id "$1") || id=""
+	{
+		echo "make up: rollback failed; the previous version is not ready. To finish by hand:"
+		echo "  1. see why $1 is not ready: docker logs ${id:-$cleanup_start}"
+		echo "  2. fix that and run: deploy/compose.sh recover"
+		echo "  3. only once CardOut serves the version you want, and recover still fails, remove $(journal_path)"
 		echo "See Rollback in docs/modes.md."
 	} >&2
 }
@@ -564,10 +882,52 @@ host_dir() {
 	printf '%s' "$dir"
 }
 
+# valid_version passes when $1 is a release's version, X.Y.Z without leading zeros.
+valid_version() {
+	local part='(0|[1-9][0-9]{0,4})'
+	[[ $1 =~ ^$part\.$part\.$part$ ]]
+}
+
+# newer passes when version $1 is higher than version $2.
+newer() {
+	local i IFS=.
+	# shellcheck disable=SC2206 # valid versions, split at the dots
+	local a=($1) b=($2)
+	for i in 0 1 2; do
+		if [ "${a[i]}" -ne "${b[i]}" ]; then
+			[ "${a[i]}" -gt "${b[i]}" ]
+			return
+		fi
+	done
+	return 1
+}
+
+# same_range passes when upgrade may go from version $2 to $1 by itself: patches of one minor
+# while the major is 0, and patches and minors of one major after that.
+same_range() {
+	case "$2" in
+	0.*) [ "${1%.*}" = "${2%.*}" ] ;;
+	*) [ "${1%%.*}" = "${2%%.*}" ] ;;
+	esac
+}
+
+# released_image passes when $1 is an image of a release, the only ones shared mode runs.
+release_repo=ghcr.io/cmj0121/cardout
+released_image() {
+	case "$1" in
+	"$release_repo":*) valid_version "${1#"$release_repo":}" ;;
+	*) return 1 ;;
+	esac
+}
+
 # valid_image passes when $1 is a tag make up builds: cardout:<commit>, cardout:<commit>-dirty
-# or cardout:dev. Nothing else read from the rollback record reaches a docker command.
+# or cardout:dev, or the image of a release. Nothing else read from the rollback record reaches
+# a docker command.
 valid_image() {
 	local tag
+	if released_image "$1"; then
+		return 0
+	fi
 	case "$1" in
 	cardout:dev) return 0 ;;
 	cardout:*) tag=${1#cardout:} ;;
@@ -619,6 +979,181 @@ require_own_db() {
 	exit 1
 }
 
+# put_file replaces the file $1 with the lines after its mode $2 in one step: a kill or a power
+# cut leaves either the old file or the new one.
+put_file() {
+	local file=$1 mode=$2 tmp
+	shift 2
+	tmp=$(mktemp "$file.XXXXXX" 2>/dev/null) || return 1
+	cleanup_tmp=$tmp
+	if ! { printf '%s\n' "$@" >"$tmp" && chmod "$mode" "$tmp" && sync "$tmp" && mv -f "$tmp" "$file"; }; then
+		rm -f "$tmp"
+		cleanup_tmp=""
+		return 1
+	fi
+	cleanup_tmp=""
+}
+
+# In shared mode the image to run is in .env.image, which the parent file's include reads after
+# .env: saved_image is the one it names, or empty while nothing is installed. Compose takes the
+# environment over both files, so use_image gives it the image $1 for this run alone, with the
+# tags WUD is to look for from there.
+saved_image=""
+use_image() {
+	export CARDOUT_IMAGE=$1
+	CARDOUT_WUD_TAGS=$(wud_tags "${1##*:}")
+	export CARDOUT_WUD_TAGS
+}
+
+# wud_tags prints the pattern of the tags upgrade may go to from version $1; see same_range.
+wud_tags() {
+	local rest=${1#*.}
+	case "$1" in
+	"") ;;
+	0.*) printf '^0\\.%s\\.\\d+$' "${rest%%.*}" ;;
+	*) printf '^%s\\.\\d+\\.\\d+$' "${1%%.*}" ;;
+	esac
+}
+
+load_image() {
+	saved_image=$(record_value CARDOUT_IMAGE .env.image)
+	if [ -n "$saved_image" ] && ! released_image "$saved_image"; then
+		refuse_settings "$PWD/.env.image names an image that is not a release of CardOut"
+	fi
+	use_image "$saved_image"
+}
+
+# save_image makes $1 the image every later command runs. Compose would expand the $ of the
+# pattern without the quotes.
+save_image() {
+	if ! put_file .env.image 644 "CARDOUT_IMAGE=$1" "CARDOUT_WUD_TAGS='$(wud_tags "${1##*:}")'"; then
+		echo "make: could not write $PWD/.env.image" >&2
+		return 1
+	fi
+	saved_image=$1
+}
+
+# The journal, the file switch in the state directory, notes what a switch in shared mode replaces
+# for as long as a kill or a reboot could leave nothing serving; recover_switch reads it.
+journal_op=""
+journal_old_color=""
+journal_old_id=""
+journal_old_image=""
+journal_new_color=""
+journal_new_image=""
+journal_schema=""
+
+# write_journal writes the journal; with $1 it is marked stuck, which deploy/upgrade.sh leaves to
+# the operator.
+write_journal() {
+	put_file "$(state_file switch)" 600 "op=$journal_op" "old_color=$journal_old_color" \
+		"old_id=$journal_old_id" "old_image=$journal_old_image" "new_color=$journal_new_color" \
+		"new_image=$journal_new_image" "schema=$journal_schema" ${1:+"stuck=1"}
+}
+
+drop_journal() {
+	rm -f "$(state_file switch)"
+}
+
+valid_color() {
+	[ "$1" = cardout-blue ] || [ "$1" = cardout-green ]
+}
+
+# read_journal reads the journal $1 and fails on a value write_journal does not write. With nothing
+# running before, there is no old color.
+read_journal() {
+	local id='^[0-9a-f]{12,64}$' number='^[0-9]{1,9}$'
+	[ -f "$1" ] && [ ! -L "$1" ] && dir_private "${1%/*}" || return 1
+	journal_op=$(record_value op "$1")
+	journal_old_color=$(record_value old_color "$1")
+	journal_old_id=$(record_value old_id "$1")
+	journal_old_image=$(record_value old_image "$1")
+	journal_new_color=$(record_value new_color "$1")
+	journal_new_image=$(record_value new_image "$1")
+	journal_schema=$(record_value schema "$1")
+	case "$journal_op" in
+	up) [ "$journal_old_color" != "$journal_new_color" ] || return 1 ;;
+	rollback) ;;
+	*) return 1 ;;
+	esac
+	if [ -n "$journal_old_color$journal_old_id" ]; then
+		valid_color "$journal_old_color" && [[ $journal_old_id =~ $id ]] || return 1
+	fi
+	valid_color "$journal_new_color" && released_image "$journal_old_image" &&
+		released_image "$journal_new_image" && [[ $journal_schema =~ $number ]]
+}
+
+# refuse_journal stops $1 while a switch is unfinished: it may yet migrate the database back.
+refuse_journal() {
+	if [ -n "$shared" ] && [ -e "$(state_file switch)" ]; then
+		echo "$1: a switch of versions was not finished; nothing was changed, run deploy/compose.sh recover first" >&2
+		exit 1
+	fi
+}
+
+# is_held passes when upgrade must not install version $1: it failed, or make rollback left it.
+is_held() {
+	grep -qxF -- "$1" "$(state_file held)" 2>/dev/null
+}
+
+# set_held takes version $1 out of the file held, or with $2 puts it in.
+set_held() {
+	local file line lines=()
+	file=$(state_file held)
+	if [ -f "$file" ]; then
+		while read -r line; do
+			if valid_version "$line" && [ "$line" != "$1" ]; then
+				lines+=("$line")
+			fi
+		done <"$file"
+	fi
+	if [ -n "${2:-}" ]; then
+		lines+=("$1")
+	fi
+	if ! { [ "${#lines[@]}" -eq 0 ] && rm -f "$file"; } && ! put_file "$file" 600 ${lines[@]+"${lines[@]}"}; then
+		echo "make up: warning: could not write $file, so upgrade does not know whether to leave out $1" >&2
+	fi
+}
+
+# restore_saved puts the saved image and the record back to the version the journal replaces: a kill
+# may have come after they were written. What preceded that version is not known any more.
+restore_saved() {
+	local saved recorded
+	# saved_image may come from what serves, and not be saved yet
+	saved=$(record_value CARDOUT_IMAGE .env.image) || return 1
+	if [ "$saved" != "$journal_old_image" ]; then
+		save_image "$journal_old_image" || return 1
+	fi
+	recorded=$(record_value current_image "$(state_file rollback)") || return 1
+	if [ "$recorded" = "$journal_new_image" ] && [ "$recorded" != "$journal_old_image" ]; then
+		reset_record "$journal_old_image" "$journal_schema" || return 1
+	fi
+}
+
+# undo_journal undoes the switch in the journal and forgets it, and holds a bad release. It fails
+# when that is not done.
+undo_journal() {
+	if ! { undo_switch && restore_saved; }; then
+		stuck=1
+		clear_cleanup
+		return 1
+	fi
+	# the image that is saved is no release to hold: it has served
+	if [ "$journal_new_image" = "$journal_old_image" ]; then
+		bad_release=""
+	fi
+	if [ -n "$bad_release" ]; then
+		set_held "${journal_new_image##*:}" 1
+		echo "make up: ${journal_new_image##*:} is held: upgrade leaves it out until make up RELEASE=${journal_new_image##*:} succeeds" >&2
+	fi
+	drop_journal || return 1
+	unfinished=""
+	clear_cleanup
+	if [ -n "$bad_release" ]; then
+		docker rmi -- "$journal_new_image" >/dev/null 2>&1 || true
+	fi
+}
+
 # caddyfile_sum labels the proxy, so compose recreates it when the Caddyfile changes.
 # A bind-mounted file that changes is not a config change compose can see.
 caddyfile_sum() {
@@ -633,16 +1168,32 @@ compose() {
 	CARDOUT_CADDYFILE_SUM=$(caddyfile_sum) dc "${profiles[@]}" "$@"
 }
 
+# running_service passes when $1 runs. In shared mode it fails with 2 when compose cannot tell.
 running_service() {
 	local svc=$1
 	local list
-	list=$(compose ps --status running --services 2>/dev/null || true)
+	list=$(compose ps --status running --services 2>/dev/null) || [ -z "$shared" ] || return 2
 	printf '%s\n' "$list" | grep -qx -- "$svc"
 }
 
+# is_running is running_service for a decision to change something: not knowing ends the run.
+is_running() {
+	local rc=0
+	running_service "$1" || rc=$?
+	[ "$rc" -ne 2 ] || state_unknown
+	return "$rc"
+}
+
+state_unknown() {
+	echo "make: docker compose could not tell which containers run; no color was touched" >&2
+	exit 1
+}
+
+# container_id prints the container of $1; in shared mode one that has exited too, so a new
+# version that crashes at once counts as a failed healthcheck.
 container_id() {
 	local svc=$1
-	compose ps -q "$svc" | head -n 1
+	compose ps ${shared:+-a} -q "$svc" | head -n 1
 }
 
 # probe reads a URL inside the container. Empty or a non-matching body is failure.
@@ -688,6 +1239,19 @@ color_ready() {
 	probe "$1" 8080 /readyz '"status":"ready"'
 }
 
+any_ready() {
+	color_ready cardout-blue || color_ready cardout-green
+}
+
+# image_of prints the image the container of the color $1 was made from, or nothing without one.
+image_of() {
+	local id
+	id=$(container_id "$1") || return 1
+	if [ -n "$id" ]; then
+		docker inspect --format '{{.Config.Image}}' "$id"
+	fi
+}
+
 drop_color() {
 	local svc=$1
 	compose stop -t 20 "$svc" >/dev/null 2>&1 || true
@@ -711,9 +1275,33 @@ start_id() {
 	hold_restart "$id"
 }
 
+# keep_color has Docker start the color $1 again after a reboot.
+keep_color() {
+	local id
+	id=$(container_id "$1") && [ -n "$id" ] && hold_restart "$id"
+}
+
+# start_previous starts the container of the previous version the journal names, or makes a new
+# one from its image when that is gone or nothing ran before.
+start_previous() {
+	local found=""
+	if [ -n "$cleanup_start" ]; then
+		found=$(docker ps -aq --no-trunc --filter "id=$cleanup_start") || return 1
+	fi
+	if [ -n "$found" ]; then
+		docker start "$cleanup_start" >/dev/null
+		return
+	fi
+	use_image "$journal_old_image"
+	compose up -d --no-build --no-deps --force-recreate "$cleanup_old" >/dev/null
+}
+
 fail_health() {
 	echo "make up: new version failed its healthcheck; the running version was left in place" >&2
-	drop_color "$1"
+	bad_release=1
+	if [ -z "$cleanup_journal" ]; then
+		drop_color "$1"
+	fi
 	exit 1
 }
 
@@ -724,15 +1312,80 @@ fail_ready() {
 	exit 1
 }
 
+# begin_journal notes the switch in the journal, and what on_exit undoes of it: the operation $1,
+# the running color $2, its container $3 and image $4, then the new color $5, its image $6 and
+# the schema version $7 to come back to, or for a rollback to go to. With nothing running $2 and
+# $3 are empty, and undoing another version's start starts $4 in its color.
+begin_journal() {
+	journal_op=$1 journal_old_color=$2 journal_old_id=$3 journal_old_image=$4
+	journal_new_color=$5 journal_new_image=$6 journal_schema=$7
+	cleanup_old=$2
+	cleanup_start=$3
+	if [ "$1" = up ] && { [ -n "$2" ] || [ "$4" != "$6" ]; }; then
+		cleanup_old=${2:-$5}
+		cleanup_drop=$5
+		cleanup_schema=$7
+	fi
+	unfinished=1
+	cleanup_journal=1
+	if ! write_journal; then
+		unfinished=""
+		clear_cleanup
+		echo "make: could not write $(state_file switch); no color was touched" >&2
+		exit 1
+	fi
+}
+
+# finish_switch makes the color now serving, with the container $1, the one to keep. In shared
+# mode it fails without a container to keep, saves the image, writes the record and drops the
+# journal, deaf to signals: on_exit would undo a switch that is already saved. $2 is the version a rollback left, which upgrade must not bring back.
+finish_switch() {
+	if [ -z "$shared" ]; then
+		clear_cleanup
+		hold_restart "$1"
+		return
+	fi
+	local version=${CARDOUT_IMAGE##*:}
+	if [ -z "$1" ]; then
+		echo "make: could not look up the container that now serves" >&2
+		exit 1
+	fi
+	trap '' INT TERM
+	hold_restart "$1"
+	save_image "$CARDOUT_IMAGE"
+	if [ -n "${2:-}" ]; then
+		set_held "$2" 1
+	elif is_held "$version"; then
+		set_held "$version"
+	fi
+	# before the journal goes, so that after a kill recover writes it again
+	if [ -n "${2:-}" ]; then
+		reset_record "$CARDOUT_IMAGE" "$journal_schema"
+	else
+		write_record "$CARDOUT_IMAGE"
+	fi
+	drop_journal
+	unfinished=""
+	clear_cleanup
+	cleanup_rollback=""
+	catch_signals
+}
+
 switch_to() {
 	local old=$1 new=$2
 	local old_id schema
 	old_id=$(container_id "$old")
+	if [ -n "$shared" ] && [ -z "$old_id" ]; then
+		state_unknown
+	fi
 	if ! schema=$(schema_version); then
-		echo "make up: could not read the schema version; the running version was left in place" >&2
+		echo "make up: could not read the schema version; ${untouched:-the running version was left in place}" >&2
 		exit 1
 	fi
-	compose up -d --no-build --remove-orphans proxy >/dev/null
+	if [ -n "$shared" ]; then
+		begin_journal up "$old" "$old_id" "$saved_image" "$new" "$CARDOUT_IMAGE" "$schema"
+	fi
+	compose up -d --no-build ${orphans:+"$orphans"} proxy >/dev/null
 	# The service restart policy is no, so a color that exits is not started again.
 	compose up -d --no-build --no-deps --force-recreate "$new" >/dev/null
 	local id
@@ -750,16 +1403,13 @@ switch_to() {
 	cleanup_old=$old
 	compose stop -t 20 "$old" >/dev/null
 	if ! wait_exec "$new" 8080 /readyz '"status":"ready"' "$ready_wait"; then
+		bad_release=1
 		fail_ready
 	fi
 	if ! wait_url "$(ready_url)" 60; then
 		fail_ready
 	fi
-	cleanup_drop=""
-	cleanup_schema=""
-	cleanup_start=""
-	cleanup_old=""
-	hold_restart "$id"
+	finish_switch "$id"
 }
 
 fresh_blue() {
@@ -769,24 +1419,42 @@ fresh_blue() {
 	fi
 	# --remove-orphans drops the single cardout service of the old compose file, which
 	# would otherwise keep host port 8080 and stop the proxy from starting.
-	compose up -d --no-build --remove-orphans "${services[@]}"
+	compose up -d --no-build ${orphans:+"$orphans"} "${services[@]}"
 	if ! wait_url "$(ready_url)" "$ready_wait"; then
 		echo "make up: CardOut did not become ready" >&2
+		if [ -n "$cleanup_journal" ] && ! color_ready cardout-blue; then
+			bad_release=1
+		fi
 		exit 1
 	fi
-	hold_restart "$(container_id cardout-blue)"
+	local id
+	id=$(container_id cardout-blue) || true # finish_switch does not take an empty one in shared mode
+	finish_switch "$id"
 }
 
+# active_color prints the color that serves and fails without one: with 2 when compose cannot tell.
 active_color() {
-	if running_service cardout-blue && color_ready cardout-blue; then
-		printf '%s\n' cardout-blue
-		return 0
-	fi
-	if running_service cardout-green && color_ready cardout-green; then
-		printf '%s\n' cardout-green
-		return 0
-	fi
+	local color rc
+	for color in cardout-blue cardout-green; do
+		rc=0
+		running_service "$color" || rc=$?
+		if [ "$rc" -eq 2 ]; then
+			return 2
+		fi
+		if [ "$rc" -eq 0 ] && color_ready "$color"; then
+			printf '%s\n' "$color"
+			return 0
+		fi
+	done
 	return 1
+}
+
+# find_active sets active to the color that serves and fails without one; not knowing ends the run.
+find_active() {
+	local rc=0
+	active=$(active_color) || rc=$?
+	[ "$rc" -ne 2 ] || state_unknown
+	return "$rc"
 }
 
 # start_pg starts the compose PostgreSQL alone and waits until it accepts connections over
@@ -874,7 +1542,7 @@ snapshot_pg() {
 		exit 1
 	fi
 	if ! dir_private "$dir"; then
-		echo "make up: $dir is writable by other users, so no dump was taken and $left; chmod 700 $dir" >&2
+		echo "make up: $dir $(private_why "$dir"), so no dump was taken and $left; $(private_fix "$dir")" >&2
 		exit 1
 	fi
 	tmp=$(new_tmp "$dir")
@@ -906,7 +1574,7 @@ snapshot_db() {
 		return 0
 	fi
 	if ! compose run --rm --no-deps --pull never -T cardout-blue snapshot --dir /data/snapshots --keep "$(snapshot_keep)"; then
-		echo "make up: could not snapshot the database; the running version was left in place" >&2
+		echo "make up: could not snapshot the database; ${untouched:-the running version was left in place}" >&2
 		exit 1
 	fi
 }
@@ -933,7 +1601,7 @@ write_record() {
 	file=$dir/rollback
 	if ! dir_private "$dir"; then
 		rm -f "$file" 2>/dev/null || true
-		echo "make up: warning: $dir is writable by other users, so no rollback record was written; chmod 700 $dir" >&2
+		echo "make up: warning: $dir $(private_why "$dir"), so no rollback record was written; $(private_fix "$dir")" >&2
 		return 0
 	fi
 	if ! schema=$(schema_version); then
@@ -966,29 +1634,158 @@ write_record() {
 	fi
 }
 
+# pick_image chooses the image this run is to start in shared mode: the release $1 or, without
+# one, the saved image. With $2 it is upgrade that asks: it goes only where
+# same_range lets it, never to a held version, and replaces a running color only.
+pick_image() {
+	local release=$1 auto=$2 active image saved
+	# A first install killed before it saved its image: what serves says what that is.
+	if [ -z "$saved_image" ] && find_active; then
+		image=$(image_of "$active") || state_unknown
+		if ! released_image "$image"; then
+			echo "make up: $active runs an image that is not a release of CardOut; nothing was changed, run make down first" >&2
+			exit 1
+		fi
+		saved_image=$image
+	fi
+	saved=${saved_image##*:}
+	if [ -z "$release" ] && [ -z "$saved" ]; then
+		echo "make up: no version is installed yet; name one with make up RELEASE=X.Y.Z; nothing was changed" >&2
+		exit 1
+	fi
+	if [ -n "$auto" ] && [ -n "$saved" ]; then
+		if ! newer "$release" "$saved"; then
+			echo "upgrade: $release is not newer than $saved; nothing to do" >&2
+			quit 3
+		fi
+		if ! same_range "$release" "$saved"; then
+			echo "upgrade: $release is not a version to go to from $saved without an operator; run make up RELEASE=$release" >&2
+			quit 3
+		fi
+		if is_held "$release"; then
+			echo "upgrade: $release is held, as it failed or make rollback left it; run make up RELEASE=$release to try it again" >&2
+			quit 3
+		fi
+	fi
+	if [ -n "$auto" ] && { [ -z "$saved" ] || ! { is_running cardout-blue || is_running cardout-green; }; }; then
+		echo "upgrade: CardOut is not running; nothing was changed, start it with make up" >&2
+		exit 1
+	fi
+	if [ -n "$release" ] && [ -n "$saved" ] && newer "$saved" "$release"; then
+		echo "make up: $release is older than $saved, which is installed; nothing was changed, go back with make rollback" >&2
+		exit 1
+	fi
+	if [ -n "$release" ]; then
+		use_image "$release_repo:$release"
+	else
+		use_image "$saved_image"
+	fi
+}
+
+# pull_image pulls the image $1 or ends the run; a pull changes nothing that runs.
+pulled=""
+pull_image() {
+	echo "make up: pulling $1" >&2
+	# in the background, as bash acts on a signal only once a command in the foreground ends
+	docker pull -q "$1" >/dev/null &
+	if ! wait "$!"; then
+		echo "make up: could not pull $1; nothing was changed" >&2
+		exit 1
+	fi
+	pulled=$1
+}
+
+# pull_early pulls the release $1 before the lock is taken, so that a slow registry holds up no
+# backup or other command; $2 is set for upgrade. A release pick_image would refuse is not pulled,
+# nor one the network would stop, and while a switch is to be recovered first fetch_image pulls
+# under the lock, as before.
+pull_early() {
+	local release=$1 auto=$2 saved=${saved_image##*:}
+	if [ -z "$release" ] || [ -e "$(state_file switch)" ] || [ -L "$(state_file switch)" ]; then
+		return 0
+	fi
+	if [ -n "$auto" ] && { [ -z "$saved" ] || ! newer "$release" "$saved" || ! same_range "$release" "$saved" ||
+		is_held "$release"; }; then
+		return 0
+	fi
+	if [ -n "$saved" ] && newer "$saved" "$release"; then
+		return 0
+	fi
+	check_network "make up"
+	pull_image "$release_repo:$release"
+}
+
+# fetch_image pulls the image this run is to start, before anything running is touched, unless
+# pull_early did. The saved one, which $1 is empty for, is pulled only when it is not on this host.
+fetch_image() {
+	local dir
+	if ! dir=$(host_dir CARDOUT_STATE_DIR ./cardout-data/deploy) || ! dir_private "$dir"; then
+		echo "make up: the state directory ${dir:-$(state_file .)} cannot be created, belongs to another user or is writable by other users, so nothing was changed" >&2
+		exit 1
+	fi
+	if [ "$CARDOUT_IMAGE" = "$pulled" ]; then
+		return 0
+	fi
+	if [ -z "$1" ] && docker image inspect -- "$CARDOUT_IMAGE" >/dev/null 2>&1; then
+		return 0
+	fi
+	pull_image "$CARDOUT_IMAGE"
+}
+
+# cmd_up builds and starts this checkout, or in shared mode the release $1; $2 is set for upgrade.
 cmd_up() {
+	local release=${1:-} auto=${2:-}
+	if [ -z "$shared" ] && [[ $release =~ ^v?[0-9] ]]; then
+		echo "make up: RELEASE is for CARDOUT_COMPOSE_FILE only, as make up builds this checkout; nothing was changed" >&2
+		exit 1
+	fi
+	if [ -n "$shared" ] && [ -n "$release" ] && ! valid_version "$release"; then
+		echo "make up: a release is named X.Y.Z, such as 0.1.0; nothing was changed" >&2
+		exit 1
+	fi
+	if [ -n "$shared" ]; then
+		pull_early "$release" "$auto"
+	fi
 	take_lock "make up"
+	if [ -n "$shared" ]; then
+		releasing=1
+		recover_switch
+		pick_image "$release" "$auto"
+	fi
 	check_pg_password up
 	check_pg_role up
 	check_pg_name
 	check_admins
 	ready_wait=$(ready_tries up) || exit 1
 	check_cpus
+	check_network "make up"
 	warn_modes
 	local version commit image
-	version=$(build_version)
-	commit=$(build_commit)
-	image=cardout:$commit
-	echo "make up: building cardout:local, also tagged $image" >&2
-	docker build --build-arg "VERSION=$version" --build-arg "COMMIT=$commit" \
-		-t cardout:local -t "$image" -f deploy/Dockerfile .
+	if [ -n "$shared" ]; then
+		fetch_image "$release"
+		image=$CARDOUT_IMAGE
+	else
+		version=$(build_version)
+		commit=$(build_commit)
+		image=cardout:$commit
+		echo "make up: building cardout:local, also tagged $image" >&2
+		docker build --build-arg "VERSION=$version" --build-arg "COMMIT=$commit" \
+			-t cardout:local -t "$image" -f deploy/Dockerfile .
+	fi
 	snapshot_db
 	local blue=0 green=0
-	if running_service cardout-blue; then
+	if is_running cardout-blue; then
 		blue=1
 	fi
-	if running_service cardout-green; then
+	if is_running cardout-green; then
 		green=1
+	fi
+	if [ -n "$shared" ] && [ -z "$saved_image" ]; then
+		# what a first install that never became ready left
+		drop_color cardout-blue
+		drop_color cardout-green
+		blue=0
+		green=0
 	fi
 	if [ "$blue" -eq 1 ] && [ "$green" -eq 1 ]; then
 		if color_ready cardout-blue; then
@@ -997,6 +1794,9 @@ cmd_up() {
 		elif color_ready cardout-green; then
 			drop_color cardout-blue
 			blue=0
+		elif [ -n "$auto" ]; then
+			echo "upgrade: both colors run and neither is ready; nothing was changed, run make up" >&2
+			exit 1
 		else
 			drop_color cardout-blue
 			drop_color cardout-green
@@ -1005,22 +1805,125 @@ cmd_up() {
 		fi
 	fi
 	if [ "$blue" -eq 0 ] && [ "$green" -eq 0 ]; then
+		if [ -n "$auto" ]; then
+			echo "upgrade: CardOut does not run any more; nothing was changed, start it with make up" >&2
+			exit 1
+		fi
+		if [ -n "$shared" ] && [ -n "$saved_image" ]; then
+			local schema
+			if ! schema=$(schema_version); then
+				echo "make up: could not read the schema version; CardOut was not started" >&2
+				exit 1
+			fi
+			begin_journal up "" "" "$saved_image" cardout-blue "$image" "$schema"
+		fi
 		fresh_blue
 	elif [ "$blue" -eq 1 ]; then
 		switch_to cardout-blue cardout-green
 	else
 		switch_to cardout-green cardout-blue
 	fi
-	write_record "$image"
+	if [ -z "$shared" ]; then
+		write_record "$image"
+	fi
 	warn_bind
 	echo "CardOut is ready at $(public_url)"
 }
 
-# record_file prints where the rollback record is, without creating its directory.
-record_file() {
+# recover_switch finishes or undoes the switch a kill or a reboot cut short, and does nothing
+# without a journal. Only one color is ever ready, so a previous one that is ready says the new
+# one never took over.
+recover_switch() {
+	local file
+	file=$(state_file switch)
+	if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+		return 0
+	fi
+	if ! read_journal "$file"; then
+		echo "recover: $file is not a journal this script wrote, or others can write to its directory; nothing was changed" >&2
+		echo "recover: check which version serves, remove it, and run make up" >&2
+		quit 6
+	fi
+	# on_exit then tells whether a version serves, whatever stops this
+	unfinished=1
+	ready_wait=$(ready_tries recover) || exit 1
+	check_network recover
+	echo "recover: the switch from ${journal_old_image##*:} to ${journal_new_image##*:} was not finished" >&2
+	# a kill may have come while it was replaced
+	if ! compose up -d --no-build proxy >/dev/null; then
+		echo "recover: could not start the proxy" >&2
+		stuck=1
+		exit 1
+	fi
+	local id image
+	if [ "$journal_op" = rollback ]; then
+		id=$(container_id cardout-blue) || state_unknown
+		image=$(image_of cardout-blue) || state_unknown
+		if [ "$id" != "$journal_old_id" ] && [ "$image" = "$journal_new_image" ] && is_running cardout-blue &&
+			wait_exec cardout-blue 8080 /readyz '"status":"ready"' "$ready_wait"; then
+			use_image "$journal_new_image"
+			finish_rollback "$journal_new_image" "$journal_schema"
+		else
+			run_rollback "$journal_new_image" "$journal_schema" 1
+		fi
+		return
+	fi
+	use_image "$journal_new_image"
+	image=$(image_of "$journal_new_color") || state_unknown
+	if { [ -z "$journal_old_color" ] || ! color_ready "$journal_old_color"; } &&
+		[ "$image" = "$journal_new_image" ] && is_running "$journal_new_color" &&
+		wait_exec "$journal_new_color" 8080 /readyz '"status":"ready"' "$ready_wait"; then
+		id=$(container_id "$journal_new_color") || true # finish_switch does not take an empty one
+		finish_switch "$id"
+	else
+		# deaf to signals, as on_exit is when it does this
+		trap '' INT TERM
+		cleanup_drop=$journal_new_color
+		if [ -z "$journal_old_color" ] && [ "$image" = "$journal_old_image" ] && [ "$image" != "$journal_new_image" ]; then
+			# killed while undoing it: the color is the previous version's already
+			cleanup_drop=""
+		fi
+		cleanup_schema=$journal_schema
+		cleanup_start=$journal_old_id
+		cleanup_old=${journal_old_color:-$journal_new_color}
+		cleanup_journal=1
+		undo_journal || exit 1
+		catch_signals
+		use_image "$saved_image"
+	fi
+	echo "recover: CardOut serves ${saved_image##*:}" >&2
+}
+
+# shared_only stops the command $1 outside shared mode.
+shared_only() {
+	if [ -z "$shared" ]; then
+		echo "$1: only for CARDOUT_COMPOSE_FILE; nothing was changed" >&2
+		exit 1
+	fi
+}
+
+# cmd_upgrade is make up RELEASE=$1 as deploy/upgrade.sh runs it, for the versions pick_image allows.
+cmd_upgrade() {
+	shared_only upgrade
+	if [ -z "$1" ]; then
+		echo "upgrade: name the version, such as 0.1.0" >&2
+		exit 1
+	fi
+	cmd_up "$1" 1
+}
+
+cmd_recover() {
+	shared_only recover
+	take_lock recover 180
+	releasing=1
+	recover_switch
+}
+
+# state_file prints where the file $1 of the state directory is, without creating the directory.
+state_file() {
 	local dir
 	dir=$(env_file_value CARDOUT_STATE_DIR)
-	printf '%s/rollback' "${dir:-./cardout-data/deploy}"
+	printf '%s/%s' "${dir:-./cardout-data/deploy}" "$1"
 }
 
 # rollback_plan says what make rollback would do and how to confirm it.
@@ -1077,7 +1980,7 @@ rollback_restore() {
 		local dumps=("$dir"/cardout-*-schema*.dump)
 		newest=${dumps[$((${#dumps[@]} - 1))]}
 		if ! dir_private "$dir"; then
-			echo "make rollback: $dir is writable by other users, so no dump in it is named; chmod 700 $dir" >&2
+			echo "make rollback: $dir $(private_why "$dir"), so no dump in it is named; $(private_fix "$dir")" >&2
 			set_aside rollback "<dump>"
 		elif [ -f "$newest" ]; then
 			echo "make rollback: the newest pre-upgrade dump is $newest" >&2
@@ -1101,21 +2004,31 @@ rollback_restore() {
 }
 
 # cmd_rollback goes back to the version the last make up replaced: it stops CardOut, migrates
-# the schema down with the image that moved it up, tags the previous image cardout:local and
-# starts it as blue. Rows written since the switch stay.
+# the schema down with the image that moved it up, and starts the previous image as blue, tagged
+# cardout:local or in shared mode by its name. Rows written since the switch stay.
 cmd_rollback() {
 	local confirm=$1 file current_image current_schema previous_image previous_schema
 	if [ -n "$confirm" ]; then # without it this only prints the plan
 		take_lock "make rollback"
+		if [ -n "$shared" ]; then
+			releasing=1
+			recover_switch
+			# the switch cut short was this rollback
+			if [ "$journal_op" = rollback ] && [ "$saved_image" = "$confirm" ]; then
+				return
+			fi
+		fi
+	else
+		refuse_journal "make rollback"
 	fi
-	file=$(record_file)
+	file=$(state_file rollback)
 	if [ ! -f "$file" ]; then
 		echo "make rollback: there is no rollback record at $file; make up writes it" >&2
 		exit 1
 	fi
 	if ! dir_private "${file%/*}"; then
-		echo "make rollback: ${file%/*} is writable by other users, so its rollback record is not used; nothing was changed" >&2
-		echo "make rollback: chmod 700 ${file%/*}, check that $file names the images you expect, and run make rollback again" >&2
+		echo "make rollback: ${file%/*} $(private_why "${file%/*}"), so its rollback record is not used; nothing was changed" >&2
+		echo "make rollback: $(private_fix "${file%/*}"), check that $file names the images you expect, and run make rollback again" >&2
 		exit 1
 	fi
 	current_image=$(record_value current_image "$file")
@@ -1128,6 +2041,14 @@ cmd_rollback() {
 	fi
 	if ! valid_image "$previous_image"; then
 		echo "make rollback: $file names a previous version that is not an image make up builds; nothing was changed" >&2
+		exit 1
+	fi
+	if [ -n "$shared" ] && ! released_image "$previous_image"; then
+		echo "make rollback: $file names a previous version that is not a release of CardOut; nothing was changed" >&2
+		exit 1
+	fi
+	if [ -n "$shared" ] && [ "$current_image" != "$saved_image" ]; then
+		echo "make rollback: $file is not about the installed version; nothing was changed, run make up to write it again" >&2
 		exit 1
 	fi
 	case "$previous_schema" in
@@ -1148,59 +2069,119 @@ cmd_rollback() {
 		echo "make rollback: the image $previous_image is gone; nothing was changed" >&2
 		exit 1
 	fi
+	check_network "make rollback"
+	if [ -n "$shared" ]; then
+		local color id=""
+		color=$(serving_color) || state_unknown
+		if [ -n "$color" ]; then
+			id=$(container_id "$color") && [ -n "$id" ] || state_unknown
+		fi
+		begin_journal rollback "$color" "$id" "$saved_image" \
+			cardout-blue "$previous_image" "$previous_schema"
+	fi
+	run_rollback "$previous_image" "$previous_schema"
+}
+
+# fail_rollback ends a rollback that left nothing serving; in shared mode the journal stays, and
+# recover runs it to the end.
+fail_rollback() {
+	cleanup_rollback=""
+	stuck=1
+	exit 1
+}
+
+# run_rollback replaces what runs with the image $1, on the schema version $2. Each step can be
+# run again, and $3 is set when recover does so: then it must get to the end.
+run_rollback() {
+	local previous_image=$1 previous_schema=$2 again=${3:-}
+	if [ -n "$shared" ]; then
+		use_image "$journal_old_image"
+	fi
 	stop_colors
 	if [ -n "$stop_failed" ]; then
 		echo "make rollback: could not stop CardOut; nothing was changed" >&2
+		[ -z "$again" ] || fail_rollback
 		exit 1
 	fi
 	local have
 	if ! have=$(schema_version); then
 		echo "make rollback: could not read the schema version; nothing was changed" >&2
+		[ -z "$again" ] || fail_rollback
 		exit 1
 	fi
 	# From here the version that served no longer fits, so on_exit must not start it again.
-	cleanup_start=""
 	cleanup_rollback=$previous_image
+	clear_cleanup
 	if [ "$have" -gt "$previous_schema" ]; then
 		echo "make rollback: migrating the schema down from version $have to $previous_schema" >&2
 		if ! compose run --rm --no-deps --pull never -T cardout-blue migrate down-to "$previous_schema"; then
-			cleanup_rollback=""
 			rollback_restore "$previous_schema" "$previous_image"
-			exit 1
+			fail_rollback
 		fi
 	fi
-	if ! docker tag -- "$previous_image" cardout:local; then
+	if [ -n "$shared" ]; then
+		use_image "$previous_image"
+	elif ! docker tag -- "$previous_image" cardout:local; then
 		cleanup_rollback=""
 		echo "make rollback: could not tag $previous_image as cardout:local; CardOut stays stopped, run make rollback CONFIRM=$previous_image again" >&2
 		exit 1
 	fi
 	drop_color cardout-green
-	compose up -d --no-build --remove-orphans proxy >/dev/null
+	compose up -d --no-build ${orphans:+"$orphans"} proxy >/dev/null
 	compose up -d --no-build --no-deps --force-recreate cardout-blue >/dev/null
 	if ! wait_exec cardout-blue 8080 /readyz '"status":"ready"' "$ready_wait" || ! wait_url "$(ready_url)" 60; then
-		cleanup_rollback=""
 		echo "make rollback: $previous_image did not become ready; see docker logs $(container_id cardout-blue)" >&2
-		exit 1
+		fail_rollback
 	fi
-	hold_restart "$(container_id cardout-blue)"
-	local tmp
+	finish_rollback "$previous_image" "$previous_schema"
+}
+
+# reset_record writes the record of the image $1 on the schema version $2 with no version before it.
+reset_record() {
+	local file tmp
+	file=$(state_file rollback)
 	if tmp=$(mktemp "$file.XXXXXX" 2>/dev/null); then
 		cleanup_tmp=$tmp
 		chmod 600 "$tmp"
-		printf '%s\n' "current_image=$previous_image" "current_schema=$previous_schema" \
+		printf '%s\n' "current_image=$1" "current_schema=$2" \
 			"previous_image=" "previous_schema=" \
-			"written=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$tmp"
-		mv "$tmp" "$file"
+			"written=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$tmp" || return 1
+		mv "$tmp" "$file" || return 1
 		cleanup_tmp=""
 	else
 		rm -f "$file" 2>/dev/null || true
 		echo "make rollback: warning: could not rewrite $file" >&2
 	fi
+}
+
+# finish_rollback keeps the version now serving, the image $1 on the schema version $2, and
+# writes the record of it. In shared mode the version it left is held and its image removed.
+finish_rollback() {
+	local previous_image=$1 previous_schema=$2 id
+	id=$(container_id cardout-blue) || true # finish_switch does not take an empty one in shared mode
+	finish_switch "$id" "${journal_old_image##*:}"
+	if [ -z "$shared" ]; then
+		reset_record "$previous_image" "$previous_schema"
+	fi
 	cleanup_rollback=""
+	if [ -n "$shared" ]; then
+		docker rmi -- "$journal_old_image" >/dev/null 2>&1 || true
+	fi
 	echo "CardOut is back on $previous_image at $(public_url)"
 }
 
+# cmd_down removes the whole project, or in shared mode CardOut's three containers alone: down
+# would take the other services and the network with it.
 cmd_down() {
+	if [ -n "$shared" ]; then
+		take_lock "make down"
+		if [ -e "$(state_file switch)" ]; then
+			echo "make down: warning: a switch of versions was not finished; the next deploy/compose.sh recover, also the one at boot, make up or make rollback finishes it and starts CardOut again" >&2
+		fi
+		dc stop proxy cardout-blue cardout-green
+		dc rm -f proxy cardout-blue cardout-green
+		return
+	fi
 	dc --profile green --profile pg down --remove-orphans
 }
 
@@ -1211,7 +2192,7 @@ cmd_export() {
 		exit 1
 	fi
 	local active
-	if ! active=$(active_color); then
+	if ! find_active; then
 		echo "make export: CardOut is not running; run make up first" >&2
 		exit 1
 	fi
@@ -1239,26 +2220,58 @@ cmd_import() {
 		exit 1
 		;;
 	esac
+	refuse_journal "make import"
+	check_network "make import"
 	stop_colors
+	refuse_running "make import"
 	compose run --rm --no-deps --pull never -T cardout-blue import --file - --on-conflict="$mode" <"$file"
+}
+
+# serving_color prints the color that serves, else one that runs, or nothing. It fails when compose
+# cannot tell.
+serving_color() {
+	local color rc=0
+	active_color || rc=$?
+	if [ "$rc" -ne 1 ]; then
+		return "$rc"
+	fi
+	for color in cardout-blue cardout-green; do
+		rc=0
+		running_service "$color" || rc=$?
+		if [ "$rc" -eq 0 ]; then
+			echo "$color"
+		fi
+		if [ "$rc" -ne 1 ]; then
+			return "$rc"
+		fi
+	done
 }
 
 # stop_colors stops both colors and leaves the one that served to on_exit to start again.
 # stop_failed is set when compose could not stop them.
 stop_failed=""
 stop_colors() {
-	local active_id=""
-	if running_service cardout-blue && color_ready cardout-blue; then
-		active_id=$(container_id cardout-blue)
-	elif running_service cardout-green && color_ready cardout-green; then
-		active_id=$(container_id cardout-green)
-	elif running_service cardout-blue; then
-		active_id=$(container_id cardout-blue)
-	elif running_service cardout-green; then
-		active_id=$(container_id cardout-green)
+	local active
+	active=$(serving_color) || state_unknown
+	cleanup_start=""
+	if [ -n "$active" ]; then
+		cleanup_start=$(container_id "$active")
+		if [ -n "$shared" ] && [ -z "$cleanup_start" ]; then
+			state_unknown
+		fi
+		if [ -n "$unfinished" ]; then
+			cleanup_old=$active
+		fi
 	fi
-	cleanup_start=$active_id
 	compose stop -t 20 cardout-blue cardout-green >/dev/null 2>&1 || stop_failed=1
+}
+
+# refuse_running stops $1 in shared mode when stop_colors failed: the database is in use.
+refuse_running() {
+	if [ -n "$shared" ] && [ -n "$stop_failed" ]; then
+		echo "$1: could not stop CardOut; nothing was changed" >&2
+		exit 1
+	fi
 }
 
 # publish gives the finished file $1 the name $2 unless something has it: a hard link neither
@@ -1288,10 +2301,17 @@ cmd_backup() {
 	fi
 	dir=$(dirname -- "$file")
 	if ! dir_private "$dir"; then
-		echo "make backup: $dir is writable by other users, so no backup was written there; chmod go-w it, or name a FILE in another directory" >&2
+		# the operator named it, as a home directory under sudo: it is never handed to another user
+		if [ -e "$dir" ] && [ ! -O "$dir" ]; then
+			echo "make backup: $dir belongs to another user, so no backup was written there; name a FILE in a directory owned by $(id -un), or run it without sudo" >&2
+		else
+			echo "make backup: $dir is writable by other users, so no backup was written there; chmod go-w it, or name a FILE in another directory" >&2
+		fi
 		exit 1
 	fi
 	take_lock "make backup" 180
+	# recover would wait for it with no version serving, and the database may yet migrate back
+	refuse_journal "make backup"
 	local tmp
 	tmp=$(new_tmp "$dir")
 	cleanup_tmp=$tmp
@@ -1301,9 +2321,10 @@ cmd_backup() {
 			echo "make backup: could not dump the database, so $file was not written; PostgreSQL must be running and hold a CardOut database" >&2
 			exit 1
 		fi
-	elif active=$(active_color); then
+	elif find_active; then
 		compose exec -T "$active" cardout backup --file - >"$tmp"
 	else
+		check_network "make backup"
 		compose run --rm --no-deps --pull never -T cardout-blue backup --file - >"$tmp"
 	fi
 	if ! publish "$tmp" "$file"; then
@@ -1516,7 +2537,10 @@ cmd_restore() {
 		return
 	fi
 	take_lock "make restore"
+	refuse_journal "make restore"
+	check_network "make restore"
 	stop_colors
+	refuse_running "make restore"
 	if [ -n "$damaged" ]; then
 		if [ -n "$stop_failed" ]; then
 			echo "make restore: could not stop CardOut; nothing was restored" >&2
@@ -1538,12 +2562,22 @@ cmd_restore() {
 	echo "restored $file; the replaced database is kept in the volume as cardout.db.pre-restore-<time>" >&2
 }
 
+if [ -n "$shared" ]; then
+	check_shared
+	load_image
+fi
+
 case "${1:-}" in
-up) cmd_up ;;
+up) cmd_up "${2:-}" ;;
+upgrade) cmd_upgrade "${2:-}" ;;
+recover) cmd_recover ;;
 down) cmd_down ;;
 rollback) cmd_rollback "${2:-}" ;;
 dc)
 	shift
+	case " $* " in
+	*" run "* | *" up "* | *" create "*) check_network "compose.sh dc" ;;
+	esac
 	dc "$@"
 	;;
 export) cmd_export "${2:-}" ;;
@@ -1552,7 +2586,7 @@ backup) cmd_backup "${2:-}" ;;
 restore) cmd_restore "${2:-}" "${3:-}" ;;
 put-back) cmd_put_back "${2:-}" ;;
 *)
-	echo "usage: deploy/compose.sh up|down|rollback [IMAGE]|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE [1]|put-back DATABASE|dc ARGS..." >&2
+	echo "usage: deploy/compose.sh up [X.Y.Z]|upgrade X.Y.Z|recover|down|rollback [IMAGE]|export FILE|import FILE [refuse|replace]|backup FILE|restore FILE [1]|put-back DATABASE|dc ARGS..." >&2
 	exit 1
 	;;
 esac

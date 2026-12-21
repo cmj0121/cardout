@@ -12,15 +12,21 @@
 | [`compose.yaml`](compose.yaml)             | `make up` 啟動的 stack：Caddy、CardOut 與選用的 PostgreSQL。     |
 | [`Dockerfile`](Dockerfile)                 | `make up` 與 CI 從原始碼建置的映像檔，在 repository 根目錄建置。 |
 | [`Dockerfile.release`](Dockerfile.release) | 發行的映像檔：`goreleaser` 把預先建置的 binary 放進去。          |
+| `compose.shared.yaml`                      | 把 CardOut 放進[共用 project][shared]，疊在 `compose.yaml` 上。  |
 | [`compose.sh`](compose.sh)                 | `make up`、`down`、`rollback`、`export`、`import`、`backup`、    |
-|                                            | `restore` 的 script。                                            |
+|                                            | `restore` 的 script，及共用 project 的 `upgrade`、`recover`。    |
 | [`backup.sh`](backup.sh)                   | [每晚備份](#compose-部署的每晚備份)。                            |
-| [`lib.sh`](lib.sh)                         | `compose.sh` 與 `backup.sh` 共用的部分。                         |
+| [`upgrade.sh`](upgrade.sh)                 | [自動升級][upgrades]。                                           |
+| [`lib.sh`](lib.sh)                         | `compose.sh`、`backup.sh` 與 `upgrade.sh` 共用的部分。           |
 | [`compose_test.sh`](compose_test.sh)       | 以 stub 的 `docker` 測試 `compose.sh`；`make test` 會執行它。    |
+| [`upgrade_test.sh`](upgrade_test.sh)       | 以 stub `compose.sh` 測試 `upgrade.sh`；`make test` 會執行它。   |
 | `caddy/`                                   | `compose.yaml` 中 proxy 的設定。                                 |
 | `postgres/`                                | 在新的 PostgreSQL volume 上建立 role `cardout_app`。             |
-| `systemd/`                                 | Linux 的 unit：原生服務，以及這個 stack 的每晚備份。             |
+| `systemd/`                                 | Linux 的 unit：原生服務，以及這個 stack 的每晚備份與升級。       |
 | `launchd/`                                 | macOS 的 LaunchAgent。                                           |
+
+[shared]: ../docs/modes.zh-TW.md#共用的-compose-project
+[upgrades]: #共用-compose-project-的自動升級
 
 `compose.yaml` 以 repository 根目錄作為 project directory 執行，因此請用 `make up` 啟動，不要在本目錄直接執行
 `docker compose`；其他 compose 指令可用 `deploy/compose.sh dc <args>` 對它執行。
@@ -100,7 +106,9 @@ pg_restore --clean --if-exists --no-owner -d "$CARDOUT_DB_DSN" cardout.dump   # 
 [`systemd/cardout-backup.timer`](systemd/cardout-backup.timer) 每晚 03:00 到 03:15 之間執行 `deploy/backup.sh`；當時 host
 若關機，則在開機時補跑。它以 `make backup` 的 script 寫入 `CARDOUT_BACKUP_DIR`，檔名為 `cardout-<UTC time>.dump`
 （PostgreSQL）或 `.db`（SQLite），並保留最新的 `CARDOUT_BACKUP_KEEP` 份（預設 14）。它不涵蓋原生服務、其他地方的
-PostgreSQL，也不支援 macOS：沒有對應的 launchd 設定。這些檔案既不加密，也不會上傳。
+PostgreSQL，也不支援 macOS：沒有對應的 launchd 設定。這些檔案既不加密，也不會上傳。在[共用的 compose project][shared]
+中，開機時補跑的那次只在 `cardout-recover.service` 之後才開始；版本切換尚未完成時，備份會拒絕：它會失敗並發出通知，
+直到 `deploy/compose.sh recover` 完成或復原那次切換。
 
 ### 安裝（備份）
 
@@ -114,7 +122,7 @@ Unit 預期 checkout 位於 `/opt/cardout`。使用其他路徑時，請修改�
    sudo touch /mnt/backup/cardout/.cardout-backup
    ```
 
-   只有它的擁有者可以寫入。每個部署使用各自的目錄，因為這個工作依檔名刪除最舊的檔案；也不要放在 `/tmp` 或
+   它必須屬於執行這個工作的使用者（沒有設定 `User=` 時為 root），且只有該使用者可以寫入。每個部署使用各自的目錄，因為這個工作依檔名刪除最舊的檔案；也不要放在 `/tmp` 或
    `/var/tmp` 之下，unit 看到的是私有的空目錄。
 
 2. 在 `/opt/cardout/.env` 加入設定。設定了 `CARDOUT_ALERT_SLACK_WEBHOOK` 時，失敗會發到那裡；沒有設定時，失敗只出現在
@@ -173,6 +181,186 @@ sudo systemctl disable --now cardout-backup.timer
 ```
 
 還原之後（見[使用 Compose](../docs/modes.zh-TW.md#使用-compose)）再重新啟用。
+
+## 共用 compose project 的自動升級
+
+CardOut 在[共用的 compose project][shared] 中執行時，host 可以自行安裝新的發行版。[WUD（What's up
+Docker?）](https://github.com/getwud/wud)監看兩個顏色，registry 出現[升級範圍](../docs/modes.zh-TW.md#以發行版取代建置)內
+較新的 tag 時，它的 command trigger 把那個版本寫進通知檔 `/opt/cardout/cardout-data/notice/version`。它只做這件事：WUD
+絕不動 CardOut 的容器。在 host 上：
+
+| Unit                            | 作用                                                      |
+| ------------------------------- | --------------------------------------------------------- |
+| `cardout-upgrade.path`          | 有通知檔時啟動 `cardout-upgrade.service`。                |
+| `cardout-upgrade.service`       | 執行 `deploy/upgrade.sh`，安裝通知檔指定的版本。          |
+| `cardout-upgrade.timer`         | 開機 2 分鐘後，以及每次執行 10 分鐘後再執行它，以便重試。 |
+| `cardout-upgrade-alert.service` | 工作被強制終止，或無法自行回報失敗時發出通知。            |
+| `cardout-recover.service`       | 開機時完成或復原被重新開機或斷電中斷的切換。              |
+
+`deploy/upgrade.sh` 在讀取通知檔之前先把它移出 WUD 能碰到的地方，只接受內容為 `X.Y.Z` 的小型一般檔案，而且絕不印出內容。
+這次移動是 rename，絕不是複製：無法 rename 時，例如跨檔案系統、bind mount 或 btrfs subvolume，通知檔留在原地，工作發出
+通知（coreutils 9.1 以上用 `mv --no-copy`，更早的版本用 perl 的 `rename`）。不是一般檔案的通知，例如目錄，會被丟棄並以
+格式不符通知。目錄中的內容以不遞迴的方式刪除，因此剩下的東西（例如其中的目錄）會以 `notice.XXXXXX` 留在
+`CARDOUT_STATE_DIR` 中，由你刪除。在刪除之前，每次執行都以狀態 79 失敗，格式不符的通知每天會再發一次，任何有效的通知之後
+也會立刻再發一次。
+它把待安裝的版本記在 `CARDOUT_STATE_DIR` 的 `upgrade` 檔案中，並執行 `deploy/compose.sh upgrade X.Y.Z`；不比較新、超出
+範圍或被擋下的版本會被略過（見[以發行版取代建置](../docs/modes.zh-TW.md#以發行版取代建置)）：
+
+| `compose.sh upgrade` 的結果      | 工作的處理                                             |
+| -------------------------------- | ------------------------------------------------------ |
+| 已安裝（0），或沒有要做的事（3） | 忘掉這個版本。                                         |
+| 沒有變成 ready（5）              | 忘掉它並發出通知；先前的版本提供服務，新版本被擋下。   |
+| 另一個指令持有 lock（75）        | 保留它，不計入嘗試次數；由 timer 重試。                |
+| 沒有任何版本在服務（6）          | 立刻通知，並計入一次嘗試。                             |
+| 其他任何錯誤                     | 計入一次嘗試；由 timer 重試，第 5 次失敗時通知並停止。 |
+
+`compose.sh upgrade` 在取得 lock 之前就拉取發行版，所以緩慢的 registry 不會擋住備份。一次執行只試一個版本一次。執行期間
+送達的通知在它之後處理；比待安裝版本舊的通知，在該版本還有嘗試次數時會被忽略。被中斷
+的切換留下 journal 時，工作會先執行 `deploy/compose.sh recover`，最多等 Docker 5 分鐘。
+
+### 安裝（升級）
+
+先設定好[共用的 compose project][shared]，以 `make up RELEASE=X.Y.Z` 安裝一個發行版，並像[安裝（備份）](#安裝備份)
+步驟 3 那樣把 checkout 交給 root。Unit 預期 checkout 位於 `/opt/cardout`。
+
+1. 建立通知目錄。它必須與 `CARDOUT_STATE_DIR`（預設 `cardout-data/deploy`，就在它旁邊）位於同一個檔案系統，且不是另一個
+   目錄的 bind mount：工作以 rename 取走通知檔，而 rename 無法跨檔案系統，否則每個通知都會留在原地並發出通知。
+
+   ```sh
+   sudo install -d -m 0700 /opt/cardout/cardout-data/notice
+   ```
+
+2. 給 WUD 一個名為 `cardout` 的 `command` trigger，並把這個目錄（只有這一個）掛載到 `/notice`。在上層檔案的 WUD 服務
+   （這裡是 `whatsupdocker`）上：
+
+   ```yaml
+   services:
+     whatsupdocker:
+       environment:
+         WUD_TRIGGER_COMMAND_CARDOUT_CMD: >-
+           printf '%s\n' "$$update_kind_remote_value" > /notice/.version.$$$$
+           && mv -f /notice/.version.$$$$ /notice/version
+       volumes:
+         - /opt/cardout/cardout-data/notice:/notice
+   ```
+
+   Compose 讀過檔案後，`$$` 就是一個 `$`，所以 `$$$$` 到 shell 時是 `$$`，也就是它的 process ID。這個指令先把新 tag
+   寫進自己專屬的暫存檔，再 rename 成 `/notice/version`，所以工作絕不會讀到寫了一半的版本。WUD 對每個被監看的容器各執行
+   一次這個指令，所以切換期間兩次執行可能重疊：每次各有自己的暫存檔，以最後一次 rename 為準。
+   兩個顏色帶著搭配它的 label，來自 `compose.shared.yaml`：`wud.watch=true`；`wud.trigger.include=command.cardout`，同時
+   讓 WUD 的其他 trigger 不作用在它們身上；以及來自 `.env.image` 中 `CARDOUT_WUD_TAGS` 的 `wud.tag.include`，在安裝發行版
+   之前不符合任何 tag。以 `docker compose -f /srv/docker-compose/all-in-one.yml up -d whatsupdocker` 套用。WUD 對每個新
+   tag 只執行一次這個指令，失敗也只記在日誌，所以第一個發行版出來之後請看它的日誌。
+
+3. 在 `/opt/cardout/.env` 設定 `CARDOUT_ALERT_SLACK_WEBHOOK`，與備份相同。沒有它時，失敗只出現在 journal 與
+   `systemctl --failed`，而且每次失敗的執行都會警告 `CARDOUT_ALERT_SLACK_WEBHOOK is not set`。
+
+4. Checkout 不在 `/opt/cardout` 時，請修改每個 unit 中的路徑：`cardout-upgrade.path` 的 `PathExists=`，以及
+   `cardout-upgrade.service`、`cardout-upgrade-alert.service` 與 `cardout-recover.service` 的 `WorkingDirectory=`。
+   在 `cardout-upgrade.service` 中請保留前面的 `-`，如 `WorkingDirectory=-/opt/cardout`：有它時，路徑錯誤會讓這次執行
+   失敗，而不是讓 unit 在執行任何指令之前就停下，因此 `ExecStopPost=` 中 30 秒的暫停仍會執行。沒有它時，path unit 會
+   立刻再次啟動工作，因為 `StartLimitIntervalSec=0` 從不讓它停下。
+
+   已知限制：`cardout-upgrade-alert.service` 與 `cardout-recover.service` 使用沒有 `-` 的
+   `WorkingDirectory=/opt/cardout` 與相對的 script 路徑。這個路徑不存在或有誤時，它們會在 script 執行之前就失敗，無法發出
+   Slack 通知，失敗只出現在 `systemctl --failed` 與 journal。安裝之後，以及每次搬移 checkout 之後，請看一次
+   `systemctl --failed`。
+
+5. 安裝五個 unit，啟用 path、timer 與開機時的復原：
+
+   ```sh
+   cd /opt/cardout
+   sudo install -m 0644 deploy/systemd/cardout-upgrade.path deploy/systemd/cardout-upgrade.timer \
+     deploy/systemd/cardout-upgrade.service deploy/systemd/cardout-upgrade-alert.service \
+     deploy/systemd/cardout-recover.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable cardout-recover.service
+   sudo systemctl enable --now cardout-upgrade.path cardout-upgrade.timer
+   ```
+
+`cardout-upgrade.service` 與 `cardout-upgrade-alert.service` 不需啟用：由 path、timer 與 `OnFailure=` 啟動它們。`.env`
+沒有 `CARDOUT_COMPOSE_FILE` 時，工作與復原都會失敗並說明原因；這時請停用這些 unit。
+
+### 檢查（升級）
+
+```sh
+systemctl list-timers cardout-upgrade.timer              # 必須顯示下一次執行時間
+systemctl is-enabled cardout-upgrade.path cardout-recover.service
+sudo systemctl start cardout-upgrade.service             # 沒有通知、也沒有要試的版本時立刻結束
+journalctl -u cardout-upgrade.service -n 20              # 「... is installed」與任何警告
+sudo cat /opt/cardout/cardout-data/deploy/upgrade        # 還待安裝的版本（若有）
+sudo systemctl start cardout-upgrade-alert.service       # 發出一則測試通知；沒有 webhook 時會失敗
+```
+
+`deploy/upgrade.sh` 沒有剩下要做的事時以 0 結束；還有版本待試時以 75 結束（systemd 視為成功）；失敗且通知已發出或仍欠著時
+以 79 結束；失敗而沒有告知任何人時以 1 結束。執行失敗後，或仍留有通知檔時，unit 會等 30 秒，path unit 才能啟動下一次執行；
+一次執行最多查看 5 次新的通知。
+
+無法取走的通知，例如 state 目錄位於另一個檔案系統或無法寫入時，會留在原地，因此 path unit 大約每 30 秒再啟動一次工作，
+直到原因排除為止。它只通知一次 `a notice could not be moved`，不會每次執行都通知。請修正這個目錄，或在那之前
+[暫停升級](#暫停--恢復--移除升級)。
+
+### 放棄之後
+
+同一個版本失敗 5 次後，工作通知一次並放下它：timer 與同一版本的通知都不會再試。排除原因後，重新給它 5 次嘗試，並立刻開始：
+
+```sh
+cd /opt/cardout
+sudo bash deploy/upgrade.sh retry
+```
+
+`make up RELEASE=` 到達該版本或更新的版本，也會結束等待；其他版本的通知則會取代它。沒有變成 ready 的版本則是被擋下：
+以 `sudo make up RELEASE=X.Y.Z` 再試一次。
+
+### 暫停 / 恢復 / 移除（升級）
+
+暫停：通知與 timer 都不再啟動這個工作。
+
+```sh
+sudo systemctl disable --now cardout-upgrade.path cardout-upgrade.timer
+```
+
+正在進行的執行會跑到結束；`sudo systemctl stop cardout-upgrade.service` 會停止它，它已開始的切換會被復原。WUD 仍會寫入
+通知，最新的一則留在通知目錄中等待。請保持 `cardout-recover.service` 啟用：`make up RELEASE=` 也會留下 journal。
+
+恢復：期間留下的通知會立刻被取走，仍待嘗試的版本則等 timer。
+
+```sh
+sudo systemctl enable --now cardout-upgrade.path cardout-upgrade.timer
+```
+
+移除：先確認沒有未完成的切換（這時 `deploy/compose.sh recover` 什麼都不印），再移除這些 unit：
+
+```sh
+cd /opt/cardout
+sudo bash deploy/compose.sh recover
+sudo systemctl disable --now cardout-upgrade.path cardout-upgrade.timer cardout-recover.service
+sudo systemctl stop cardout-upgrade.service
+sudo rm /etc/systemd/system/cardout-upgrade.path /etc/systemd/system/cardout-upgrade.timer \
+  /etc/systemd/system/cardout-upgrade.service /etc/systemd/system/cardout-upgrade-alert.service \
+  /etc/systemd/system/cardout-recover.service
+sudo systemctl daemon-reload
+```
+
+接著從上層檔案的 WUD 服務拿掉 `WUD_TRIGGER_COMMAND_CARDOUT_CMD` 與 `/notice` volume 並套用，再刪除通知目錄，以及工作在
+`CARDOUT_STATE_DIR` 中保存的東西：`upgrade`、`owed.*` 與 `told.*` 檔案，以及任何 `notice.*` 目錄。保留 `held`、
+`rollback` 與 `switch`，`make up` 與 `make rollback` 會用到它們。`cardout-backup.service` 提到 `cardout-recover.service`
+只是為了在它之後啟動，不需要修改。
+
+### 升級通知
+
+通知發到 `CARDOUT_ALERT_SLACK_WEBHOOK`，格式為 `CardOut upgrade failed on <host>: <reason>`，是固定文字，最多帶一個檢查過的
+版本。每個問題在持續期間只通知一次，再次發生時會再通知。無法發出的通知會欠著：以空檔 `owed.<kind>` 保留在 state 目錄中，
+之後的執行（包括 timer 的）會一直嘗試發出，直到成功。升級成功時發出一次 `CardOut upgraded <old> -> <new> on <host>`：
+這是消息而非告警，所以無法發出時就遺失，不會欠著。一些限制：
+
+- `deploy/upgrade.sh` 有語法錯誤時（例如編輯出錯），無法發出通知：`cardout-upgrade-alert.service` 執行的是同一個 script。
+  每次變更 checkout 之後，請看一次 `systemctl --failed`。
+- `cardout-recover.service` 無法完成或復原切換時會通知。Journal 被標為 stuck 時，工作把它留給你處理並通知（見
+  [中斷的切換](../docs/modes.zh-TW.md#中斷的切換)）。
+- 一次嘗試失敗，而 journal 又無法復原時，可能收到兩則通知，各說一件事。
+- 發行版依 tag 拉取，registry 允許其擁有者移動 tag，也不檢查 digest 或簽章。能把 tag 推到 `ghcr.io/cmj0121/cardout` 的人，
+  就能讓工作在升級範圍內安裝他自己的 image。請保護該 package 的推送權限，以及 release workflow 的 token。
 
 ## systemd（Linux）
 

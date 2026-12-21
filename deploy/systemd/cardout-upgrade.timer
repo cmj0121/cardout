@@ -1,0 +1,12 @@
+# Runs cardout-upgrade.service again for a version that is still to be installed, after a fault or
+# while a backup ran. With nothing to install the job ends at once. For CARDOUT_COMPOSE_FILE only.
+[Unit]
+Description=Try again to install a new CardOut release
+Documentation=https://github.com/cmj0121/cardout
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target

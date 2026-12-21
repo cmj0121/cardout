@@ -15,6 +15,7 @@ SUBDIR := cmd internal web skill tests deploy
 override CONFIRM := $(value CONFIRM)
 override FILE := $(value FILE)
 override ON_CONFLICT := $(value ON_CONFLICT)
+override RELEASE := $(value RELEASE)
 override REPLACE_DAMAGED := $(value REPLACE_DAMAGED)
 
 all: $(SUBDIR) 		# default action
