@@ -49,9 +49,10 @@ its own, and passes the other targets to the layer that owns them:
 | `deploy`   | Docker, compose and the service files  | `up`, `down`, `export`, `import`, `backup`, `restore` |
 
 `make run` runs `cardout serve` without building, `make test` runs pre-commit, then in each layer `gofmt`, `go vet`
-and `make cover` (the Go tests and the web UI tests, Node 22.8 or later), and in `deploy` the `deploy/compose.sh`
-tests; `make -C web test` runs one layer alone. `make test-pg` runs the Go tests against the PostgreSQL database in
-`CARDOUT_TEST_PG_DSN` as well, and `make clean` removes `bin/` and each layer's `coverage.out`.
+and `make cover` (the Go tests and the web UI tests, Node 22.8 or later), and in `deploy` the tests of
+`deploy/compose.sh`, `deploy/backup.sh` and `deploy/upgrade.sh`; `make -C web test` runs one layer alone.
+`make test-pg` runs the Go tests against the PostgreSQL database in `CARDOUT_TEST_PG_DSN` as well, and `make clean`
+removes `bin/` and each layer's `coverage.out`.
 `make stress` builds `cardout` into a temporary directory, starts it on SQLite and load-tests it from outside with
 `tests/stress`, writing `bin/stress/report.json` and `bin/stress/summary.md`; it exits non-zero when a scenario
 misses its threshold. Its scenarios are `card_wait` (the waiter cap), `sse_fanout` (the repo and member event-stream
@@ -85,6 +86,8 @@ prints the board URL once `/readyz` passes. `make down` stops and removes the co
 volumes. `make rollback` goes back to the version before the last `make up`, and `make backup` and `make restore` copy
 the whole database. `make export FILE=board.json` and `make import FILE=board.json` copy the board.
 `ON_CONFLICT=replace` replaces a repository that is already on the server. See [Docker](modes.md#docker).
+With `CARDOUT_COMPOSE_FILE` set, CardOut runs inside another compose project, and `make up RELEASE=X.Y.Z` pulls
+that release instead of building the checkout; see [A shared compose project](modes.md#a-shared-compose-project).
 
 `cardout serve` takes a leader lock before it opens the database, so two processes never write one file. SQLite
 locks `<dsn>.leader.lock` with `flock`. PostgreSQL holds `pg_advisory_lock` on its own connection. The main

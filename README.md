@@ -91,7 +91,8 @@ or secrets, and `make import FILE=board.json` loads that file. Import refuses wh
 `make import FILE=board.json ON_CONFLICT=replace` replaces those repositories. To run the binary on your own machine
 instead, with no sign-in or token, `make build && bin/cardout serve` serves the board on `http://127.0.0.1:8080`
 (see [Build from source](docs/build.md)). [Docker](docs/modes.md#docker) covers `docker run`, PostgreSQL, a TLS proxy
-and releases. Before you open a server to others, go through the
+and releases, and [a shared compose project](docs/modes.md#a-shared-compose-project) that installs new releases by
+itself. Before you open a server to others, go through the
 [Production checklist](docs/modes.md#production-checklist).
 
 To run the end-to-end tests on your machine, install Chrome or Chromium (set `CARDOUT_E2E_CHROME` to its executable

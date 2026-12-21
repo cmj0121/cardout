@@ -10,15 +10,21 @@ The Docker files in this directory are behind `make up` and the released image (
 | [`compose.yaml`](compose.yaml)             | The stack `make up` starts: Caddy, CardOut and optional PostgreSQL.     |
 | [`Dockerfile`](Dockerfile)                 | The image `make up` and CI build from source, from the repository root. |
 | [`Dockerfile.release`](Dockerfile.release) | The released image: `goreleaser` puts its prebuilt binary in it.        |
+| `compose.shared.yaml`                      | CardOut in a [shared compose project][shared], over `compose.yaml`.     |
 | [`compose.sh`](compose.sh)                 | What `make up`, `down`, `rollback`, `export`, `import`, `backup` and    |
-|                                            | `restore` run.                                                          |
+|                                            | `restore` run, and `upgrade` and `recover` in a shared project.         |
 | [`backup.sh`](backup.sh)                   | The [nightly backup](#nightly-backup-of-the-compose-deployment).        |
-| [`lib.sh`](lib.sh)                         | What `compose.sh` and `backup.sh` share.                                |
+| [`upgrade.sh`](upgrade.sh)                 | The [automatic upgrades][upgrades].                                     |
+| [`lib.sh`](lib.sh)                         | What `compose.sh`, `backup.sh` and `upgrade.sh` share.                  |
 | [`compose_test.sh`](compose_test.sh)       | Tests `compose.sh` against a stub `docker`; `make test` runs it.        |
+| [`upgrade_test.sh`](upgrade_test.sh)       | Tests `upgrade.sh` against a stub `compose.sh`; `make test` runs it.    |
 | `caddy/`                                   | The configuration of the proxy in `compose.yaml`.                       |
 | `postgres/`                                | Creates the role `cardout_app` on a new PostgreSQL volume.              |
-| `systemd/`                                 | Linux units: the native service, and the nightly backup of the stack.   |
+| `systemd/`                                 | Linux units: the native service, the nightly backup, the upgrades.      |
 | `launchd/`                                 | A macOS LaunchAgent.                                                    |
+
+[shared]: ../docs/modes.md#a-shared-compose-project
+[upgrades]: #automatic-upgrades-of-a-shared-compose-project
 
 `compose.yaml` runs with the repository root as its project directory, so start it with `make up`, not
 `docker compose` in this directory; `deploy/compose.sh dc <args>` runs any other compose command on it.
@@ -105,7 +111,9 @@ Each service section below shows the SQLite commands for its layout.
 03:15, or at boot when the host was off then. It runs `make backup`'s script into `CARDOUT_BACKUP_DIR`, as
 `cardout-<UTC time>.dump` (PostgreSQL) or `.db` (SQLite), and keeps the newest `CARDOUT_BACKUP_KEEP` (default 14). It
 does not cover the native service, a PostgreSQL elsewhere, or macOS: there is no launchd twin. The files are neither
-encrypted nor uploaded.
+encrypted nor uploaded. In a [shared compose project][shared] the run a boot catches up on starts only after
+`cardout-recover.service`, and a backup refuses while a switch of versions is unfinished: it fails and alerts until
+`deploy/compose.sh recover` has finished or undone the switch.
 
 ### Install (backup)
 
@@ -119,7 +127,8 @@ The units expect the checkout in `/opt/cardout`. For another path, change `Worki
    sudo touch /mnt/backup/cardout/.cardout-backup
    ```
 
-   Only its owner may write to it. Use one directory per deployment, since the job removes the oldest files by their
+   It must belong to the user the job runs as, root unless you set `User=`, and only that user may write to it. Use
+   one directory per deployment, since the job removes the oldest files by their
    name, and none under `/tmp` or `/var/tmp`, which the unit sees as private empty ones.
 
 2. Add the settings to `/opt/cardout/.env`. With `CARDOUT_ALERT_SLACK_WEBHOOK` set, a failure is posted there; without
@@ -178,6 +187,200 @@ sudo systemctl disable --now cardout-backup.timer
 ```
 
 Restore (see [With Compose](../docs/modes.md#with-compose)), then enable it again.
+
+## Automatic upgrades of a shared compose project
+
+When CardOut runs in a [shared compose project][shared], the host can install a new release by itself. [WUD (What's
+up Docker?)](https://github.com/getwud/wud) watches the two colors and, when the registry has a newer tag within the
+[upgrade range](../docs/modes.md#releases-instead-of-builds), its command trigger writes that version to the notice
+`/opt/cardout/cardout-data/notice/version`. That is all it does: WUD never touches CardOut's containers. On the host:
+
+| Unit                            | What it does                                                               |
+| ------------------------------- | -------------------------------------------------------------------------- |
+| `cardout-upgrade.path`          | Starts `cardout-upgrade.service` when a notice is there.                   |
+| `cardout-upgrade.service`       | Runs `deploy/upgrade.sh`, which installs the version a notice names.       |
+| `cardout-upgrade.timer`         | Runs it 2 minutes after boot and 10 minutes after each run, to try again.  |
+| `cardout-upgrade-alert.service` | Alerts when the job was killed or could not report its own failure.        |
+| `cardout-recover.service`       | At boot, finishes or undoes a switch that a reboot or a power cut stopped. |
+
+`deploy/upgrade.sh` moves the notice out of WUD's reach before it reads it, takes it only when it is a small regular
+file that holds `X.Y.Z`, and never prints it. The move is a rename and never a copy: where a rename cannot be done,
+as across filesystems, a bind mount or a btrfs subvolume, the notice stays and the job alerts (it uses
+`mv --no-copy` on coreutils 9.1 and later, perl's `rename` before). A notice that is not a regular file, such as a
+directory, is dropped and alerted as malformed. What a directory holds is removed without recursion, so anything
+left, such as a directory in it, stays in `CARDOUT_STATE_DIR` as `notice.XXXXXX` for you to remove. Until you do,
+every run fails with status 79, and the malformed alert comes again each day and right after any valid notice. It
+keeps the
+version still to install in the file `upgrade` of `CARDOUT_STATE_DIR` and runs `deploy/compose.sh upgrade X.Y.Z`,
+which leaves out a version that is not newer, outside the range or held (see
+[Releases instead of builds](../docs/modes.md#releases-instead-of-builds)):
+
+| `compose.sh upgrade` says           | The job                                                                     |
+| ----------------------------------- | --------------------------------------------------------------------------- |
+| installed (0), or nothing to do (3) | Forgets the version.                                                        |
+| did not become ready (5)            | Forgets it and alerts; the previous version serves and the new one is held. |
+| another command holds the lock (75) | Keeps it, without counting a try; the timer tries again.                    |
+| nothing serves (6)                  | Alerts at once, and counts a try.                                           |
+| any other fault                     | Counts a try; the timer tries again, and the 5th failure alerts and stops.  |
+
+`compose.sh upgrade` pulls the release before it takes the lock, so a slow registry holds up no backup. One run
+tries a version once. A notice that comes during a run is handled after it; one older than the version still
+to install is ignored while that version has tries left. When a journal is left from a switch that was cut short,
+the job first runs `deploy/compose.sh recover`, waiting up to 5 minutes for Docker.
+
+### Install (upgrades)
+
+First set up the [shared compose project][shared] and install a release with `make up RELEASE=X.Y.Z`, with the
+checkout given to root as in step 3 of [Install (backup)](#install-backup). The units expect the checkout in
+`/opt/cardout`.
+
+1. Make the notice directory. It must be on the same filesystem as `CARDOUT_STATE_DIR` (default
+   `cardout-data/deploy`, beside it), and not a bind mount of another directory: the job takes a notice with a
+   rename, which cannot cross filesystems, and otherwise leaves every notice where it is and alerts.
+
+   ```sh
+   sudo install -d -m 0700 /opt/cardout/cardout-data/notice
+   ```
+
+2. Give WUD a `command` trigger named `cardout` and mount that directory, and only that one, at `/notice`. In the
+   parent file, on the WUD service (here `whatsupdocker`):
+
+   ```yaml
+   services:
+     whatsupdocker:
+       environment:
+         WUD_TRIGGER_COMMAND_CARDOUT_CMD: >-
+           printf '%s\n' "$$update_kind_remote_value" > /notice/.version.$$$$
+           && mv -f /notice/.version.$$$$ /notice/version
+       volumes:
+         - /opt/cardout/cardout-data/notice:/notice
+   ```
+
+   `$$` is a `$` once compose has read the file, so `$$$$` reaches the shell as `$$`, its process ID. The command
+   writes the new tag to a temporary file of its own and renames it to `/notice/version`, so the job never reads half
+   a version. WUD runs the command once per watched container, so during a switch two runs may overlap: each has its
+   own temporary file, and the last rename wins. The colors carry the labels that go with it, from
+   `compose.shared.yaml`: `wud.watch=true`, `wud.trigger.include=command.cardout`, which also keeps WUD's other
+   triggers off them, and `wud.tag.include` from `CARDOUT_WUD_TAGS` in `.env.image`, which matches no tag until a
+   release is installed. Apply it with `docker compose -f /srv/docker-compose/all-in-one.yml up -d whatsupdocker`.
+   WUD runs the command once per new tag and only logs a failure, so look at its log after the first release.
+
+3. Set `CARDOUT_ALERT_SLACK_WEBHOOK` in `/opt/cardout/.env`, as for the backup. Without it a failure shows only in
+   the journal and in `systemctl --failed`, and every run that fails warns `CARDOUT_ALERT_SLACK_WEBHOOK is not set`.
+
+4. For another checkout than `/opt/cardout`, edit the path in each unit: `PathExists=` in `cardout-upgrade.path`, and
+   `WorkingDirectory=` in `cardout-upgrade.service`, `cardout-upgrade-alert.service` and `cardout-recover.service`.
+   In `cardout-upgrade.service` keep the `-` in front, as in `WorkingDirectory=-/opt/cardout`: with it a wrong path
+   fails the run, instead of stopping the unit before any command, so the 30-second pause in `ExecStopPost=` still
+   runs. Without it the path unit would start the job again at once, as `StartLimitIntervalSec=0` never stops it.
+
+   A known limit: `cardout-upgrade-alert.service` and `cardout-recover.service` use a plain
+   `WorkingDirectory=/opt/cardout` and a relative script path. When that path is missing or wrong they fail before
+   their script runs, so no Slack alert can be posted, and the failure shows only in `systemctl --failed` and the
+   journal. Look at `systemctl --failed` after the install and after each move of the checkout.
+
+5. Install the five units, enable the path, the timer and the recovery at boot:
+
+   ```sh
+   cd /opt/cardout
+   sudo install -m 0644 deploy/systemd/cardout-upgrade.path deploy/systemd/cardout-upgrade.timer \
+     deploy/systemd/cardout-upgrade.service deploy/systemd/cardout-upgrade-alert.service \
+     deploy/systemd/cardout-recover.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable cardout-recover.service
+   sudo systemctl enable --now cardout-upgrade.path cardout-upgrade.timer
+   ```
+
+`cardout-upgrade.service` and `cardout-upgrade-alert.service` are not enabled: the path, the timer and `OnFailure=`
+start them. Without `CARDOUT_COMPOSE_FILE` in `.env` the job and the recovery fail and say so; disable the units then.
+
+### Check (upgrades)
+
+```sh
+systemctl list-timers cardout-upgrade.timer              # must show a next run
+systemctl is-enabled cardout-upgrade.path cardout-recover.service
+sudo systemctl start cardout-upgrade.service             # with no notice and nothing to try, ends at once
+journalctl -u cardout-upgrade.service -n 20              # "... is installed", and any warning
+sudo cat /opt/cardout/cardout-data/deploy/upgrade        # the version still to install, if any
+sudo systemctl start cardout-upgrade-alert.service       # posts a test alert; fails without a webhook
+```
+
+`deploy/upgrade.sh` exits 0 when nothing is left to do, 75 while a version is still to be tried (a success for
+systemd), 79 after a failure whose alert was posted or is owed, and 1 after one nobody was told of. After a failed run,
+or while a notice is left, the unit waits 30 seconds before the path unit may start the next run, and one run looks
+for a new notice at most 5 times.
+
+A notice that cannot be claimed, as when the state directory is on another filesystem or cannot be written, stays
+where it is, so the path unit starts the job again about every 30 seconds until the cause is fixed. It alerts once,
+`a notice could not be moved`, not at each run. Fix the directory, or
+[pause the upgrades](#pause--resume--uninstall-upgrades) until you can.
+
+### When it gives up
+
+After 5 failed tries of one version the job alerts once and leaves it: neither the timer nor a notice of the same
+version tries it again. Fix the cause, then start over with 5 new tries, at once:
+
+```sh
+cd /opt/cardout
+sudo bash deploy/upgrade.sh retry
+```
+
+A `make up RELEASE=` that reaches that version, or a later one, also ends the wait, and a notice of another version
+replaces it. A version that did not become ready is held instead: `sudo make up RELEASE=X.Y.Z` tries it again.
+
+### Pause / resume / uninstall (upgrades)
+
+Pause: no notice and no timer starts the job any more.
+
+```sh
+sudo systemctl disable --now cardout-upgrade.path cardout-upgrade.timer
+```
+
+A run that is under way goes on to its end; `sudo systemctl stop cardout-upgrade.service` stops it, and a switch it
+began is undone. WUD still writes notices, and the newest waits in the notice directory. Keep
+`cardout-recover.service` enabled: `make up RELEASE=` keeps a journal as well.
+
+Resume: a notice left meanwhile is taken at once, and a version still to be tried waits for the timer.
+
+```sh
+sudo systemctl enable --now cardout-upgrade.path cardout-upgrade.timer
+```
+
+Uninstall: first check that no switch is unfinished (`deploy/compose.sh recover` prints nothing then), then remove
+the units:
+
+```sh
+cd /opt/cardout
+sudo bash deploy/compose.sh recover
+sudo systemctl disable --now cardout-upgrade.path cardout-upgrade.timer cardout-recover.service
+sudo systemctl stop cardout-upgrade.service
+sudo rm /etc/systemd/system/cardout-upgrade.path /etc/systemd/system/cardout-upgrade.timer \
+  /etc/systemd/system/cardout-upgrade.service /etc/systemd/system/cardout-upgrade-alert.service \
+  /etc/systemd/system/cardout-recover.service
+sudo systemctl daemon-reload
+```
+
+Then take `WUD_TRIGGER_COMMAND_CARDOUT_CMD` and the `/notice` volume off the WUD service in the parent file, apply it,
+and remove the notice directory and what the job keeps in `CARDOUT_STATE_DIR`: the files `upgrade`, `owed.*` and
+`told.*`, and any `notice.*` directory. Leave `held`, `rollback` and `switch`, which `make up` and `make rollback`
+use. `cardout-backup.service` names `cardout-recover.service` only to start after it, which needs no change.
+
+### Upgrade alerts
+
+Alerts go to `CARDOUT_ALERT_SLACK_WEBHOOK` as `CardOut upgrade failed on <host>: <reason>`, fixed text with at most a
+checked version in it. Each trouble alerts once while it lasts, and again when it comes back. An alert that cannot be
+posted is owed: it is kept as an empty file `owed.<kind>` in the state directory, and later runs, the timer's too,
+post it until that works. A successful upgrade posts `CardOut upgraded <old> -> <new> on <host>` once: it is news, not
+an alert, so one that cannot be posted is lost, never owed. Some limits:
+
+- A syntax error in `deploy/upgrade.sh`, as after a bad edit, cannot alert: `cardout-upgrade-alert.service` runs the
+  same script. Look at `systemctl --failed` after each change to the checkout.
+- `cardout-recover.service` alerts when it cannot finish or undo a switch. While a journal is marked stuck, the job
+  leaves it to you and alerts (see [An interrupted switch](../docs/modes.md#an-interrupted-switch)).
+- A try that fails with a journal that cannot be recovered may give two alerts, one for each.
+- Releases are pulled by their tag, which the registry lets its owner move, with no check of a digest or a
+  signature. Whoever can push a tag to `ghcr.io/cmj0121/cardout` can get an image of their own installed by the
+  job, within the upgrade range. Guard the push rights of that package, and the token of the release workflow.
 
 ## systemd (Linux)
 

@@ -1166,8 +1166,8 @@ context at the next `make up`.
 It refuses:
 
 - a `FILE` that already exists;
-- a directory its group or others may write to. A checkout made with umask `002` is one: run `chmod go-w .`, or name a
-  `FILE` in another directory;
+- a directory its group or others may write to, or that belongs to another user. A checkout made with umask `002` is
+  one: run `chmod go-w .`, or name a `FILE` in another directory;
 - a `CARDOUT_DB_DSN` on another host or, in the bundled PostgreSQL, with another database name than `cardout`.
 
 `make backup`, `make up`, `make rollback`, `make restore` and `put-back` (below) exclude each other. A backup waits up
@@ -1242,8 +1242,8 @@ replace a backup. For a PostgreSQL elsewhere `make up` warns that it takes no co
 CardOut stopped it migrates the database without a word.
 
 `CARDOUT_SNAPSHOT_DIR` defaults to `./cardout-data/snapshots`, which `make up` creates for you alone. One of your own
-must not be writable by its group or others (`chmod 700`). Its dumps stay out of the image build by their name, wherever
-it is.
+must belong to you and not be writable by its group or others (`chmod 700`). Its dumps stay out of the image build by
+their name, wherever it is.
 
 A PostgreSQL dump restores with `make restore FILE=<dump>` as above. A SQLite snapshot is copied out of the volume
 first:
@@ -2087,7 +2087,7 @@ several lines.
 | -------------------------------- | -------------------------- | --------------------------------------------------- |
 | `CARDOUT_HOST_BIND`              | `127.0.0.1`                | The host address the port is published on.          |
 | `CARDOUT_HOST_PORT`              | `8080`                     | The published port.                                 |
-| `CARDOUT_PROXY_TRUSTED`          | none                       | Space-separated ranges of a proxy before Caddy.     |
+| `CARDOUT_PROXY_TRUSTED`          | none; shared: the gateway  | Space-separated ranges of a proxy before Caddy.     |
 | `CARDOUT_MEM_LIMIT`              | `1g`                       | Memory of one color.                                |
 | `CARDOUT_CPUS`                   | `2`                        | CPUs of one color.                                  |
 | `CARDOUT_PIDS_LIMIT`             | `512`                      | Processes of one color, its `git` ones included.    |
@@ -2097,6 +2097,11 @@ several lines.
 | `CARDOUT_SNAPSHOT_DIR`           | `./cardout-data/snapshots` | Where `make up` dumps PostgreSQL before an upgrade. |
 | `CARDOUT_SNAPSHOT_KEEP`          | `5`                        | How many of those copies stay, on SQLite too.       |
 | `CARDOUT_STATE_DIR`              | `./cardout-data/deploy`    | Where the record for `make rollback` is.            |
+| `CARDOUT_COMPOSE_FILE`           | none                       | The parent file of a [shared project][shared].      |
+| `CARDOUT_SUBNET`                 | `172.31.250.0/28`          | The subnet of CardOut's network there.              |
+| `CARDOUT_GATEWAY`                | `172.31.250.1`             | That network's gateway.                             |
+| `CARDOUT_PROXY_ADDRESS`          | `172.31.250.2`             | The fixed address of `proxy` in that network.       |
+| `CARDOUT_IP_RANGE`               | `172.31.250.8/29`          | Where that network's other addresses come from.     |
 | `CARDOUT_BACKUP_DIR`             | none, required by the job  | Where the [nightly backup][nightly] writes.         |
 | `CARDOUT_BACKUP_KEEP`            | `14`                       | How many nightly backups stay.                      |
 | `POSTGRES_PASSWORD`              | none                       | The password of the administrator `cardout`.        |
@@ -2104,6 +2109,7 @@ several lines.
 | `CARDOUT_ALLOW_WEAK_PG_PASSWORD` | off                        | `1` lets `POSTGRES_PASSWORD` be `change-me`.        |
 
 [nightly]: ../deploy/README.md#nightly-backup-of-the-compose-deployment
+[shared]: #a-shared-compose-project
 
 Both colors run while `make up` switches, so the host needs twice the limits of one. The proxy and the number of
 processes of `postgres` have fixed limits. The defaults are starting values: watch `docker stats` under your own load.
@@ -2225,8 +2231,9 @@ It goes back one version only: afterwards there is no previous one until the nex
 is, so check out the older commit as well, or the next `make up` builds and installs the newer version again.
 
 It refuses, with nothing changed, when there is no record or no previous version in it, when the image is gone (such as
-after `docker image prune -a`), and when others may write to the state directory (`chmod 700` it and check the record
-first). `make up` writes no record into such a directory, and says so in a warning.
+after `docker image prune -a`), and when others may write to the state directory or it belongs to another user
+(`chown` it to yourself and `chmod 700` it, then check the record). `make up` writes no record into such a directory,
+and says so in a warning.
 
 **When the down migration fails**, CardOut stays stopped. The output names the newest copy `make up` took before an
 upgrade and the commands that restore it: on SQLite a `cardout restore` of the snapshot in the volume; on the bundled
@@ -2234,6 +2241,260 @@ PostgreSQL the commands that set the database aside, then `make restore FILE=<du
 [With Compose](#with-compose)). For a PostgreSQL elsewhere there is no such copy: restore your own backup with
 `pg_restore`. Rows written after that copy are lost. Then run the same `make rollback CONFIRM=…` again, which finds
 the older table version and starts the previous image. An interrupted run is finished the same way.
+
+### A shared compose project
+
+On a host where one compose project already runs other services, CardOut can join that project instead of being one
+of its own: the parent compose file includes `deploy/compose.yaml` with
+[`deploy/compose.shared.yaml`](../deploy/compose.shared.yaml) over it, and `CARDOUT_COMPOSE_FILE` in CardOut's `.env`
+names the parent file. In this shared mode `make up` runs the released images `ghcr.io/cmj0121/cardout:<version>` and
+never builds the checkout, and the host can install a new release by itself when WUD sees one (see
+[Automatic upgrades](../deploy/README.md#automatic-upgrades-of-a-shared-compose-project)). With
+`CARDOUT_COMPOSE_FILE` unset or empty, nothing changes: CardOut is a project of its own, as above.
+
+The examples use the checkout `/opt/cardout`, the parent file `/srv/docker-compose/all-in-one.yml` and the public
+URL `https://cards.example.com`; put your own in their place.
+
+#### Including CardOut
+
+1. Give the checkout to root, as the [upgrade units](../deploy/README.md#automatic-upgrades-of-a-shared-compose-project)
+   run its scripts as root, and let the group `docker` read `.env`, so that its members can still run
+   `docker compose` on the parent file:
+
+   ```sh
+   sudo chown -R root:root /opt/cardout
+   sudo chmod -R go-w /opt/cardout
+   sudo chown root:docker /opt/cardout/.env
+   sudo chmod 640 /opt/cardout/.env
+   ```
+
+   In shared mode `make up` expects the group to read `.env`, and warns only when others may
+   (`chmod 640 .env`).
+
+2. Add the shared-mode settings to `/opt/cardout/.env`, beside those of [service mode](#compose) and
+   `CARDOUT_ALERT_SLACK_WEBHOOK` for the alerts:
+
+   ```sh
+   CARDOUT_COMPOSE_FILE=/srv/docker-compose/all-in-one.yml
+   CARDOUT_MODE=service
+   CARDOUT_DB_DRIVER=sqlite
+   CARDOUT_PUBLIC_URL=https://cards.example.com
+   CARDOUT_HOST_BIND=127.0.0.1
+   CARDOUT_HOST_PORT=8090
+   CARDOUT_SUBNET=172.31.250.0/28
+   CARDOUT_GATEWAY=172.31.250.1
+   ```
+
+   Pick a `CARDOUT_HOST_PORT` no other service of the host takes, and a subnet no route of the host covers
+   (`ip route`); see [The network](#the-network).
+
+3. Create an empty `.env.image` once, only when there is none. The include reads it, and while it is missing every
+   command on the parent file fails. `make up` writes it from then on; do not edit it.
+
+   ```sh
+   cd /opt/cardout
+   [ -e .env.image ] || sudo install -m 0644 /dev/null .env.image
+   ```
+
+4. Add CardOut to the parent file. The later env file wins, so `.env.image` comes after `.env`:
+
+   ```yaml
+   include:
+     - path:
+         - /opt/cardout/deploy/compose.yaml
+         - /opt/cardout/deploy/compose.shared.yaml
+       project_directory: /opt/cardout
+       env_file:
+         - /opt/cardout/.env
+         - /opt/cardout/.env.image
+   ```
+
+5. Install a release, and check what runs:
+
+   ```sh
+   cd /opt/cardout
+   sudo make up RELEASE=0.1.0
+   sudo deploy/compose.sh dc ps
+   ```
+
+   A first install that fails leaves nothing to undo: run it again once the cause is fixed.
+
+What shared mode asks of the parent project:
+
+- **An absolute path.** `CARDOUT_COMPOSE_FILE` must be the absolute path of an existing file, in another directory
+  than the checkout. Otherwise every command refuses, with nothing changed.
+- **No `CARDOUT_*` beside the parent.** Compose puts the `.env` next to the parent file over the env files of the
+  include, while `compose.sh` reads only `/opt/cardout/.env`. Every command refuses while that `.env` sets a
+  `CARDOUT_*` key, and names the key: move it to `/opt/cardout/.env`.
+- **SQLite only.** `CARDOUT_DB_DRIVER` must be `sqlite` or unset; PostgreSQL is not supported in shared mode.
+- **Reserved names.** The services `proxy`, `postgres`, `cardout-blue` and `cardout-green`, and the network
+  `cardout`, become the parent project's, so the parent file and its other includes must not define them.
+- **The profile `cardout`.** `proxy` and both colors are in it, so a plain `docker compose up -d` on the parent file
+  neither starts a second writer nor recreates the proxy without its `Caddyfile` checksum. Run CardOut with `make` and
+  `deploy/compose.sh dc <args>`, which is `docker compose -f <parent> --profile cardout <args>` from the parent's
+  directory, in the same project as a command typed there by hand.
+- **Other services stay.** Shared mode never removes orphans. `make down` stops and removes `proxy`,
+  `cardout-blue` and `cardout-green` alone; the volumes, the network and every other service stay.
+- **No override.** The checkout's `compose.override.yaml` is not included, so it cannot mount a GitHub App key.
+
+#### Releases instead of builds
+
+| Command                           | What it does in shared mode                                                    |
+| --------------------------------- | ------------------------------------------------------------------------------ |
+| `make up RELEASE=X.Y.Z`           | Pulls `ghcr.io/cmj0121/cardout:X.Y.Z` and switches to it.                      |
+| `make up`                         | Applies the saved image again, as after an `.env` edit; pulls only if missing. |
+| `make rollback CONFIRM=<image>`   | Goes back to the previous release, and holds the one it left.                  |
+| `deploy/compose.sh upgrade X.Y.Z` | The switch of the upgrade job, within the limits below.                        |
+| `deploy/compose.sh recover`       | Finishes or undoes a switch that was cut short (see below).                    |
+
+`make up RELEASE=X.Y.Z` pulls before it touches anything running, so a failed pull changes nothing, and before it
+takes the lock, so a slow registry holds up no backup; then it switches
+colors as `make up` does above, and rolls back on its own when the new version does not become ready. Once the new
+color serves, it saves the image in `.env.image` (`CARDOUT_IMAGE`, and `CARDOUT_WUD_TAGS`, the tags WUD is to look
+for), so a later plain compose command and a reboot keep that version. Do not set either of them in `.env`:
+`compose.sh` sets both itself. `make up` without `RELEASE` refuses while no version is installed yet and names
+`RELEASE=`; a `RELEASE` older than the installed version is refused too, with a pointer to `make rollback`. Outside
+shared mode `make up` builds the checkout and refuses a `RELEASE`.
+
+The host keeps the current and the previous release image and removes older ones. `make rollback` works as
+[above](#going-back-with-make-rollback), with `CONFIRM=ghcr.io/cmj0121/cardout:<previous version>`, and it runs that
+image itself, without retagging it as `cardout:local`.
+
+`deploy/compose.sh upgrade X.Y.Z` is `make up RELEASE=X.Y.Z` for the job: under the lock it first exits 3, with
+nothing changed, when the version is not newer than the installed one, not within the range below, or held. It never
+starts CardOut from nothing: with no color running it exits 1. The range it may go to by itself:
+
+- while the major version is 0, patches of the running minor (`0.1.0` to `0.1.4`, not to `0.2.0`);
+- from 1.0, patches and minors of the running major (`1.2.0` to `1.3.1`, not to `2.0.0`).
+
+Anything else is for an operator, with `make up RELEASE=X.Y.Z`. `CARDOUT_WUD_TAGS` follows the installed version
+(`^0\.1\.\d+$` on 0.1, `^1\.\d+\.\d+$` from 1.0), so after a manual upgrade to a new minor WUD offers that minor's
+patches.
+
+A **held** version, listed in the file `held` of `CARDOUT_STATE_DIR`, is one `upgrade` leaves out: a release that
+did not become ready, and the version `make rollback` left. `make up RELEASE=` of it tries it again and, when it
+succeeds, takes it off the list.
+
+In shared mode `make up`, `upgrade`, `recover` and `make rollback` exit with:
+
+| Status | Meaning                                                                                   |
+| ------ | ----------------------------------------------------------------------------------------- |
+| 0      | CardOut serves the wanted version.                                                        |
+| 3      | `upgrade` only: nothing to do (not newer, out of range, or held).                         |
+| 5      | The new version did not become ready; the previous one serves again; the new one is held. |
+| 6      | Rolling back failed and nothing serves; the journal stays (see below).                    |
+| 75     | Another command holds the lock; nothing changed.                                          |
+| other  | Not upgraded; the running version was not touched, or serves again (a pull, the disk, a   |
+|        | snapshot, the schema, a setting, a signal, or a proxy that does not answer).              |
+
+Every command that takes the lock exits 75 in shared mode when another one holds it, `make backup` included.
+
+#### The network
+
+CardOut gets a network of its own, `<project>_cardout`, with the subnet `CARDOUT_SUBNET` (default
+`172.31.250.0/28`) and the gateway `CARDOUT_GATEWAY` (default `172.31.250.1`). A proxy on the host reaches Caddy from
+that gateway, so in shared mode `CARDOUT_PROXY_TRUSTED` defaults to the gateway alone (`/32`). Caddy itself has the
+fixed address `CARDOUT_PROXY_ADDRESS` (default `172.31.250.2`), and `CARDOUT_TRUSTED_PROXY` defaults to that address
+alone (`/32`): a process on the host reaches a color from the gateway, and CardOut does not believe its headers. Set
+them only to override that. Docker does not reserve a fixed address, so the colors and every other container get
+theirs from `CARDOUT_IP_RANGE` (default `172.31.250.8/29`) alone, and none can take the proxy's, in whatever order
+they start. `CARDOUT_PROXY_ADDRESS` must be an address of the subnet other than its first, its last and the gateway;
+`CARDOUT_IP_RANGE` a range of the subnet that holds neither the gateway nor the proxy's address. With another subnet,
+set both too. The project is named after the parent file's
+directory unless that file sets `name:`: for `/srv/docker-compose` the network is `docker-compose_cardout`, and
+`deploy/compose.sh dc config` prints the name.
+
+Compose would replace a network whose subnet, gateway or range no longer matches, and cut the serving color off. So
+while the settings and the network differ, `make up`, `make rollback`, `make import`, `make restore`, a backup with
+no color running, `deploy/compose.sh recover` and `deploy/compose.sh dc run|up|create` refuse, with nothing changed;
+they also refuse settings that do not fit together. A network made by an older CardOut has no range, so it is
+refused until it is made again. To apply a new subnet, gateway, range or proxy address, or to give an older network
+its range, take CardOut down for a moment:
+
+```sh
+cd /opt/cardout
+sudo make down
+docker network rm docker-compose_cardout   # <project>_cardout
+sudo make up
+```
+
+#### Behind nginx
+
+When nginx on the host already terminates TLS for other sites, let it proxy to Caddy on `127.0.0.1:8090`
+(`CARDOUT_HOST_BIND` and `CARDOUT_HOST_PORT` above). It must pass the `Host`, send `X-Forwarded-Proto: https`, use
+HTTP/1.1 and keep the event streams flowing:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name cards.example.com;
+    ssl_certificate     /etc/letsencrypt/live/cards.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/cards.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8090;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+Redirect port 80 to it, if no other server does yet. Leave out rules that refuse requests without a `User-Agent`:
+API and webhook clients may send none. nginx arrives from the network's gateway, which Caddy trusts by default, so
+Caddy passes `X-Forwarded-Proto: https` and the client address on, and CardOut, which trusts Caddy's address,
+believes them. Caddy cannot tell nginx from any other process on the host, which all arrive from the same gateway
+`/32`: any local process can send `X-Forwarded-For` and `X-Forwarded-Proto` through the published port, and set the
+client address that rate limits and the audit log record. Keep the port on `127.0.0.1` and run nothing untrusted on
+the host. Check that the address in CardOut's log is the real client's (`sudo deploy/compose.sh dc logs cardout-blue`,
+or `cardout-green`), and that `curl -sI https://cards.example.com/` shows `Strict-Transport-Security`.
+
+#### An interrupted switch
+
+In shared mode a switch keeps a journal, the file `switch` in `CARDOUT_STATE_DIR`, from before the new color is
+created, or before `make rollback` stops anything, until the switch is finished or undone. A kill, a reboot or a power
+cut can leave it behind with no version serving, since Docker starts neither color again. Then:
+
+```sh
+cd /opt/cardout
+sudo deploy/compose.sh recover
+```
+
+It finishes the switch when the new color becomes ready; otherwise it keeps the previous color when that is ready, or
+removes the new one, migrates the schema back with the new image and starts the previous version. Without a journal it
+does nothing. `make up`, `make rollback` and `upgrade` recover first by themselves, `make import`, `make restore` and
+`make backup` refuse while there is a journal, and `cardout-recover.service` runs it at boot. `make down` keeps a
+journal, and warns that the next recover, also the one at boot, starts CardOut again.
+
+When undoing fails, the command exits 6, marks the journal `stuck=1` and prints what to do: read the error, fix the
+cause (a pull, the disk, Docker) and run `sudo deploy/compose.sh recover` again. The upgrade job leaves a stuck
+journal to you, and alerts. When the previous version can never become ready again, as when its image is gone from
+the host and the registry, recover cannot finish. Only then, and once CardOut serves the version you want or you
+install one with a schema that fits the database, remove the journal by hand:
+
+```sh
+sudo cat /opt/cardout/cardout-data/deploy/switch      # what the switch replaced
+sudo rm /opt/cardout/cardout-data/deploy/switch
+sudo make up RELEASE=X.Y.Z
+```
+
+Without the journal nothing undoes that switch any more, and its schema migration stays. On SQLite, a snapshot from
+before the switch brings the older schema back (see [When `make up` fails](#when-make-up-fails)).
+
+#### Commands that skip the guards
+
+`make` and `deploy/compose.sh` take the lock, keep the journal and check the network before they change anything.
+These do none of that:
+
+- **`docker compose -f <parent> --profile cardout run` or `up`**, typed by hand: with a changed subnet it replaces the
+  network and cuts the serving color off, and `up` may start both colors, or recreate the proxy without its
+  `Caddyfile` checksum. Use `make up` or `deploy/compose.sh dc run|up`.
+- **`deploy/compose.sh dc down`, `stop` or `rm`** without service names: `dc` passes them on to compose for the whole
+  parent project, so `down` removes every service of it and its networks, and `stop` and `rm` reach every service
+  too. Use `make down`, or name `proxy`, `cardout-blue` and `cardout-green`.
 
 ## CI and releases
 

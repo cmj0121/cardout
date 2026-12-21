@@ -125,31 +125,31 @@ Workspace 收納儲存庫與它們的 card。每台伺服器都有 `default`，�
 
 ## 程式碼結構
 
-| 路徑                            | 內容                                                                              |
-| ------------------------------- | --------------------------------------------------------------------------------- |
-| `cmd/cardout`                   | 執行檔與它的指令，例如 `serve`、`export`、`import` 與 `migrate`。                 |
-| `internal/core`                 | Domain：型別、錯誤模型，以及生命週期、階層、相依與規則的邏輯。                    |
-| `internal/store`                | 儲存層提供的功能：每個 aggregate 一個小 interface，以及請求的範圍限定。           |
-| `internal/store/sqlstore`       | Store 的 SQL 實作，使用 SQLite 或 PostgreSQL。                                    |
-| `internal/store/migrations`     | 資料庫 schema 的 migration，每種資料庫一個資料夾；`serve` 啟動時執行。            |
-| `internal/gitsrc`               | 讀取儲存庫的 remote：GitHub REST API，其他 host 則用 `git` 執行檔。               |
-| `internal/secret`               | 以 workspace 的 data key 加密 token，key 由 `CARDOUT_SECRET` 封裝。               |
-| `internal/app`                  | Use case 與背景工作：merge 檢查、issue 同步、憑證、事件與通知。                   |
-| `internal/ui/server`            | 以下方的 `ui` package 組裝 HTTP 伺服器、執行它並設定它的 gate。                   |
-| `internal/ui/httpapi`           | 看板在 `/api/v1` 下的 JSON API。                                                  |
-| `internal/ui/mcpapi`            | MCP 端點與它的工具。                                                              |
-| `internal/ui/auth`              | GitHub 登入、agent 的 OAuth 與 service 模式的 gate。                              |
-| `internal/ui/sse`、`webhook`    | 看板接收的即時事件；GitHub App 的 webhook。                                       |
-| `internal/ui/ops`               | Probe、metrics、rate limit、搜尋引擎頁面與 skill 檔案。                           |
-| `internal/ui/reqctx`、`surface` | `ui` 各 package 共用：請求的身分與 logger；路由的名稱。                           |
-| `internal/version`、`safego`    | 建置版本，於 link 時設定；會記錄 panic 的背景工作。                               |
-| `web/static`                    | 瀏覽器實際收到的看板：純 JavaScript 與 CSS，嵌入執行檔。                          |
-| `web/tests`                     | 看板的 JavaScript 測試與輔助檔案。                                                |
-| `skill`                         | 給 agent 的 CardOut skill，嵌入執行檔並在 `/skill/` 下提供。                      |
-| `tests/e2e`                     | 端到端測試（build tag `e2e`）：以 headless Chrome 與 MCP 測真實 `serve`。         |
-| `tests/kit`                     | 測試 harness：跑真實的 `serve`，及以本機 bare repo 為後端的 fake GitHub。         |
-| `tests/stress`                  | `make stress` 背後的壓力測試程式。                                                |
-| `deploy`                        | Dockerfile、`compose.yaml`、`make up` 的 script；Caddy、systemd、launchd 設定檔。 |
+| 路徑                            | 內容                                                                          |
+| ------------------------------- | ----------------------------------------------------------------------------- |
+| `cmd/cardout`                   | 執行檔與它的指令，例如 `serve`、`export`、`import` 與 `migrate`。             |
+| `internal/core`                 | Domain：型別、錯誤模型，以及生命週期、階層、相依與規則的邏輯。                |
+| `internal/store`                | 儲存層提供的功能：每個 aggregate 一個小 interface，以及請求的範圍限定。       |
+| `internal/store/sqlstore`       | Store 的 SQL 實作，使用 SQLite 或 PostgreSQL。                                |
+| `internal/store/migrations`     | 資料庫 schema 的 migration，每種資料庫一個資料夾；`serve` 啟動時執行。        |
+| `internal/gitsrc`               | 讀取儲存庫的 remote：GitHub REST API，其他 host 則用 `git` 執行檔。           |
+| `internal/secret`               | 以 workspace 的 data key 加密 token，key 由 `CARDOUT_SECRET` 封裝。           |
+| `internal/app`                  | Use case 與背景工作：merge 檢查、issue 同步、憑證、事件與通知。               |
+| `internal/ui/server`            | 以下方的 `ui` package 組裝 HTTP 伺服器、執行它並設定它的 gate。               |
+| `internal/ui/httpapi`           | 看板在 `/api/v1` 下的 JSON API。                                              |
+| `internal/ui/mcpapi`            | MCP 端點與它的工具。                                                          |
+| `internal/ui/auth`              | GitHub 登入、agent 的 OAuth 與 service 模式的 gate。                          |
+| `internal/ui/sse`、`webhook`    | 看板接收的即時事件；GitHub App 的 webhook。                                   |
+| `internal/ui/ops`               | Probe、metrics、rate limit、搜尋引擎頁面與 skill 檔案。                       |
+| `internal/ui/reqctx`、`surface` | `ui` 各 package 共用：請求的身分與 logger；路由的名稱。                       |
+| `internal/version`、`safego`    | 建置版本，於 link 時設定；會記錄 panic 的背景工作。                           |
+| `web/static`                    | 瀏覽器實際收到的看板：純 JavaScript 與 CSS，嵌入執行檔。                      |
+| `web/tests`                     | 看板的 JavaScript 測試與輔助檔案。                                            |
+| `skill`                         | 給 agent 的 CardOut skill，嵌入執行檔並在 `/skill/` 下提供。                  |
+| `tests/e2e`                     | 端到端測試（build tag `e2e`）：以 headless Chrome 與 MCP 測真實 `serve`。     |
+| `tests/kit`                     | 測試 harness：跑真實的 `serve`，及以本機 bare repo 為後端的 fake GitHub。     |
+| `tests/stress`                  | `make stress` 背後的壓力測試程式。                                            |
+| `deploy`                        | Dockerfile、compose 檔、`make up` 與升級 script；Caddy、systemd、launchd 檔。 |
 
 每個最上層目錄都是建置的一層，各有自己的 `Makefile`；見 [Make 目標](build.zh-TW.md#make-目標)。
 

@@ -92,7 +92,8 @@ Host 的 8080 port 必須未被占用。`make down` 會停止並移除容器，�
 `make import FILE=board.json ON_CONFLICT=replace` 才會取代那些 repository。若想改在自己的電腦上直接執行執行檔、
 不需登入也不需 token，`make build && bin/cardout serve` 會在 `http://127.0.0.1:8080` 提供看板
 （見[從原始碼建置](docs/build.zh-TW.md)）。`docker run`、PostgreSQL、TLS proxy 與發行，請見
-[Docker](docs/modes.zh-TW.md#docker)。把伺服器開放給其他人之前，請逐項確認
+[Docker](docs/modes.zh-TW.md#docker)；自行安裝新發行版的共用部署，請見
+[共用的 compose project](docs/modes.zh-TW.md#共用的-compose-project)。把伺服器開放給其他人之前，請逐項確認
 [上線 production 前檢查清單](docs/modes.zh-TW.md#上線-production-前檢查清單)。
 
 要在本機執行端到端測試，請安裝 Chrome 或 Chromium（不在常見位置時，以 `CARDOUT_E2E_CHROME` 指定執行檔），再執行
