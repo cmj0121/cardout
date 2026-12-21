@@ -78,7 +78,7 @@
 }
 
 /* The views and New card stay icons at every width, their names in their
-   tips: one compact row. New card, the accent stamp, keeps a little room. */
+   tips: one compact row. New card, a plain icon, keeps a little room. */
 .navbar .nav-new {
   margin-left: var(--space-4);
 }

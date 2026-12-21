@@ -928,7 +928,6 @@ for (const [review, says] of [
     );
     assert.match(root.querySelector(".review-notice").textContent, says);
     assert.equal(root.querySelectorAll(".board-card").length, 2);
-    assert.equal(root.querySelector(".add-card"), null);
     const off = named(
       root,
       "Queue: a CardOut admin has not approved this repository",
@@ -958,13 +957,11 @@ test("a decision shows on an open board without a reload, either way", async (t)
   api.remote.live({ repos: true });
   await settle();
   assert.equal(root.querySelector(".review-notice"), null);
-  assert.ok(root.querySelector(".add-card"));
   assert.equal(named(root, "Queue").disabled, false);
   review = "rejected";
   api.remote.live({ repos: true });
   await settle();
   assert.match(root.querySelector(".review-notice").textContent, /rejected/);
-  assert.equal(root.querySelector(".add-card"), null);
 });
 
 test("the navbar marks a closed repository and turns New card off, live", async (t) => {

@@ -341,12 +341,12 @@ export function noticeKind({ total, shown, filtered }) {
   return total === 0 ? "empty" : null;
 }
 
-// The board's New card: its one primary action, an icon with its tip.
+// The board's New card: a plain icon, no stamp, its name in its tip.
 export const newCardAction = (onClick, className = "", label = null) =>
   iconAction("button", {
     name: "deal",
     label: label ?? t("create.title"),
-    className: `icon-button-primary ${className}`.trim(),
+    className,
     onClick,
   });
 
@@ -1566,7 +1566,6 @@ export function pile(
   status,
   cards,
   {
-    onAdd,
     closed = false,
     filtered = false,
     onRun,
@@ -1609,8 +1608,6 @@ export function pile(
   const body = [
     stack,
     cards.length === 0 && emptyState(status, filtered),
-    onAdd &&
-      newCardAction(onAdd, "add-card icon-button-labelled", t("board.addCard")),
   ].filter(Boolean);
   const hint =
     collapsible && h("p", { class: "fold-hint" }, foldHint(cards.length));
@@ -2133,7 +2130,6 @@ export function render(root, ctx) {
           s,
           cards.filter((c) => c.status === s),
           {
-            onAdd: s === "initial" && !closed ? create : null,
             closed,
             filtered: isFiltered(f),
             onRun,

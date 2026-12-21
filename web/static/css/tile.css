@@ -553,10 +553,6 @@
   border-radius: inherit;
 }
 
-.card-subject:hover {
-  text-decoration: underline;
-}
-
 .card-foot {
   display: flex;
   align-items: center;
