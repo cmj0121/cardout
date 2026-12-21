@@ -553,10 +553,6 @@
   border-radius: inherit;
 }
 
-.card-subject:hover {
-  text-decoration: underline;
-}
-
 .card-foot {
   display: flex;
   align-items: center;
@@ -721,6 +717,11 @@
   /* While it glides (flip.js moves it by transform) the card is carried
      above the table and set down at the end: lift and shadow run alongside. */
   animation: carry 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* A tile gone from the board, fading where it was: nothing to carry. */
+.flip-ghost.flip-leaving {
+  animation: none;
 }
 
 @keyframes carry {

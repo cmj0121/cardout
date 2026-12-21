@@ -172,7 +172,7 @@ export function createNavbar({
   const newCard = iconAction("button", {
     name: "deal",
     label: t("create.title"),
-    className: "icon-button-primary nav-new",
+    className: "nav-new",
     onClick: create,
   });
   const help =

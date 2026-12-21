@@ -17,7 +17,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// A card filed in the New card dialog shows in the initial column and the card API reads it.
+// A card filed in the New card dialog, opened from the navbar, shows in the initial column and
+// the card API reads it.
 func TestBoardCreateCard(t *testing.T) {
 	repo := newRepo(t, "create")
 	seed := newCard(t, repo, "Already on the board")
@@ -27,7 +28,9 @@ func TestBoardCreateCard(t *testing.T) {
 
 	subject := "Filed from the board " + time.Now().Format("150405.000")
 	do(t, tab, "open the New card dialog",
-		chromedp.Click(chromedp.CSS(`.pile-initial .add-card`)),
+		// The navbar loads its repositories on its own; New card is off until it has.
+		chromedp.WaitVisible(chromedp.CSS(`.navbar .nav-new:not([aria-disabled])`)),
+		chromedp.Click(chromedp.CSS(`.navbar .nav-new:not([aria-disabled])`)),
 		chromedp.WaitVisible(chromedp.CSS(`#dialog .create-form [name=subject]`)),
 		// The repository list loads after the dialog opens; a submit before it files to no repository.
 		chromedp.WaitReady(chromedp.CSS(`#dialog .create-form [name=repo] option[value="`+repo+`"]`)),

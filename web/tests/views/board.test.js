@@ -38,12 +38,14 @@ import {
   heldRedraw,
   attentionAction,
   boardBar,
+  syncBoardBar,
   boardNotice,
   noticeKind,
   applySearch,
   familyOf,
   filterChoices,
   filterMenu,
+  filterStep,
   isFiltered,
   matchesFilter,
   placeTarget,
@@ -1280,14 +1282,18 @@ test("heldRedraw keeps a cancelled drag's card out of the next animation", () =>
   assert.equal(held.quietKey(), null, "an accepted drop still animates");
 });
 
-test("glideFrom drops a cancelled card and does not seed its landing", () => {
+test("glideFrom keeps a cancelled card still and does not seed its landing", () => {
   const before = new Map([
     ["CO-1", { left: 10, top: 20 }],
     ["CO-2", { left: 10, top: 120 }],
   ]);
   const landing = { key: "CO-1", left: 300, top: 60, at: 1000 };
   const quiet = glideFrom(before, landing, "CO-1", 1200);
-  assert.equal(quiet.has("CO-1"), false, "that card is not animated");
+  assert.deepEqual(
+    quiet.get("CO-1"),
+    { left: 10, top: 20, still: true },
+    "that card is not animated",
+  );
   assert.deepEqual(quiet.get("CO-2"), { left: 10, top: 120 });
   assert.deepEqual(before.get("CO-1"), { left: 10, top: 20 }, "measure kept");
 
@@ -1297,7 +1303,7 @@ test("glideFrom drops a cancelled card and does not seed its landing", () => {
 
   const other = glideFrom(before, landing, "CO-2", 1200);
   assert.deepEqual(other.get("CO-1"), { left: 300, top: 60 });
-  assert.equal(other.has("CO-2"), false);
+  assert.equal(other.get("CO-2").still, true);
 
   assert.equal(glideFrom(null, landing, "CO-1", 1200), null);
   assert.equal(glideFrom(before, null, null, 1200), before);
@@ -2124,6 +2130,89 @@ test("a type chip draws its icon solid while pressed and as an outline when left
     assert.match(chip.children[0].children[0].attrs.class, /icon-solid$/);
 });
 
+test("an icon-only chip shows its type's icon alone, named by its label and the one tip", () => {
+  faceDocument();
+  const label = { epic: "Epic", story: "Story", task: "Task", bug: "Bug" };
+  const group = chips("Types", TYPES, ["bug"], () => {}, typeMark, {
+    iconOnly: true,
+  });
+  for (const [i, chip] of group.children.entries()) {
+    const type = TYPES[i];
+    assert.ok(has(chip, "chip") && has(chip, "chip-icon"), cls(chip));
+    assert.ok(has(chip, "tip-host"));
+    assert.equal(chip.attrs["aria-label"], label[type]);
+    assert.equal(chip.attrs["aria-pressed"], String(type === "bug"));
+    assert.equal(chip.dataset.holdTip, "", "a long press shows the label");
+    const [mark, tipNode] = chip.children;
+    assert.equal(cls(mark), `type type-${type}`);
+    assert.deepEqual(
+      mark.children.map((n) => n.attrs?.class ?? n.text),
+      [`icon icon-${type}${type === "bug" ? " icon-solid" : ""}`],
+      "no name beside the icon, so nothing pushes it off centre",
+    );
+    assert.equal(tipOf(chip), label[type]);
+    assert.equal(tipNode.attrs["aria-hidden"], "true", "the name is read once");
+  }
+});
+
+test("syncBoardBar presses the icon-only type chips in place, keeping each chip and its tip", () => {
+  const { uninstall } = installDom();
+  try {
+    const bar = boardBar({
+      filter: { repo: "3F9A1B2C", type: [] },
+      side: [],
+      go() {},
+    });
+    const before = [...bar.querySelectorAll(".chip")];
+    const tips = before.map((chip) => chip.querySelector(".tip"));
+    assert.ok(before.every((chip) => chip.classList.contains("chip-icon")));
+    syncBoardBar(bar, {
+      filter: { repo: "3F9A1B2C", type: ["story"] },
+      side: [],
+    });
+    assert.deepEqual([...bar.querySelectorAll(".chip")], before);
+    assert.deepEqual(
+      before.map((chip) => chip.getAttribute("aria-pressed")),
+      TYPES.map((t) => String(t === "story")),
+    );
+    assert.deepEqual(
+      before.map((chip) => chip.querySelector(".tip")),
+      tips,
+    );
+  } finally {
+    uninstall();
+  }
+});
+
+test("the settings chips keep their written names", () => {
+  faceDocument();
+  const group = chips("Types", TYPES, [], () => {}, typeMark);
+  for (const chip of group.children) {
+    assert.equal(cls(chip), "chip");
+    assert.equal(chip.attrs["aria-label"], undefined);
+    assert.equal(chip.children.length, 1);
+    assert.equal(chip.children[0].children.length, 2);
+  }
+});
+
+test("the stylesheet centres an icon-only chip's icon and floats its name in a tip", () => {
+  const css = readCss();
+  assert.match(
+    css,
+    /\.chip-icon \{[^}]*display: inline-grid;[^}]*place-items: center;[^}]*width: 2\.25rem;[^}]*height: 2\.25rem;[^}]*padding: 0;/,
+  );
+  assert.match(css, /\.chip-icon > \.tip \{[^}]*left: 50%;/);
+  assert.doesNotMatch(
+    css,
+    /\.chip \.type \{\s*font-size: 0;/,
+    "no zero-size label left to push the icon aside",
+  );
+  assert.match(
+    css,
+    /@media \(prefers-reduced-motion: reduce\) \{\s*\.chip-icon \{\s*transition: none;/,
+  );
+});
+
 test("cardFace carries its type for the stacked container look and shows its type icon", () => {
   faceDocument();
   for (const type of TYPES) {
@@ -2573,10 +2662,12 @@ test("patchCards puts the cards read again into the board, in the server's order
 
 // A board over a story (1) holding task 2, task 3 that depends on task 2, and
 // the loose queued tasks 4 and 5, ranked a gap apart as the server files
-// them, so a move writes one card; `since()` are the calls made after it was
-// last called, as method names with listCards's touched keys.
-async function liveBoard() {
+// them, so a move writes one card; `media` stands in for matchMedia;
+// `since()` are the calls made after it was last called, as method names
+// with listCards's touched keys.
+async function liveBoard({ media = null } = {}) {
   const { doc, uninstall } = installDom();
+  if (media) globalThis.window.matchMedia = media;
   const card = (id, type, extra = {}) => ({
     id,
     key: k(id),
@@ -2640,6 +2731,8 @@ async function liveBoard() {
     shown,
     live,
     remote: (work) => api.remote.quiet(work),
+    // A filter change from the router: the board's update(route).
+    update: (query) => stop.update({ query: new URLSearchParams(query) }),
     done() {
       stop();
       uninstall();
@@ -3003,7 +3096,7 @@ test("boardNotice offers one next step: New card, or Clear filter with the count
   const [neu] = byTag(empty, "button");
   assert.equal(byTag(empty, "button").length, 1);
   assert.equal(neu.attrs["aria-label"], "New card");
-  assert.equal(cls(neu), "icon-button icon-button-primary");
+  assert.equal(cls(neu), "icon-button");
   assert.equal(cls(neu.children[0]), "icon icon-deal");
   assert.equal(neu.children[1].className, "tip");
   assert.equal(neu.children[1].textContent, "New card");
@@ -3032,23 +3125,11 @@ test("boardNotice offers one next step: New card, or Clear filter with the count
   assert.equal(cleared, 1);
 });
 
-test("the board's one primary is Add card, its name written out, in Initial; a filtered empty column offers no button", () => {
+test("no column offers a button of its own; a filtered empty column says so", () => {
   faceDocument();
   const opts = { below: () => null, single: false };
-  const initial = pile("initial", [], { ...opts, onAdd: () => {} });
-  assert.deepEqual(
-    primaries(initial).map((b) => [b.attrs["aria-label"], cls(b)]),
-    [
-      [
-        "Add card",
-        "icon-button icon-button-primary add-card icon-button-labelled",
-      ],
-    ],
-  );
-  const [add] = primaries(initial);
-  assert.equal(cls(add.children[0]), "icon icon-deal");
-  assert.equal(add.children[1].className, "tip");
-  assert.equal(add.children[1].textContent, "Add card");
+  const initial = pile("initial", [], opts);
+  assert.equal(byTag(initial, "button").length, 0);
   const queued = pile("queued", [], { ...opts, filtered: true });
   assert.equal(byTag(queued, "button").length, 0);
   assert.match(queued.textContent, /No cards match this filter/);
@@ -3463,5 +3544,287 @@ test("the Blocked link lists each blocked card's key, cause and summary on hover
     assert.equal(none.querySelector(".tip"), null);
   } finally {
     uninstall();
+  }
+});
+
+test("filterStep keeps the cards of the filter's types and choices, and those off the board", () => {
+  const c = (id, type, extra = {}) => ({ key: k(id), id, type, ...extra });
+  const all = [
+    c(1, "story"),
+    c(2, "task", { parent: k(1), status: "blocked" }),
+    c(3, "bug", { status: "queued" }),
+    c(4, "task", { status: "closed" }),
+  ];
+  const f = { repo: "3F9A1B2C", type: [], agent: "", picked: "", parent: "" };
+  const keys = (cards) => cards.map((x) => x.id);
+  const every = filterStep(all, f);
+  assert.equal(every.all, all);
+  assert.equal(every.f, f);
+  assert.deepEqual(keys(every.cards), [1, 2, 3, 4]);
+  assert.deepEqual(keys(every.side), [2, 4]);
+  const tasks = filterStep(all, { ...f, type: ["task"] });
+  assert.deepEqual(keys(tasks.cards), [2, 4]);
+  const family = filterStep(all, { ...f, parent: k(1) });
+  assert.deepEqual(keys(family.cards), [1, 2]);
+  assert.deepEqual(keys(family.side), [2]);
+});
+
+test("update refilters the board in place: no read, no loader, the bar kept and brought up to date", async () => {
+  const b = await liveBoard();
+  try {
+    const bar = b.root.querySelector(".subbar");
+    const stage = b.root.querySelector(".board-stage");
+    const input = b.root.querySelector(".board-search-input");
+    const chip = (type) =>
+      [...b.root.querySelectorAll(".chip")][TYPES.indexOf(type)];
+    assert.equal(chip("story").getAttribute("aria-pressed"), "true");
+    assert.equal(b.update("repo=3F9A1B2C&type=story"), true);
+    assert.deepEqual(b.since(), [], "nothing is read");
+    assert.equal(b.root.querySelector(".loader"), null);
+    assert.equal(b.root.querySelector(".subbar"), bar, "the bar stays");
+    assert.equal(b.root.querySelector(".board-stage"), stage);
+    assert.equal(b.root.querySelector(".board-search-input"), input);
+    assert.equal(chip("story").getAttribute("aria-pressed"), "true");
+    assert.equal(chip("task").getAttribute("aria-pressed"), "false");
+    assert.deepEqual(keysIn(b.shown().initial), [k(1)]);
+    assert.deepEqual(keysIn(b.shown().queued), []);
+    assert.equal(b.update("repo=3F9A1B2C&parent=" + k(1)), true);
+    const funnel = b.root.querySelector(".filter-button");
+    assert.match(funnel.className, /filter-on/);
+    assert.equal(funnel.querySelector(".filter-count").textContent, "1");
+    assert.equal(
+      b.root.querySelector(".filter-select[name=parent]").value,
+      k(1),
+    );
+    assert.ok(b.root.querySelector(".filter-clear"));
+    assert.deepEqual(keysIn(b.shown().initial), [k(1), k(2), k(3)]);
+    assert.equal(b.update("repo=3F9A1B2C&q=card 4"), true);
+    assert.equal(input.value, "card 4", "the search follows q=");
+    assert.equal(b.root.querySelector(".filter-clear"), null);
+    assert.equal(
+      [...b.root.querySelectorAll(".board-card")].filter((el) => !el.hidden)
+        .length,
+      1,
+    );
+    assert.deepEqual(b.since(), []);
+  } finally {
+    b.done();
+  }
+});
+
+test("update refreshes the off-board counts and the notice in place", async () => {
+  const b = await liveBoard();
+  try {
+    const blocked = () =>
+      b.root.querySelector(".side-link[data-status=blocked] .count");
+    assert.equal(blocked().textContent, "0");
+    assert.equal(b.update("repo=3F9A1B2C&type=bug"), true);
+    const slot = b.root.querySelector(".board-notice-slot");
+    assert.ok(slot.querySelector(".board-notice-miss"), "a filter miss");
+    const veiled = () =>
+      b.root.querySelector(".board").classList.contains("board-veiled");
+    assert.ok(veiled());
+    assert.equal(b.update("repo=3F9A1B2C"), true);
+    assert.equal(b.root.querySelector(".board-notice-slot"), slot);
+    assert.equal(slot.querySelector(".board-notice"), null);
+    assert.ok(!veiled());
+    assert.deepEqual(b.since(), []);
+  } finally {
+    b.done();
+  }
+});
+
+test("update before the first draw, or for another repo, asks for a remount", async () => {
+  const { doc, uninstall } = installDom();
+  const api = createFakeApi({
+    repos: [
+      { hash: "3F9A1B2C", name: "cmj/cardout" },
+      { hash: "A7C04E91", name: "cmj/wisdom" },
+    ],
+    cards: [],
+  });
+  const root = doc.createElement("div");
+  doc.body.append(root);
+  const stop = render(root, {
+    api,
+    session: null,
+    route: { query: q("repo=3F9A1B2C") },
+    go() {},
+    toast() {},
+  });
+  try {
+    assert.equal(stop.update({ query: q("repo=3F9A1B2C&type=bug") }), false);
+    await settle();
+    assert.equal(stop.update({ query: q("repo=A7C04E91") }), false);
+    assert.equal(stop.update({ query: q("repo=3F9A1B2C&type=bug") }), true);
+  } finally {
+    stop();
+    uninstall();
+  }
+});
+
+test("an open filter menu and its focus survive a filter update and a live redraw", async () => {
+  const b = await liveBoard();
+  try {
+    const button = b.root.querySelector(".filter-button");
+    button.click();
+    assert.equal(button.getAttribute("aria-expanded"), "true");
+    const agent = b.root.querySelector(".filter-select[name=agent]");
+    assert.equal(b.doc.activeElement, agent);
+    const parent = b.root.querySelector(".filter-select[name=parent]");
+    parent.focus();
+    assert.equal(b.update("repo=3F9A1B2C&parent=" + k(1)), true);
+    assert.equal(b.root.querySelector(".filter-button"), button);
+    assert.equal(button.getAttribute("aria-expanded"), "true");
+    assert.equal(b.doc.activeElement, parent);
+    assert.equal(parent.value, k(1));
+    await b.live([k(2)]);
+    assert.deepEqual(b.since(), [["listCards", k(2)]]);
+    assert.equal(b.root.querySelector(".filter-button"), button);
+    assert.equal(button.getAttribute("aria-expanded"), "true");
+    assert.equal(b.doc.activeElement, parent);
+    // Clear filter, the focus it had goes to the first picker.
+    const clear = b.root.querySelector(".filter-clear");
+    clear.focus();
+    assert.equal(b.update("repo=3F9A1B2C"), true);
+    assert.equal(b.root.querySelector(".filter-clear"), null);
+    assert.equal(b.doc.activeElement, agent);
+  } finally {
+    b.done();
+  }
+});
+
+test("a live patch after a filter update draws with the filter shown", async () => {
+  const b = await liveBoard();
+  try {
+    assert.equal(b.update("repo=3F9A1B2C&type=story"), true);
+    await b.remote(() => b.api.queueCard(k(2)));
+    b.since();
+    await b.live([k(2)]);
+    assert.deepEqual(b.since(), [["listCards", k(2)]]);
+    assert.deepEqual(keysIn(b.shown().queued), [k(1)]);
+    assert.deepEqual(keysIn(b.shown().initial), []);
+    await b.live();
+    assert.deepEqual(b.since(), FULL);
+    assert.deepEqual(keysIn(b.shown().queued), [k(1)]);
+  } finally {
+    b.done();
+  }
+});
+
+test("a redraw in flight when the filter updates lands with the new filter", async () => {
+  const b = await liveBoard();
+  try {
+    let release;
+    const list = b.api.listCards;
+    b.api.listCards = (...args) =>
+      new Promise((done) => (release = () => done(list(...args))));
+    b.api.remote.live({ repos: false });
+    await settle();
+    assert.equal(b.update("repo=3F9A1B2C&type=story"), true);
+    release();
+    await settle();
+    assert.deepEqual(keysIn(b.shown().initial), [k(1)]);
+    assert.deepEqual(keysIn(b.shown().queued), []);
+    assert.equal(
+      b.root.querySelector(".chip").getAttribute("aria-pressed"),
+      "false",
+    );
+  } finally {
+    b.done();
+  }
+});
+
+test("a filter update tells of no change on return to the tab, a real one still does", async () => {
+  // Under reduced motion the cards told of are marked instead of gliding.
+  const b = await liveBoard({
+    media: (query) => ({
+      matches: query.includes("reduce"),
+      addEventListener() {},
+      removeEventListener() {},
+    }),
+  });
+  try {
+    const visible = (state) => {
+      b.doc.visibilityState = state;
+      for (const fn of [...b.doc.listeners.visibilitychange]) fn();
+    };
+    const marked = () =>
+      [...b.root.querySelectorAll(".away-changed")].map((el) => el.dataset.key);
+    assert.equal(b.update("repo=3F9A1B2C&type=story"), true);
+    visible("hidden");
+    visible("visible");
+    await settle();
+    assert.equal(b.update("repo=3F9A1B2C"), true);
+    assert.deepEqual(marked(), [], "a filter change is no news");
+    visible("hidden");
+    await b.remote(() => b.api.unqueueCard(k(4)));
+    await b.live([k(4)]);
+    visible("visible");
+    await settle();
+    assert.deepEqual(marked(), [k(4)], "a card that moved while away is");
+  } finally {
+    b.done();
+  }
+});
+
+test("update keeps the board's scroll", async () => {
+  const b = await liveBoard();
+  try {
+    b.root.querySelector(".board").scrollLeft = 120;
+    b.doc.scrollingElement.scrollTop = 40;
+    assert.equal(b.update("repo=3F9A1B2C&type=task"), true);
+    assert.equal(b.root.querySelector(".board").scrollLeft, 120);
+    assert.equal(b.doc.scrollingElement.scrollTop, 40);
+  } finally {
+    b.done();
+  }
+});
+
+test("a sync keeps the filter menu's Clear and the off-board links in place, with their focus", async () => {
+  const b = await liveBoard();
+  try {
+    assert.equal(b.update("repo=3F9A1B2C&parent=" + k(1)), true);
+    const clear = b.root.querySelector(".filter-clear");
+    const panel = clear.parentElement;
+    const at = panel.children.indexOf(clear);
+    // Appending a node detaches it first: count every detach.
+    let detached = 0;
+    const remove = clear.remove.bind(clear);
+    clear.remove = () => {
+      detached++;
+      remove();
+    };
+    clear.focus();
+    const button = b.root.querySelector(".filter-button");
+    button.classList.add("kept-by-sync");
+    await b.live([k(2)]);
+    assert.equal(b.update(`repo=3F9A1B2C&parent=${k(1)}&type=task`), true);
+    assert.equal(b.root.querySelector(".filter-clear"), clear);
+    assert.equal(clear.parentElement, panel, "Clear is not detached");
+    assert.equal(panel.children.indexOf(clear), at, "nor appended again");
+    assert.equal(detached, 0, "nor moved");
+    assert.equal(b.doc.activeElement, clear);
+    assert.ok(button.classList.contains("kept-by-sync"), "classes kept");
+    assert.ok(button.classList.contains("filter-on"));
+    assert.equal(b.update("repo=3F9A1B2C"), true);
+    assert.ok(!button.classList.contains("filter-on"));
+    assert.ok(button.classList.contains("kept-by-sync"));
+
+    const link = b.root.querySelector(".side-link[data-status=blocked]");
+    link.focus();
+    assert.equal(b.update("repo=3F9A1B2C&type=task"), true);
+    assert.equal(
+      b.root.querySelector(".side-link[data-status=blocked]"),
+      link,
+      "the link is kept",
+    );
+    assert.equal(b.doc.activeElement, link);
+    assert.equal(
+      link.getAttribute("href"),
+      "#/status/blocked?repo=3F9A1B2C&type=task",
+    );
+  } finally {
+    b.done();
   }
 });

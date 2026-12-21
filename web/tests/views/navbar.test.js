@@ -713,15 +713,21 @@ test("href and create serve the hotkeys with the navbar's filter", async () => {
   );
 });
 
-test("New card is the navbar's one primary on every view, its name in its tip", async () => {
+test("New card is a plain icon on every view, its name in its tip", async () => {
   const { nav, show } = setup();
   const primaries = () =>
-    walk(nav.el).filter((n) => /\bicon-button-primary\b/.test(n.className));
+    walk(nav.el).filter((n) => /\bnav-new\b/.test(n.className));
   for (const [hash] of VIEWS) {
     await show(hash);
     assert.deepEqual(
       primaries().map((n) => [n.attrs["aria-label"], n.className]),
-      [["New card", "icon-button icon-button-primary nav-new"]],
+      [["New card", "icon-button nav-new"]],
+      hash,
+    );
+    assert.equal(
+      walk(nav.el).filter((n) => /\bicon-button-primary\b/.test(n.className))
+        .length,
+      0,
       hash,
     );
     const [tip] = primaries()[0].children.filter((c) => c.className === "tip");

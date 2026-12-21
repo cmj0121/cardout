@@ -74,6 +74,11 @@ export const unscoped = (hash) =>
 // `hash` under workspace `slug`, or as it is when no workspace is shown (null).
 export const inWorkspace = (hash, slug) => (slug ? scoped(hash, slug) : hash);
 
+// Whether two routes show the board of one workspace, so a change between them
+// (a filter, a repo) can be handled by the board on screen.
+export const sameBoard = (a, b) =>
+  a?.name === "board" && b?.name === "board" && a.workspace === b.workspace;
+
 export function go(hash) {
   location.hash = hash;
 }

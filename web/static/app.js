@@ -36,7 +36,14 @@ import {
   onLocaleChange,
   t,
 } from "./js/lib/i18n.js";
-import { go, onChange, parse, scoped, unscoped } from "./js/lib/router.js";
+import {
+  go,
+  onChange,
+  parse,
+  sameBoard,
+  scoped,
+  unscoped,
+} from "./js/lib/router.js";
 import { isShortKey } from "./js/lib/cardkey.js";
 import { toast } from "./js/lib/toast.js";
 import * as adminView from "./js/views/admin.js";
@@ -100,6 +107,8 @@ let renders = 0;
 // The list view on screen (overview, board or status) and the last one the user chose.
 const LISTS = ["overview", "board", "status"];
 let mounted = null;
+// The parsed route of `mounted`.
+let mountedRoute = null;
 let listHash = null;
 // The version line: null while loading, false when unavailable.
 let version = null;
@@ -333,10 +342,19 @@ function bannerSlot() {
 }
 
 // Mounts the view for `hash`; the one already on screen is kept, so opening
-// and closing a card modal leaves the board (and its scroll) as it was.
+// and closing a card modal leaves the board (and its scroll) as it was. A new
+// filter on the same workspace's board goes to the board on screen, which
+// redraws in place, or asks for a remount by not answering true.
 function mount(ctx, hash) {
   if (mounted === hash) return;
   const route = parse(hash);
+  if (sameBoard(mountedRoute, route) && cleanup?.update?.(route) === true) {
+    mounted = hash;
+    mountedRoute = route;
+    live.follow(route);
+    navbar.show({ route, ctx: { api, session: ctx, toast, go } });
+    return;
+  }
   const shell = route.name !== "signin";
   if (shell) live.follow(route);
   else live.unwatch();
@@ -362,6 +380,7 @@ function mount(ctx, hash) {
     VIEWS[route.name].render(view, { api, session: ctx, route, go, toast }) ??
     null;
   mounted = LISTS.includes(route.name) ? hash : null;
+  mountedRoute = LISTS.includes(route.name) ? route : null;
 }
 
 async function start() {
@@ -432,6 +451,7 @@ onLocaleChange(() => {
   if (old.el.parentNode) old.el.replaceWith(navbar.el);
   menuFor = undefined;
   mounted = null;
+  mountedRoute = null;
   // An open card modal closes first, so render() opens a fresh one.
   Promise.resolve(cardView.hide()).then(() => session && render());
 });
