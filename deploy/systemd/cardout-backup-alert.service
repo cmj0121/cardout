@@ -1,6 +1,6 @@
-# Alerts to CARDOUT_ALERT_SLACK_WEBHOOK when cardout-backup.service fails without doing so itself:
-# the job was killed, or its script did not run. systemd starts it (OnFailure=), so it is not
-# enabled. It needs neither Docker nor CARDOUT_BACKUP_DIR, only the checkout: set
+# Alerts to every alert channel set, Slack or Telegram, when cardout-backup.service fails without
+# doing so itself: the job was killed, or its script did not run. systemd starts it (OnFailure=),
+# so it is not enabled. It needs neither Docker nor CARDOUT_BACKUP_DIR, only the checkout: set
 # WorkingDirectory, and User= if any, as in cardout-backup.service.
 [Unit]
 Description=Alert that the CardOut backup failed

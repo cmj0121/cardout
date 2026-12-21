@@ -2272,7 +2272,8 @@ URL `https://cards.example.com`; put your own in their place.
    (`chmod 640 .env`).
 
 2. Add the shared-mode settings to `/opt/cardout/.env`, beside those of [service mode](#compose) and
-   `CARDOUT_ALERT_SLACK_WEBHOOK` for the alerts:
+   the alert channels, `CARDOUT_ALERT_SLACK_WEBHOOK` or `CARDOUT_ALERT_TELEGRAM_TOKEN` with
+   `CARDOUT_ALERT_TELEGRAM_CHAT`:
 
    ```sh
    CARDOUT_COMPOSE_FILE=/srv/docker-compose/all-in-one.yml

@@ -384,8 +384,16 @@ cat >"$work/stub/curl" <<'EOF'
 # Fake curl: the proxy answers once any color is ready. An alert, the one call that reads its
 # config from stdin, is kept in alert-args and alert-config and counted in alert-tries; it fails
 # when alert-fail exists, as often as the number in it or always. The news of an upgrade is kept in
-# info instead, and fails when info-fail exists.
+# info instead, and fails when info-fail exists. A post to Telegram, whose data names a chat, is
+# kept in telegram-args, telegram-config and telegram-tries alike, and fails when telegram-fail exists.
 case "$*" in
+*"--config -"*'{"chat_id":'*)
+	printf '%s\n' "$@" >"$FAKE/telegram-args"
+	cat >"$FAKE/telegram-config"
+	echo try >>"$FAKE/telegram-tries"
+	[ ! -e "$FAKE/telegram-fail" ] || exit 22
+	exit 0
+	;;
 *"--config -"*'{"text":"CardOut upgraded '*)
 	cat >/dev/null
 	printf '%s\n' "${*: -1}" >>"$FAKE/info"
@@ -2251,6 +2259,65 @@ touch "$FAKE/dump-fail"
 run_backup "${pg_app[@]}" CARDOUT_ALERT_SLACK_WEBHOOK=$'https://a.example/s3cret"\noutput = "x' && fail "the job passed without a backup"
 [ -e "$FAKE/alert-args" ] && fail "curl ran on a URL with a quote"
 grep -q "s3cret" "$FAKE/out" && fail "the webhook URL leaked"
+
+# Telegram gets the alert too, with the bot token in curl's input alone, as the Slack URL.
+bot=123:s3cret
+# telegrammed passes when Telegram got the one alert that says $1 in the chat -100123.
+telegrammed() {
+	grep -qE "^\{\"chat_id\":\"-100123\",\"text\":\"CardOut backup failed on [A-Za-z0-9._-]*: $1\"\}\$" "$FAKE/telegram-args" 2>/dev/null ||
+		fail "no Telegram alert \"$1\": $(cat "$FAKE/telegram-args" "$FAKE/out" 2>&1)"
+	grep -qxF "url = \"https://api.telegram.org/bot$bot/sendMessage\"" "$FAKE/telegram-config" ||
+		fail "the Telegram alert went elsewhere: $(cat "$FAKE/telegram-config")"
+	! grep -q "s3cret" "$FAKE/telegram-args" "$FAKE/out" || fail "the bot token leaked"
+}
+# A failure posts to every channel set, and the job counts as alerted when one of them took it.
+while IFS='|' read -r name slack failing want; do
+	setup "job-telegram-$name" proxy cardout-blue
+	vars=(CARDOUT_ALERT_TELEGRAM_TOKEN="$bot" CARDOUT_ALERT_TELEGRAM_CHAT=-100123)
+	[ -z "$slack" ] || vars+=(CARDOUT_ALERT_SLACK_WEBHOOK="$hook")
+	[ -z "$failing" ] || touch "$FAKE/$failing-fail"
+	rc=0
+	run_env "${vars[@]}" bash "$repo/deploy/backup.sh" || rc=$?
+	[ "$rc" = "$want" ] || fail "want exit $want, got $rc: $(cat "$FAKE/out")"
+	telegrammed "CARDOUT_BACKUP_DIR is not set"
+	if [ -n "$slack" ]; then
+		alerted "CARDOUT_BACKUP_DIR is not set"
+	else
+		[ -e "$FAKE/alert-args" ] && fail "posted to Slack without its webhook"
+	fi
+	case "$failing" in
+	alert) grep -q "could not post the alert to Slack" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")" ;;
+	telegram) grep -q "could not post the alert to Telegram" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")" ;;
+	esac
+	[ -z "$failing" ] || [ "$(wc -l <"$FAKE/$failing-tries")" -eq 3 ] || fail "want 3 tries, got $(wc -l <"$FAKE/$failing-tries")"
+done <<'CASES'
+only|||79
+both|slack||79
+slack-fails|slack|alert|79
+telegram-fails|slack|telegram|79
+telegram-alone-fails||telegram|1
+CASES
+
+# A Telegram setting that is wrong, or alone, is named and skipped; Slack still gets the alert.
+while IFS='|' read -r name token chat var; do
+	setup "job-telegram-bad-$name" proxy cardout-blue
+	rc=0
+	run_env CARDOUT_ALERT_SLACK_WEBHOOK="$hook" CARDOUT_ALERT_TELEGRAM_TOKEN="$token" CARDOUT_ALERT_TELEGRAM_CHAT="$chat" \
+		bash "$repo/deploy/backup.sh" || rc=$?
+	[ "$rc" = 79 ] || fail "want exit 79, got $rc: $(cat "$FAKE/out")"
+	[ -e "$FAKE/telegram-args" ] && fail "posted to Telegram: $(cat "$FAKE/telegram-args")"
+	grep -q "backup: $var.*no alert was sent to Telegram" "$FAKE/out" || fail "$var not named: $(cat "$FAKE/out")"
+	! grep -q "s3cret" "$FAKE/out" || fail "the bot token leaked"
+	alerted "CARDOUT_BACKUP_DIR is not set"
+done <<'CASES'
+token-alone|123:s3cret||CARDOUT_ALERT_TELEGRAM_TOKEN and CARDOUT_ALERT_TELEGRAM_CHAT
+chat-alone||-100123|CARDOUT_ALERT_TELEGRAM_TOKEN and CARDOUT_ALERT_TELEGRAM_CHAT
+token-quote|123:s3cret"x|-100123|CARDOUT_ALERT_TELEGRAM_TOKEN
+token-form|s3cret|-100123|CARDOUT_ALERT_TELEGRAM_TOKEN
+chat-blank|123:s3cret|-100 123|CARDOUT_ALERT_TELEGRAM_CHAT
+chat-quote|123:s3cret|-100"123|CARDOUT_ALERT_TELEGRAM_CHAT
+chat-backslash|123:s3cret|-100\123|CARDOUT_ALERT_TELEGRAM_CHAT
+CASES
 
 for keep in 0 00 many -1 18446744073709551617; do
 	setup "job-keep-invalid-$keep" proxy cardout-blue
