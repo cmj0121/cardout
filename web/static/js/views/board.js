@@ -466,13 +466,14 @@ export function pickLabel(pick, now = new Date()) {
 }
 
 // The card's type: its icon, which tells the four apart by shape, then its
-// name. Solid when active (a type chip pressed), else the outline.
-export function typeMark(type, { active = false } = {}) {
+// name unless `named` is false. Solid when active (a type chip pressed), else
+// the outline.
+export function typeMark(type, { active = false, named = true } = {}) {
   return h(
     "span",
     { class: `type type-${type}` },
     icon(type, { active }),
-    LABELS[type],
+    named && LABELS[type],
   );
 }
 
@@ -1355,6 +1356,7 @@ export function boardBar({
         ),
       ),
     typeMark,
+    { iconOnly: true },
   );
   const funnel =
     choices &&
@@ -1403,10 +1405,29 @@ export function syncBoardBar(bar, { filter, side, choices }) {
   syncs.get(bar)?.({ filter, side, choices });
 }
 
-export function chips(label, all, selected, onToggle, mark) {
+// A group of toggle chips, one per value of `all`, pressed for `selected`.
+// An `iconOnly` chip draws its mark without the name, which becomes the
+// chip's accessible name and the tip it shows on hover, focus and a long
+// press.
+export function chips(
+  label,
+  all,
+  selected,
+  onToggle,
+  mark,
+  { iconOnly = false } = {},
+) {
   const buttons = all.map((v) =>
     h("button", { type: "button", class: "chip", onClick: () => onToggle(v) }),
   );
+  const tips = iconOnly
+    ? buttons.map((button, i) => {
+        button.className = "chip chip-icon";
+        button.setAttribute("aria-label", LABELS[all[i]]);
+        withTip(button, LABELS[all[i]], { named: true });
+        return button.children[0];
+      })
+    : [];
   const group = h(
     "div",
     { class: "chips", role: "group", "aria-label": label },
@@ -1418,7 +1439,8 @@ export function chips(label, all, selected, onToggle, mark) {
     all.forEach((v, i) => {
       const on = shown.includes(v);
       buttons[i].setAttribute("aria-pressed", String(on));
-      buttons[i].replaceChildren(mark ? mark(v, { active: on }) : LABELS[v]);
+      const face = mark ? mark(v, { active: on, named: !iconOnly }) : LABELS[v];
+      buttons[i].replaceChildren(face, ...(iconOnly ? [tips[i]] : []));
     });
   };
   syncs.set(group, press);
