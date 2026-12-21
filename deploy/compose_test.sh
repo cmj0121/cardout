@@ -11,6 +11,31 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/stub"
+# What a color's state in $FAKE means, for the stubs and for the tests; the docker stub lists the files.
+cat >"$work/stub/ready.sh" <<'EOF'
+# shellcheck shell=bash
+released() { [ -d "$FAKE/ids" ]; }
+# has passes when the image the color $2 runs is listed in the directory $1.
+has() { [ -e "$FAKE/image/$2" ] && [ -e "$FAKE/$1/$(cat "$FAKE/image/$2")" ]; }
+# ready passes when the color $1 leads and is ready; a released image migrates the schema by then.
+ready() {
+	local svc=$1 other want
+	[ -e "$FAKE/running/$svc" ] || return 1
+	[ -e "$FAKE/never-ready/$svc" ] && return 1
+	[ -e "$FAKE/binary/$svc" ] && [ "$(cat "$FAKE/binary/$svc")" != "$(cat "$FAKE/schema")" ] && return 1
+	for other in cardout-blue cardout-green; do
+		[ "$other" != "$svc" ] && [ -e "$FAKE/running/$other" ] && return 1
+	done
+	if has schema-of "$svc"; then
+		want=$(cat "$FAKE/schema-of/$(cat "$FAKE/image/$svc")")
+		[ "$want" -ge "$(cat "$FAKE/schema")" ] || return 1
+		echo "$want" >"$FAKE/schema"
+	fi
+	has unready "$svc" && return 1
+	return 0
+}
+EOF
+. "$work/stub/ready.sh"
 cat >"$work/stub/docker" <<'EOF'
 #!/bin/bash
 # Fake docker. State lives in $FAKE: running/<svc>, exists/<svc>,
@@ -28,10 +53,26 @@ cat >"$work/stub/docker" <<'EOF'
 # fails counting them, restore-fail and interrupt-restore stop pg_restore, and restored holds
 # what it read. role-missing is a server without the role, aside names the database set aside,
 # aside-objects holds its objects, and no-db says there is no database cardout. plant names a path
-# that becomes a symlink to the directory elsewhere during a dump, and probe-lock has a dump note
+# that becomes a symlink to the directory elsewhere during a dump, and probe-lock has a dump or a pull note
 # in lock-held whether the checkout is locked. docker-root holds the directory docker info names.
+# network holds the subnet and gateway of CardOut's network, and without it there is none;
+# run-status fails every run with the status in it, and run-stdin holds what an import or a
+# restore read. where has, per call, the directory it ran in and the orphan settings compose reads.
+# Released images: with the directory ids a color has a container with an id and an image of its own,
+# ids/<svc>, image/<svc> and byid/<id>, and a restart policy in policy/<svc>; images/<version> is an
+# image on the host, and a color or run whose image is not there fails. schema-of/<version> is
+# the schema the image migrates to once it leads, and the newest it is ready on or can migrate down.
+# unhealthy/<version> and unready/<version> fail an image's probes, crashes/<version> stops it at
+# once, pull-fail fails a pull, pull-hang has it never end, its process in pulling, proxy-down has the proxy not answer, up-fail holds a pattern of the up
+# calls that fail, with a status upgrade gives a meaning, and run-used lists the image each run and
+# up used. kill-before and kill-after hold a pattern: the first call that matches kills compose.sh
+# with kill-signal or KILL. fail-call holds a number and a pattern: after that many calls that match, the
+# next one fails and does nothing, or with "all" for the number each one. fail-at and kill-at hold
+# the number of the call to fail, or to kill compose.sh before.
 set -u
+. "${0%/*}/ready.sh"
 echo "docker $* sum=${CARDOUT_CADDYFILE_SUM:-}" >>"$FAKE/log"
+echo "$PWD remove=${COMPOSE_REMOVE_ORPHANS-unset} ignore=${COMPOSE_IGNORE_ORPHANS-unset}" >>"$FAKE/where"
 # interrupt sends TERM to compose.sh, past the command substitution that may run docker.
 interrupt() {
 	local target=$PPID parent
@@ -41,20 +82,83 @@ interrupt() {
 	esac
 	kill -TERM "$target"
 }
-colors="cardout-blue cardout-green"
-ready() {
-	local svc=$1 other
-	[ -e "$FAKE/running/$svc" ] || return 1
-	[ -e "$FAKE/never-ready/$svc" ] && return 1
-	[ -e "$FAKE/binary/$svc" ] && [ "$(cat "$FAKE/binary/$svc")" != "$(cat "$FAKE/schema")" ] && return 1
-	for other in $colors; do
-		[ "$other" != "$svc" ] && [ -e "$FAKE/running/$other" ] && return 1
+# die_at sends the signal to compose.sh, or kills it with the subshells between, on the call $2 that
+# the pattern in the file $1 is for, and fails on any other.
+die_at() {
+	local name=$1 pid=$PPID all="" sig
+	[ -e "$FAKE/$name" ] && grep -qE -- "$(cat "$FAKE/$name")" <<<"$2" || return 1
+	rm -f "${FAKE:?}/${name:?}"
+	while :; do
+		case "$(ps -o args= -p "$pid")" in
+		*deploy/compose.sh*) all="$pid $all" ;;
+		*) break ;;
+		esac
+		pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
 	done
-	return 0
+	sig=$(cat "$FAKE/kill-signal" 2>/dev/null || echo KILL)
+	[ "$sig" = KILL ] || all=${all%% *}
+	# shellcheck disable=SC2086
+	kill -"$sig" $all
+}
+call="$*"
+echo x >>"$FAKE/calls"
+nth=$(wc -l <"$FAKE/calls" | tr -d ' ')
+[ -e "$FAKE/kill-at" ] && [ "$(cat "$FAKE/kill-at")" = "$nth" ] && echo . >"$FAKE/kill-before"
+[ -e "$FAKE/fail-at" ] && [ "$(cat "$FAKE/fail-at")" = "$nth" ] && exit 1
+if [ -e "$FAKE/fail-call" ]; then
+	read -r skip pattern <"$FAKE/fail-call"
+	if grep -qE -- "$pattern" <<<"$call"; then
+		case "$skip" in
+		all) exit 1 ;;
+		0)
+			rm "$FAKE/fail-call"
+			exit 1
+			;;
+		esac
+		echo "$((skip - 1)) $pattern" >"$FAKE/fail-call"
+	fi
+fi
+die_at kill-before "$call" && exit 1
+trap 'rc=$?; die_at kill-after "$call"; exit "$rc"' EXIT
+version=${CARDOUT_IMAGE:-}
+version=${version##*:}
+id_of() { if released; then cat "$FAKE/ids/$1"; else echo "id-$1"; fi; }
+remove() {
+	local svc=$1 id
+	rm -f "${FAKE:?}/exists/$svc" "${FAKE:?}/running/$svc"
+	released && [ -e "$FAKE/ids/$svc" ] || return 0
+	id=$(cat "$FAKE/ids/$svc")
+	rm -f "${FAKE:?}/byid/$id" "${FAKE:?}/ids/$svc" "${FAKE:?}/image/$svc" "${FAKE:?}/policy/$svc"
 }
 case "$1" in
 build) exit 0 ;;
-update) exit 0 ;;
+pull)
+	[ -e "$FAKE/pull-fail" ] && exit 1
+	if [ -e "$FAKE/probe-lock" ]; then
+		exec 8<"$(cat "$FAKE/probe-lock")"
+		perl -MFcntl=:flock -e 'open(my $f, "<&=", 8) or die; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)' || touch "$FAKE/lock-held"
+		exec 8<&-
+	fi
+	if [ -e "$FAKE/pull-hang" ]; then
+		echo $$ >"$FAKE/pulling"
+		exec /bin/sleep 20
+	fi
+	touch "$FAKE/images/${3##*:}"
+	exit 0
+	;;
+ps)
+	id=${5#id=}
+	[ ! -e "$FAKE/byid/$id" ] || echo "$id"
+	exit 0
+	;;
+inspect)
+	cat "$FAKE/image-name" 2>/dev/null || echo "ghcr.io/cmj0121/cardout:$(cat "$FAKE/image/$(cat "$FAKE/byid/$4")")"
+	exit 0
+	;;
+update)
+	if released; then touch "$FAKE/policy/$(cat "$FAKE/byid/$3")"; fi
+	exit
+	;;
 info)
 	if [ "$3" = '{{.DockerRootDir}}' ]; then
 		[ -e "$FAKE/docker-root" ] || exit 1
@@ -67,6 +171,11 @@ info)
 	;;
 rmi)
 	[ -e "$FAKE/rmi-fail" ] && exit 1
+	if released; then
+		gone=${3##*:}
+		grep -qxF -- "$gone" "$FAKE"/image/* 2>/dev/null && exit 1
+		rm -f "${FAKE:?}/images/${gone:?}"
+	fi
 	exit 0
 	;;
 tag)
@@ -75,11 +184,25 @@ tag)
 	;;
 image)
 	[ -e "$FAKE/image-missing" ] && exit 1
+	if released; then [ -e "$FAKE/images/${4##*:}" ] || exit 1; fi
 	exit 0
 	;;
 start)
 	[ -e "$FAKE/start-fail" ] && exit 1
+	if released; then
+		svc=$(cat "$FAKE/byid/$2") && touch "$FAKE/running/$svc"
+		exit
+	fi
 	touch "$FAKE/running/${2#id-}"
+	exit 0
+	;;
+network)
+	if [ "$2" = ls ]; then
+		[ ! -e "$FAKE/network" ] || echo all-in-one_cardout
+		exit 0
+	fi
+	[ "$2 $3" = "inspect all-in-one_cardout" ] && [ -e "$FAKE/network" ] || exit 1
+	cat "$FAKE/network"
 	exit 0
 	;;
 compose) shift ;;
@@ -98,14 +221,31 @@ ps)
 	if [ "$1" = "--status" ]; then
 		ls "$FAKE/running"
 	else
-		[ -e "$FAKE/exists/$2" ] && echo "id-$2"
+		# without -a only what runs, as compose does it
+		released && [ "$1" != -a ] && [ ! -e "$FAKE/running/${*: -1}" ] && exit 0
+		released && [ ! -e "$FAKE/exists/${*: -1}" ] && exit 0
+		[ -e "$FAKE/exists/${*: -1}" ] && id_of "${*: -1}"
 	fi
 	;;
 up)
+	[ -e "$FAKE/up-fail" ] && grep -qE -- "$(cat "$FAKE/up-fail")" <<<"$*" && exit 5
 	for a in "$@"; do
 		case "$a" in
 		-*) ;;
 		*)
+			if released && [ "${a#cardout-}" != "$a" ]; then
+				[ -e "$FAKE/images/$version" ] || exit 1
+				echo "$version up $a" >>"$FAKE/run-used"
+				remove "$a"
+				echo x >>"$FAKE/count"
+				printf '%012x\n' "$(wc -l <"$FAKE/count")" >"$FAKE/ids/$a"
+				echo "$a" >"$FAKE/byid/$(cat "$FAKE/ids/$a")"
+				echo "$version" >"$FAKE/image/$a"
+				if has crashes "$a"; then
+					touch "$FAKE/exists/$a"
+					continue
+				fi
+			fi
 			touch "$FAKE/running/$a" "$FAKE/exists/$a"
 			if [ -e "$FAKE/migrates/$a" ]; then cp "$FAKE/migrates/$a" "$FAKE/schema"; fi
 			;;
@@ -120,13 +260,13 @@ stop)
 	done
 	;;
 rm)
-	for a in "$@"; do rm -f "$FAKE/exists/$a"; done
+	for a in "$@"; do remove "$a"; done
 	;;
 exec)
 	svc=$2 url=${*: -1}
 	[ -e "$FAKE/running/$svc" ] || exit 1
 	case "$url" in
-	*:8081/healthz) [ -e "$FAKE/health-fail/$svc" ] && exit 1 || echo '{"status":"ok"}' ;;
+	*:8081/healthz) { [ -e "$FAKE/health-fail/$svc" ] || has unhealthy "$svc"; } && exit 1 || echo '{"status":"ok"}' ;;
 	*:8080/readyz)
 		[ -e "$FAKE/interrupt-ready/$svc" ] && interrupt && exit 1
 		ready "$svc" && echo '{"status":"ready"}' || exit 1
@@ -208,6 +348,11 @@ exec)
 	;;
 run)
 	[ -e "$FAKE/interrupt-run" ] && interrupt
+	[ -e "$FAKE/run-status" ] && exit "$(cat "$FAKE/run-status")"
+	if released; then
+		[ -e "$FAKE/images/$version" ] || exit 1
+		echo "$version run $*" >>"$FAKE/run-used"
+	fi
 	case "$*" in
 	*" snapshot "*) [ -e "$FAKE/snapshot-fail" ] && exit 1 ;;
 	*" migrate version"*)
@@ -218,13 +363,18 @@ run)
 		;;
 	*" migrate down-to "*)
 		[ -e "$FAKE/down-fail" ] && exit 1
+		if released && [ -e "$FAKE/schema-of/$version" ]; then
+			[ "$(cat "$FAKE/schema-of/$version")" -ge "$(cat "$FAKE/schema")" ] || exit 1
+		fi
 		echo "${*: -1}" >"$FAKE/schema"
 		;;
 	*" backup --file -"*) printf 'SQLite format 3' ;;
+	*" restore --file -"* | *" import --file -"*) cat >"$FAKE/run-stdin" ;;
 	*"ls /data/snapshots/"*) [ -e "$FAKE/volume-snapshot" ] && cat "$FAKE/volume-snapshot" ;;
 	esac
 	exit 0
 	;;
+config) echo "name: all-in-one" ;;
 down) ;;
 *) exit 1 ;;
 esac
@@ -233,8 +383,15 @@ cat >"$work/stub/curl" <<'EOF'
 #!/bin/bash
 # Fake curl: the proxy answers once any color is ready. An alert, the one call that reads its
 # config from stdin, is kept in alert-args and alert-config and counted in alert-tries; it fails
-# when alert-fail exists, as often as the number in it or always.
+# when alert-fail exists, as often as the number in it or always. The news of an upgrade is kept in
+# info instead, and fails when info-fail exists.
 case "$*" in
+*"--config -"*'{"text":"CardOut upgraded '*)
+	cat >/dev/null
+	printf '%s\n' "${*: -1}" >>"$FAKE/info"
+	[ ! -e "$FAKE/info-fail" ] || exit 22
+	exit 0
+	;;
 *"--config -"*)
 	printf '%s\n' "$@" >"$FAKE/alert-args"
 	cat >"$FAKE/alert-config"
@@ -245,11 +402,10 @@ case "$*" in
 	;;
 esac
 echo "curl ${*: -1}" >>"$FAKE/log"
+[ -e "$FAKE/proxy-down" ] && exit 7
+. "${0%/*}/ready.sh"
 for svc in cardout-blue cardout-green; do
-	[ -e "$FAKE/running/$svc" ] || continue
-	[ -e "$FAKE/never-ready/$svc" ] && continue
-	others=$(ls "$FAKE/running" | grep -c '^cardout-')
-	[ "$others" -eq 1 ] && exit 0
+	ready "$svc" && exit 0
 done
 exit 7
 EOF
@@ -301,9 +457,9 @@ run_up() {
 		bash "$repo/deploy/compose.sh" up >"$FAKE/out" 2>&1
 }
 
-# run_cmd runs another compose.sh command the same way.
+# run_cmd runs another compose.sh command the same way; a case can put commands of its own in shim.
 run_cmd() {
-	env -i PATH="$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" \
+	env -i PATH="$FAKE/shim:$work/stub:/usr/bin:/bin" HOME="$HOME" FAKE="$FAKE" \
 		bash "$repo/deploy/compose.sh" "$@" >"$FAKE/out" 2>&1
 }
 
@@ -1669,6 +1825,28 @@ chmod 1777 "$FAKE/backup"
 run_cmd backup "$FAKE/backup/cardout.db" && fail "backup into a directory others write to"
 grep -q "is writable by other users, so no backup was written there" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
 [ -z "$(ls -A "$FAKE/backup")" ] || fail "backup left: $(ls -A "$FAKE/backup")"
+# So could its owner, when that is another user.
+if [ "$(id -u)" != 0 ]; then
+	setup backup-dir-foreign proxy cardout-blue
+	run_cmd backup /usr/cardout.db && fail "backup into a directory of another user"
+	# a directory the operator named, as a home directory under sudo, is never handed to another user
+	grep -qxF "make backup: /usr belongs to another user, so no backup was written there; name a FILE in a directory owned by $(id -un), or run it without sudo" "$FAKE/out" ||
+		fail "no message: $(cat "$FAKE/out")"
+	# what is wrong, and what fixes it, for each reason
+	mkdir -p "$FAKE/open"
+	chmod 777 "$FAKE/open"
+	# shellcheck source=/dev/null
+	(
+		. "$src/lib.sh"
+		start=$failures
+		dir_private "$FAKE" || fail "a directory of this user is not private"
+		[ "$(private_why /usr)" = "belongs to another user" ] || fail "why: $(private_why /usr)"
+		[ "$(private_fix /usr)" = "chown $(id -un) /usr && chmod 700 /usr" ] || fail "fix: $(private_fix /usr)"
+		[ "$(private_why "$FAKE/open")" = "is writable by other users" ] || fail "why: $(private_why "$FAKE/open")"
+		[ "$(private_fix "$FAKE/open")" = "chmod 700 $FAKE/open" ] || fail "fix: $(private_fix "$FAKE/open")"
+		[ "$failures" = "$start" ]
+	) || fail "private_why or private_fix"
+fi
 
 # A name taken while the backup ran is neither replaced nor followed, nor is a dangling symlink,
 # and a share without hard links gets its backup all the same.
@@ -2181,6 +2359,1158 @@ setup dc-passthrough proxy cardout-blue
 run_cmd dc ps --status running || fail "dc ps failed"
 logged "compose --project-directory . -f deploy/compose.yaml ps --status running" || fail "dc does not run compose on deploy/compose.yaml"
 
+# Shared mode: CARDOUT_COMPOSE_FILE names a parent file whose project holds other services too.
+# setup_shared is setup with such a parent, in a directory with a space, and the service wud.
+shared_n=0
+setup_shared() {
+	local name=$1
+	shift
+	shared_n=$((shared_n + 1)) # a loop gets a new state each time
+	setup "$name-$shared_n" "$@" wud
+	parent="$FAKE/all in one"
+	mkdir -p "$parent"
+	echo "services: {}" >"$parent/all.yml"
+	echo "CARDOUT_COMPOSE_FILE=$parent/all.yml" >"$repo/.env"
+	chmod 640 "$repo/.env"
+	# release 0.1.0 is installed, in the colors that run
+	mkdir "$FAKE/ids" "$FAKE/byid" "$FAKE/image" "$FAKE/images" "$FAKE/policy" "$FAKE/schema-of" \
+		"$FAKE/unhealthy" "$FAKE/unready" "$FAKE/crashes"
+	touch "$FAKE/images/0.1.0"
+	printf '%s\n' "CARDOUT_IMAGE=$repo_name:0.1.0" "CARDOUT_WUD_TAGS='^0\\.1\\.\\d+\$'" >"$repo/.env.image"
+	state="$repo/cardout-data/deploy"
+	journal="$state/switch"
+	held="$state/held"
+	record="$state/rollback"
+	local svc id
+	for svc in cardout-blue cardout-green; do
+		[ -e "$FAKE/running/$svc" ] || continue
+		id=aaaaaaaaaaab
+		[ "$svc" = cardout-blue ] || id=aaaaaaaaaaac
+		echo "$id" >"$FAKE/ids/$svc"
+		echo "$svc" >"$FAKE/byid/$id"
+		echo 0.1.0 >"$FAKE/image/$svc"
+		touch "$FAKE/policy/$svc"
+	done
+}
+repo_name=ghcr.io/cmj0121/cardout
+# shared_only passes when every compose call ran on the parent file, from its directory, with
+# no flag or command that reaches a service of someone else.
+shared_only() {
+	local calls where
+	calls=$(grep "^docker compose " "$FAKE/log" || true)
+	[ -n "$calls" ] || fail "compose did not run"
+	grep -v "^docker compose -f $parent/all.yml --profile cardout " <<<"$calls" | grep -q . &&
+		fail "a call is not on the parent file: $calls"
+	grep -qE -- "--project-directory|compose\.override|--remove-orphans| down( |$)" <<<"$calls" &&
+		fail "a call reaches past CardOut: $calls"
+	# up, stop and rm without a service act on the whole project
+	grep -E " (up|stop|rm) " <<<"$calls" | grep -vqE " (proxy|cardout-blue|cardout-green) sum=" &&
+		fail "a call names no CardOut service: $calls"
+	where=$(grep -c "^$parent remove=0 ignore=1$" "$FAKE/where" || true)
+	[ "$where" = "$(wc -l <<<"$calls" | tr -d ' ')" ] || fail "wrong directory or orphan settings: $(cat "$FAKE/where")"
+	running wud && [ -e "$FAKE/exists/wud" ] || fail "the other service was touched"
+}
+
+setup_shared shared-fresh
+touch "$repo/compose.override.yaml"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+running proxy && running cardout-blue || fail "CardOut is not running"
+logged "up -d --no-build proxy cardout-blue sum=[0-9]" || fail "wrong start: $(cat "$FAKE/log")"
+grep -q "is readable by other users" "$FAKE/out" && fail "warned on a group-readable .env: $(cat "$FAKE/out")"
+shared_only
+
+setup_shared shared-switch proxy cardout-blue
+chmod 644 "$repo/.env"
+run_up || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-green && ! running cardout-blue || fail "did not switch to green"
+[ -e "$FAKE/policy/cardout-green" ] || fail "restart policy not set"
+grep -qxF "make up: warning: .env is readable by other users; chmod 640 .env" "$FAKE/out" ||
+	fail "no warning on an .env others read: $(cat "$FAKE/out")"
+shared_only
+
+setup_shared shared-switch-fails proxy cardout-blue
+touch "$FAKE/never-ready/cardout-green"
+run_up && fail "make up succeeded on a color that is never ready"
+running cardout-blue && [ ! -e "$FAKE/exists/cardout-green" ] || fail "not rolled back: $(cat "$FAKE/out")"
+shared_only
+
+# put_release writes the record of 0.1.1 on schema 6 having replaced 0.1.0 on schema 5, and installs it
+# in the color that runs.
+put_release() {
+	mkdir -p "$state"
+	printf '%s\n' "current_image=$repo_name:0.1.1" current_schema=6 "previous_image=$repo_name:0.1.0" \
+		previous_schema=5 written=2026-01-01T00:00:00Z >"$record"
+	printf '%s\n' "CARDOUT_IMAGE=$repo_name:0.1.1" "CARDOUT_WUD_TAGS='^0\\.1\\.\\d+\$'" >"$repo/.env.image"
+	echo 6 >"$FAKE/schema"
+	touch "$FAKE/images/0.1.1"
+	echo 5 >"$FAKE/schema-of/0.1.0"
+	echo 6 >"$FAKE/schema-of/0.1.1"
+	local svc
+	for svc in cardout-blue cardout-green; do
+		[ ! -e "$FAKE/image/$svc" ] || echo 0.1.1 >"$FAKE/image/$svc"
+	done
+}
+
+setup_shared shared-rollback proxy cardout-green
+put_release
+run_cmd rollback "$repo_name:0.1.0" || fail "exit $?: $(cat "$FAKE/out")"
+running cardout-blue && [ ! -e "$FAKE/exists/cardout-green" ] || fail "not rolled back"
+shared_only
+
+setup_shared shared-data proxy cardout-blue
+echo '{"cards":[]}' >"$FAKE/in.json"
+mkdir "$FAKE/backup"
+run_cmd export "$FAKE/board.json" || fail "export: $(cat "$FAKE/out")"
+run_cmd backup "$FAKE/backup/a.db" || fail "backup: $(cat "$FAKE/out")"
+run_cmd import "$FAKE/in.json" || fail "import: $(cat "$FAKE/out")"
+run_cmd restore "$FAKE/backup/a.db" || fail "restore: $(cat "$FAKE/out")"
+shared_only
+
+setup_shared shared-down proxy cardout-blue
+touch "$FAKE/exists/cardout-green"
+hold
+run_cmd down && fail "down ran beside another command"
+grep -q "make down: a backup is running" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+release
+run_cmd down || fail "exit $?: $(cat "$FAKE/out")"
+[ "$(ls "$FAKE/exists")" = wud ] || fail "want wud alone left, got: $(ls "$FAKE/exists")"
+grep "^docker compose " "$FAKE/log" | grep -qE " rm .*(-v|--volumes)" && fail "volumes removed"
+shared_only
+
+# The status and the input of compose pass through dc.
+setup_shared shared-status proxy cardout-blue
+echo 7 >"$FAKE/run-status"
+for what in "restore $work/in.dump" "dc run cardout-blue"; do
+	rc=0
+	# shellcheck disable=SC2086 # a command and its argument
+	run_cmd $what || rc=$?
+	[ "$rc" = 7 ] || fail "$what: want compose's status 7, got $rc: $(cat "$FAKE/out")"
+done
+setup_shared shared-stdin proxy cardout-blue
+for what in import restore; do
+	echo "the $what" >"$FAKE/in.file"
+	run_cmd "$what" "$FAKE/in.file" || fail "$what: $(cat "$FAKE/out")"
+	[ "$(cat "$FAKE/run-stdin")" = "the $what" ] || fail "$what did not get its file: $(cat "$FAKE/run-stdin")"
+done
+
+# compose would replace a network that no longer fits the settings, and cut off what runs on it:
+# nothing that could trip on it starts. make down does not, nor does a backup in a running color.
+network_refused() {
+	local what
+	for what in up "up 0.1.2" "rollback $repo_name:0.1.0" "import $work/in.dump" "restore $work/in.dump" \
+		"dc run --rm cardout-blue migrate version" "dc up -d proxy" "$@"; do
+		: >"$FAKE/log"
+		# shellcheck disable=SC2086
+		run_cmd $what && fail "$what ran on another network"
+		grep -q "nothing was changed" "$FAKE/out" &&
+			grep -q "run make down, docker network rm all-in-one_cardout, and make up" "$FAKE/out" ||
+			fail "$what: no message: $(cat "$FAKE/out")"
+		grep -qE "^docker (build|start|tag|pull)| (up|run|stop|rm) " "$FAKE/log" && fail "$what changed something: $(cat "$FAKE/log")"
+	done
+	return 0
+}
+mkdir "$work/network-backup"
+# a network made before CardOut had a range for dynamic addresses has none
+for have in "10.9.8.0/28 172.31.250.1 172.31.250.8/29" "172.31.250.0/28 172.31.250.2 172.31.250.8/29" \
+	"172.31.250.0/28 172.31.250.1 172.31.250.0/29" "172.31.250.0/28 172.31.250.1 "; do
+	setup_shared shared-network proxy cardout-blue
+	put_release
+	echo "$have" >"$FAKE/network"
+	network_refused "upgrade 0.1.2"
+	rm -f "$work/network-backup/a.db"
+	run_cmd backup "$work/network-backup/a.db" || fail "backup in the running color: $(cat "$FAKE/out")"
+	run_cmd down || fail "down: $(cat "$FAKE/out")"
+	network_refused "backup $work/network-backup/b.db"
+done
+[ "$(ls -A "$work/network-backup")" = a.db ] || fail "a refused backup left a file"
+# Docker prints "invalid Prefix" for a network with no range: it is no range, not a value to show.
+case_name=network-no-range
+setup_shared network-no-range proxy cardout-blue
+echo "172.31.250.0/28 172.31.250.1 invalid Prefix" >"$FAKE/network"
+run_up && fail "make up ran on a network with no range"
+grep -q "invalid Prefix" "$FAKE/out" && fail "printed Docker's placeholder: $(cat "$FAKE/out")"
+grep -qF "has the subnet, gateway and range 172.31.250.0/28 172.31.250.1, not those" "$FAKE/out" &&
+	grep -q "run make down, docker network rm all-in-one_cardout, and make up" "$FAKE/out" ||
+	fail "no message: $(cat "$FAKE/out")"
+echo "172.31.250.0/28 172.31.250.1 172.31.250.8/29" >"$FAKE/network"
+run_up || fail "refused the default network: $(cat "$FAKE/out")"
+echo "10.9.8.0/29 10.9.8.1 10.9.8.4/30" >"$FAKE/network"
+printf '%s\n' "CARDOUT_SUBNET=10.9.8.0/29" "CARDOUT_GATEWAY=10.9.8.1" "CARDOUT_IP_RANGE=10.9.8.4/30" >>"$repo/.env"
+# the default proxy address is not in that subnet
+: >"$FAKE/log"
+run_up && fail "make up ran with the proxy address outside the subnet"
+grep -q "CARDOUT_PROXY_ADDRESS 172.31.250.2 must be" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+grep -qE " (up|run|stop|rm) " "$FAKE/log" && fail "changed something: $(cat "$FAKE/log")"
+echo "CARDOUT_PROXY_ADDRESS=10.9.8.2" >>"$repo/.env"
+run_up || fail "refused the network of the settings: $(cat "$FAKE/out")"
+
+# The proxy address must be one a container can have in the subnet, other than the gateway.
+case_name=proxy-address
+for address in 10.9.8.0 10.9.8.1 10.9.8.7 10.9.8.8 10.9.9.2 10.9.8 10.9.8.256 10.9.8.02 ::1 x; do
+	setup_shared proxy-address proxy cardout-blue
+	printf '%s\n' "CARDOUT_SUBNET=10.9.8.0/29" "CARDOUT_GATEWAY=10.9.8.1" "CARDOUT_PROXY_ADDRESS=$address" \
+		"CARDOUT_IP_RANGE=10.9.8.4/30" >>"$repo/.env"
+	for what in up "dc up -d proxy"; do
+		: >"$FAKE/log"
+		# shellcheck disable=SC2086
+		run_cmd $what && fail "$what ran with the proxy address $address"
+		grep -q "CARDOUT_PROXY_ADDRESS $address must be an address of CARDOUT_SUBNET 10.9.8.0/29 .*; nothing was changed" "$FAKE/out" ||
+			fail "$address, $what: no message: $(cat "$FAKE/out")"
+		grep -qE "^docker (build|start|tag|pull)| (up|run|stop|rm) " "$FAKE/log" && fail "$what changed something: $(cat "$FAKE/log")"
+	done
+done
+setup_shared proxy-address-subnet proxy cardout-blue
+echo "CARDOUT_SUBNET=bad" >>"$repo/.env"
+run_up && fail "make up ran on a subnet that is no IPv4 range"
+grep -q "CARDOUT_PROXY_ADDRESS 172.31.250.2 must be" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+
+# Docker gives dynamic addresses from CARDOUT_IP_RANGE alone, so it must be a range of the subnet
+# without the gateway or the proxy's address: a fixed address is not reserved.
+case_name=ip-range
+for range in 10.9.8.0/30 10.9.8.0/31 10.9.8.4/29 10.9.8.8/30 10.9.8.5/30 10.9.8.4 bad; do
+	setup_shared ip-range proxy cardout-blue
+	printf '%s\n' "CARDOUT_SUBNET=10.9.8.0/29" "CARDOUT_GATEWAY=10.9.8.1" "CARDOUT_PROXY_ADDRESS=10.9.8.2" \
+		"CARDOUT_IP_RANGE=$range" >>"$repo/.env"
+	for what in up "dc up -d proxy"; do
+		: >"$FAKE/log"
+		# shellcheck disable=SC2086
+		run_cmd $what && fail "$what ran with the range $range"
+		grep -q "CARDOUT_IP_RANGE $range must be a range of CARDOUT_SUBNET 10.9.8.0/29 .*; nothing was changed" "$FAKE/out" ||
+			fail "$range, $what: no message: $(cat "$FAKE/out")"
+		grep -qE "^docker (build|start|tag|pull)| (up|run|stop|rm) " "$FAKE/log" && fail "$what changed something: $(cat "$FAKE/log")"
+	done
+done
+setup_shared ip-range-default proxy cardout-blue
+echo "CARDOUT_PROXY_ADDRESS=172.31.250.9" >>"$repo/.env"
+run_up && fail "make up ran with the proxy address in the default range"
+grep -q "CARDOUT_IP_RANGE 172.31.250.8/29 must be" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+
+# Released images: shared mode pulls a version and switches to it.
+# runs runs compose.sh "$2..." and wants the exit status $1.
+runs() {
+	local want=$1 rc=0
+	shift
+	tells_truth "$@" || rc=$?
+	[ "$rc" = "$want" ] || fail "$*: want exit $want, got $rc: $(cat "$FAKE/out")"
+}
+# leader prints the color that is ready, if any.
+leader() {
+	if ready cardout-blue; then echo cardout-blue; elif ready cardout-green; then echo cardout-green; fi
+}
+# tells_truth runs a command, passes its status on, and fails the case when a command that switches
+# versions ends in a status that is not true: 0 is a color that is ready, saved and kept, 6 is none,
+# and after any other one a color serves if one did before.
+tells_truth() {
+	local rc=0 had now idle=""
+	had=$(leader)
+	[ "$1" != recover ] || [ -e "$journal" ] || idle=1
+	run_cmd "$@" || rc=$?
+	case "$1" in
+	up | upgrade | recover | rollback) ;;
+	*) return "$rc" ;;
+	esac
+	released || return "$rc"
+	now=$(leader)
+	case "$rc" in
+	0)
+		[ -n "$now" ] || [ -n "$idle$had" ] || fail "$*: exit 0 and nothing serves: $(cat "$FAKE/out")"
+		if [ -n "$now" ]; then
+			[ -e "$FAKE/policy/$now" ] || fail "$*: exit 0 and $now is gone after a reboot: $(cat "$FAKE/out")"
+			grep -qx "CARDOUT_IMAGE=.*:$(cat "$FAKE/image/$now")" "$repo/.env.image" ||
+				fail "$*: exit 0 and $now is not the saved image: $(cat "$FAKE/out")"
+		fi
+		;;
+	6) [ -z "$now" ] || grep -q "is not a journal" "$FAKE/out" || fail "$*: exit 6 and $now serves: $(cat "$FAKE/out")" ;;
+	137) ;;
+	*) [ -z "$had" ] || [ -n "$now" ] || fail "$*: exit $rc and nothing serves any more: $(cat "$FAKE/out")" ;;
+	esac
+	return "$rc"
+}
+# serves passes when one color alone is up, on release $1, which is the saved one, with a restart
+# policy and the schema $2, and no switch is left unfinished.
+serves() {
+	local color
+	color=$(ls "$FAKE/running" | grep '^cardout-' || true)
+	case "$color" in
+	cardout-blue | cardout-green) ;;
+	*)
+		fail "want one color up, got \"$color\": $(cat "$FAKE/out")"
+		return
+		;;
+	esac
+	[ "$(cat "$FAKE/image/$color")" = "$1" ] || fail "$color runs $(cat "$FAKE/image/$color"), not $1"
+	[ -e "$FAKE/policy/$color" ] || fail "$color is not started again after a reboot"
+	[ "$(cat "$FAKE/schema")" = "$2" ] || fail "schema at $(cat "$FAKE/schema"), not $2"
+	grep -qxF "CARDOUT_IMAGE=$repo_name:$1" "$repo/.env.image" || fail ".env.image: $(cat "$repo/.env.image")"
+	[ ! -e "$journal" ] || fail "the journal stayed: $(cat "$journal")"
+	running wud || fail "the other service was stopped"
+}
+held_is() {
+	[ "$(cat "$held" 2>/dev/null | xargs)" = "$1" ] || fail "want \"$1\" held, got: $(cat "$held" 2>/dev/null)"
+}
+# untouched passes when the color that ran still does, in the same container, and nothing was made.
+untouched() {
+	running cardout-blue && [ "$(ls "$FAKE/running" | grep -c '^cardout-')" = 1 ] || fail "CardOut was touched"
+	[ ! -e "$FAKE/count" ] || fail "a container was made"
+	[ ! -e "$journal" ] || fail "a journal was left"
+	logged "stop -t" && fail "something was stopped: $(cat "$FAKE/log")"
+	return 0
+}
+images_are() { [ "$(ls "$FAKE/images" | xargs)" = "$1" ] || fail "want images $1, got: $(ls "$FAKE/images" | xargs)"; }
+# setup_release is release 0.1.0 on schema 5 serving as blue, with 0.1.1 to come, on schema 6.
+setup_release() {
+	setup_shared "$1" proxy cardout-blue
+	echo "CARDOUT_READY_WAIT=1" >>"$repo/.env"
+	echo 5 >"$FAKE/schema-of/0.1.0"
+	echo 6 >"$FAKE/schema-of/0.1.1"
+	mkdir -p "$state"
+	printf '%s\n' "current_image=$repo_name:0.1.0" current_schema=5 previous_image= previous_schema= >"$record"
+}
+switched="current_image=$repo_name:0.1.1 current_schema=6 previous_image=$repo_name:0.1.0 previous_schema=5"
+
+setup_shared release-first proxy
+rm "${FAKE:?}/images/0.1.0"
+: >"$repo/.env.image"
+runs 1 up
+grep -q "name one with make up RELEASE=X.Y.Z; nothing was changed" "$FAKE/out" || fail "no hint: $(cat "$FAKE/out")"
+runs 1 upgrade 0.1.0
+logged "docker pull" && fail "upgrade pulled with nothing installed"
+[ ! -e "$FAKE/count" ] || fail "a color was started"
+runs 0 up 0.1.0
+serves 0.1.0 5
+logged "docker build" && fail "shared mode built an image"
+before "docker pull -q $repo_name:0.1.0 " "$snapshot_call 5" || fail "not pulled first: $(cat "$FAKE/log")"
+[ "$(cat "$repo/.env.image")" = "CARDOUT_IMAGE=$repo_name:0.1.0"$'\n'"CARDOUT_WUD_TAGS='^0\\.1\\.\\d+\$'" ] ||
+	fail ".env.image: $(cat "$repo/.env.image")"
+[ "$(mode "$repo/.env.image")" = "-rw-r--r--" ] || fail ".env.image mode: $(mode "$repo/.env.image")"
+record_is "current_image=$repo_name:0.1.0 current_schema=5 previous_image= previous_schema="
+shared_only
+
+# Cut short before it saved the image, a first install is run again, ready by then or not.
+for left in ready unready; do
+	setup_shared "release-first-$left" proxy
+	: >"$repo/.env.image"
+	if [ "$left" = unready ]; then
+		touch "$FAKE/unready/0.1.0"
+		runs 1 up 0.1.0
+		rm "${FAKE:?}/unready/0.1.0"
+	else
+		echo "update --restart" >"$FAKE/kill-before"
+		runs 137 up 0.1.0
+	fi
+	[ ! -s "$repo/.env.image" ] && [ ! -e "$journal" ] || fail "a failed install was saved"
+	runs 0 up 0.1.0
+	serves 0.1.0 5
+done
+setup_shared release-unknown proxy cardout-blue
+: >"$repo/.env.image"
+echo cardout:local >"$FAKE/image-name"
+runs 1 up 0.1.1
+grep -q "not a release of CardOut; nothing was changed" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+untouched
+
+setup_release release-switch
+runs 0 upgrade 0.1.1
+running cardout-green || fail "did not switch to green"
+serves 0.1.1 6
+logged "docker build\|docker tag" && fail "built or tagged an image"
+record_is "$switched"
+shared_only
+# The saved image again, after an edit of .env: pulled only when it is gone.
+: >"$FAKE/log"
+runs 0 up
+serves 0.1.1 6
+logged "docker pull" && fail "pulled an image that is here"
+rm "${FAKE:?}/images/0.1.1"
+runs 0 up
+logged "docker pull -q $repo_name:0.1.1 " || fail "a missing image was not pulled"
+# After more upgrades the current and the previous image are left.
+runs 0 upgrade 0.1.2
+runs 0 upgrade 0.1.3
+serves 0.1.3 6
+images_are "0.1.2 0.1.3"
+# A value the caller exported is ignored.
+: >"$FAKE/run-used"
+run_env CARDOUT_IMAGE=evil:1 CARDOUT_WUD_TAGS='.*' bash "$repo/deploy/compose.sh" dc run --rm cardout-blue migrate version ||
+	fail "dc: $(cat "$FAKE/out")"
+grep -q "^0.1.3 run " "$FAKE/run-used" || fail "another image ran: $(cat "$FAKE/run-used")"
+
+# With no color running, a backup runs the saved image, up starts it and upgrade leaves it alone.
+setup_release release-idle
+mkdir "$FAKE/backup"
+runs 0 down
+runs 0 backup "$FAKE/backup/a.db"
+grep -q "^0.1.0 run .* backup " "$FAKE/run-used" || fail "backup did not run the saved image"
+runs 1 upgrade 0.1.1
+[ ! -e "$FAKE/count" ] || fail "upgrade started CardOut"
+touch "$FAKE/unready/0.1.1"
+runs 5 up 0.1.1
+grep -q "^0.1.1 run .*migrate down-to 5" "$FAKE/run-used" || fail "the schema was not migrated back"
+serves 0.1.0 5
+held_is 0.1.1
+# The saved image that is not ready has nothing to go back to, and leaves no journal.
+runs 0 down
+touch "$FAKE/unready/0.1.0"
+runs 1 up
+[ ! -e "$journal" ] && ! running cardout-blue || fail "a failed start left more than its container"
+rm "${FAKE:?}/unready/0.1.0"
+runs 0 up
+serves 0.1.0 5
+
+# The tag pattern follows the version, by hand across minors and majors.
+setup_release release-pattern
+while read -r version pattern; do
+	runs 0 up "$version"
+	grep -qxF "CARDOUT_WUD_TAGS='$pattern'" "$repo/.env.image" || fail "$version: $(cat "$repo/.env.image")"
+done <<'CASES'
+0.2.0 ^0\.2\.\d+$
+0.10.3 ^0\.10\.\d+$
+1.0.0 ^1\.\d+\.\d+$
+12.3.4 ^12\.\d+\.\d+$
+CASES
+
+# What upgrade may install: the versions compare as numbers.
+while read -r have want status; do
+	setup_shared "release-range-$have-$want" proxy cardout-blue
+	echo "CARDOUT_IMAGE=$repo_name:$have" >"$repo/.env.image"
+	echo "$have" >"$FAKE/image/cardout-blue"
+	touch "$FAKE/images/$have"
+	runs "$status" upgrade "$want"
+	[ "$status" != 0 ] || continue
+	untouched
+	logged "docker pull" && fail "pulled $want"
+done <<'CASES'
+0.1.9 0.1.10 0
+0.1.0 0.1.0 3
+0.1.10 0.1.9 3
+0.1.0 0.2.0 3
+0.9.0 1.0.0 3
+1.2.3 1.10.0 0
+1.2.3 2.0.0 3
+0.1.0 0.1.01 1
+0.1.0 0.1.100000 1
+0.1.0 v0.1.1 1
+0.1.0 0.1.1-rc1 1
+CASES
+setup_release release-older
+echo "CARDOUT_IMAGE=$repo_name:0.1.5" >"$repo/.env.image"
+runs 1 up 0.1.4
+grep -q "go back with make rollback" "$FAKE/out" || fail "no hint: $(cat "$FAKE/out")"
+untouched
+
+# A signal ends a pull that stalls at once, and leaves no docker behind.
+for signal in TERM INT; do
+	setup_release "release-pull-$signal"
+	touch "$FAKE/pull-hang"
+	# bash starts a background command deaf to INT, which perl undoes
+	# shellcheck disable=SC2016
+	run_env perl -e '$SIG{INT} = "DEFAULT"; open(F, ">", shift); print F $$; close F; exec @ARGV' \
+		"$FAKE/pid" bash "$repo/deploy/compose.sh" upgrade 0.1.1 &
+	runner=$!
+	for ((n = 0; n < 200; n++)); do
+		[ ! -s "$FAKE/pulling" ] || break
+		/bin/sleep 0.05
+	done
+	start=$SECONDS
+	kill -"$signal" "$(cat "$FAKE/pid")"
+	rc=0
+	wait "$runner" || rc=$?
+	[ "$signal" = TERM ] && want=143 || want=130
+	[ "$rc" = "$want" ] && [ $((SECONDS - start)) -lt 10 ] || fail "exit $rc after $((SECONDS - start)) s: $(cat "$FAKE/out")"
+	kill -0 "$(cat "$FAKE/pulling")" 2>/dev/null && fail "the pull goes on"
+	untouched
+	held_is ""
+	rm "$FAKE/pull-hang"
+	runs 0 upgrade 0.1.1
+	serves 0.1.1 6
+done
+# Before the switch begins a fault leaves the running color alone, and holds nothing.
+for fault in pull-fail snapshot-fail version-fail; do
+	setup_release "release-$fault"
+	touch "$FAKE/$fault"
+	runs 1 upgrade 0.1.1
+	untouched
+	serves 0.1.0 5
+	held_is ""
+done
+setup_release release-state-open
+chmod 777 "$state"
+runs 1 upgrade 0.1.1
+untouched
+for what in "import $work/in.dump" "restore $work/in.dump" rollback "backup $work/unfinished.db"; do
+	setup_release release-unfinished
+	echo op=up >"$journal"
+	# shellcheck disable=SC2086
+	runs 1 $what
+	grep -q "was not finished; nothing was changed" "$FAKE/out" || fail "$what: $(cat "$FAKE/out")"
+	logged " stop \| run \| exec " && fail "$what went on beside a journal"
+done
+[ ! -e "$work/unfinished.db" ] || fail "a backup was written beside a journal"
+setup_release release-lock
+hold
+for what in "up 0.1.1" "upgrade 0.1.1" recover "rollback x"; do
+	: >"$FAKE/log"
+	# shellcheck disable=SC2086
+	runs 75 $what
+	case "$what" in
+	# up and upgrade only pulled the release, and read the network, before the lock
+	up*) grep -vE "^docker (pull |network (inspect|ls) |compose (.* )?config )" "$FAKE/log" | grep -q . ;;
+	*) [ -s "$FAKE/log" ] ;;
+	esac && fail "$what: docker ran: $(cat "$FAKE/log")"
+done
+release
+# A slow registry never holds the lock: the release is pulled before it is taken.
+setup_release release-pull-unlocked
+echo "$repo" >"$FAKE/probe-lock"
+runs 0 upgrade 0.1.1
+logged "docker pull -q $repo_name:0.1.1 " || fail "not pulled: $(cat "$FAKE/log")"
+[ ! -e "$FAKE/lock-held" ] || fail "pulled under the lock"
+[ "$(grep -c "^docker pull " "$FAKE/log")" = 1 ] || fail "pulled twice: $(cat "$FAKE/log")"
+serves 0.1.1 6
+
+# A bad release: rolled back, held, and its image removed; upgrade leaves it out from then on, and
+# make up RELEASE= tries it again.
+for bad in unhealthy unready crashes; do
+	setup_release "release-$bad"
+	touch "$FAKE/$bad/0.1.1"
+	runs 5 upgrade 0.1.1
+	serves 0.1.0 5
+	[ "$(cat "$FAKE/ids/cardout-blue")" = aaaaaaaaaaab ] || fail "the previous container was replaced"
+	held_is 0.1.1
+	[ "$(mode "$held")" = "-rw-------" ] || fail "held mode: $(mode "$held")"
+	images_are 0.1.0
+	runs 3 upgrade 0.1.1
+	rm "${FAKE:?}/${bad:?}/0.1.1"
+	runs 0 up 0.1.1
+	serves 0.1.1 6
+	held_is ""
+	shared_only
+done
+setup_release release-schema-back
+touch "$FAKE/never-ready/cardout-green"
+echo 6 >"$FAKE/migrates/cardout-green"
+runs 5 upgrade 0.1.1
+serves 0.1.0 5
+grep -q "^0.1.1 run .*migrate down-to 5" "$FAKE/run-used" || fail "not migrated down with the new image: $(cat "$FAKE/run-used")"
+
+# Not a bad release: the proxy does not answer, the image is the saved one, a step of docker
+# fails, or a signal stops the run.
+setup_release release-proxy-down
+touch "$FAKE/proxy-down"
+runs 1 upgrade 0.1.1
+serves 0.1.0 5
+held_is ""
+setup_release release-same-image
+touch "$FAKE/never-ready/cardout-green"
+runs 1 up 0.1.0
+serves 0.1.0 5
+held_is ""
+images_are 0.1.0
+setup_release release-up-fails
+echo "force-recreate" >"$FAKE/up-fail"
+runs 1 upgrade 0.1.1
+serves 0.1.0 5
+held_is ""
+for at in "force-recreate cardout-green" "stop -t 20 cardout-blue" "cardout-green .*:8080/readyz"; do
+	setup_release release-signal
+	echo TERM >"$FAKE/kill-signal"
+	echo "$at" >"$FAKE/kill-after"
+	runs 143 upgrade 0.1.1
+	[ ! -e "$FAKE/kill-after" ] || fail "no signal at $at"
+	serves 0.1.0 5
+	held_is ""
+done
+# Once the new version is kept a signal comes too late.
+setup_release release-signal-late
+echo TERM >"$FAKE/kill-signal"
+echo "update --restart" >"$FAKE/kill-after"
+runs 0 upgrade 0.1.1
+[ ! -e "$FAKE/kill-after" ] || fail "no signal"
+serves 0.1.1 6
+
+# Undoing it fails: nothing serves, and recover finishes once the cause is gone.
+setup_release release-stuck
+touch "$FAKE/never-ready/cardout-green" "$FAKE/down-fail"
+echo 6 >"$FAKE/migrates/cardout-green"
+runs 6 upgrade 0.1.1
+grep -qx stuck=1 "$journal" || fail "not marked stuck: $(cat "$journal")"
+[ "$(mode "$journal")" = "-rw-------" ] || fail "journal mode: $(mode "$journal")"
+held_is ""
+runs 6 recover
+runs 6 upgrade 0.1.2
+logged "docker pull -q $repo_name:0.1.2" && fail "went on past a switch that is stuck"
+rm "${FAKE:?}/down-fail"
+runs 0 recover
+serves 0.1.0 5
+
+# recover: nothing to do is silent, and a journal it did not write stops it.
+setup_shared recover-none proxy cardout-blue
+runs 0 recover
+[ ! -s "$FAKE/out" ] && [ ! -s "$FAKE/log" ] && [ ! -e "$repo/cardout-data" ] || fail "recover did something: $(cat "$FAKE/out")"
+good="op=up old_color=cardout-blue old_id=aaaaaaaaaaab old_image=$repo_name:0.1.0 new_color=cardout-green new_image=$repo_name:0.1.1 schema=5"
+for bad in op=down op= old_color=wud old_color=cardout-green old_id=--all old_id= old_image=evil:1 new_color=proxy \
+	"new_image=$repo_name:latest" new_image=cardout:local schema=-1 schema=; do
+	setup_release recover-invalid
+	# shellcheck disable=SC2086
+	printf '%s\n' $good "$bad" >"$journal"
+	runs 6 recover
+	[ ! -s "$FAKE/log" ] || fail "$bad reached docker: $(cat "$FAKE/log")"
+	[ -e "$journal" ] || fail "$bad: the journal is gone"
+done
+# An invalid .env.image is not run, nor sourced.
+setup_release image-invalid
+for line in "CARDOUT_IMAGE=evil:1" "CARDOUT_IMAGE=\$(touch $FAKE/pwned)" "CARDOUT_IMAGE=$repo_name:latest"; do
+	echo "$line" >"$repo/.env.image"
+	runs 1 up
+	grep -q "names an image that is not a release of CardOut; nothing was changed" "$FAKE/out" || fail "$(cat "$FAKE/out")"
+	[ ! -s "$FAKE/log" ] && [ ! -e "$FAKE/pwned" ] || fail "$line was used"
+done
+
+# reboot stops what Docker would not start again: the colors without a restart policy.
+reboot() {
+	local svc
+	for svc in cardout-blue cardout-green; do
+		[ -e "$FAKE/policy/$svc" ] || rm -f "${FAKE:?}/running/${svc:?}"
+	done
+}
+# killed runs compose.sh "$2..." with a SIGKILL before or after the docker call $1 names, or where it
+# puts the record in place or removes the journal, and waits until the lock is free.
+killed() {
+	local at=$1 rc=0
+	shift
+	mkdir -p "$FAKE/bin"
+	if [ "$at" = journal ]; then
+		cat >"$FAKE/bin/rm" <<'RM'
+#!/bin/sh
+case "$*" in
+*/switch) kill -9 $PPID ;;
+*) exec /bin/rm "$@" ;;
+esac
+RM
+		chmod +x "$FAKE/bin/rm"
+	elif [ "$at" = record ]; then
+		cat >"$FAKE/bin/mv" <<'MV'
+#!/bin/sh
+case "$*" in
+*/rollback) kill -9 $PPID ;;
+*) exec /bin/mv "$@" ;;
+esac
+MV
+		chmod +x "$FAKE/bin/mv"
+	else
+		echo "${at#* }" >"$FAKE/kill-${at%% *}"
+	fi
+	# no word from bash that it was killed
+	{ run_env PATH="$FAKE/bin:$work/stub:/usr/bin:/bin" bash "$repo/deploy/compose.sh" "$@" || rc=$?; } 2>/dev/null
+	[ "$rc" = 137 ] && [ -e "$journal" ] || fail "not killed at $at: exit $rc: $(cat "$FAKE/out")"
+	perl -MFcntl=:flock -e 'flock(STDIN, LOCK_EX) or die' <"$repo"
+}
+# Wherever a switch is killed, recover leaves one version serving, the new one when it is ready by
+# then, and the version is not held. After a reboot the new color is gone unless it was kept.
+n=0
+for after in "" reboot; do
+	while IFS='|' read -r at live rebooted; do
+		n=$((n + 1))
+		setup_release "recover-up-$n"
+		killed "$at" upgrade 0.1.1
+		$after
+		want=$live
+		[ -z "$after" ] || want=$rebooted
+		runs 0 recover
+		schema=5
+		[ "$want" = 0.1.0 ] || schema=6
+		serves "$want" "$schema"
+		held_is ""
+		[ "$want" = 0.1.0 ] || record_is "$switched"
+		runs 0 recover
+		[ ! -s "$FAKE/out" ] || fail "recover had more to do: $(cat "$FAKE/out")"
+	done <<'CASES'
+before up -d --no-build proxy|0.1.0|0.1.0
+before force-recreate cardout-green|0.1.0|0.1.0
+after force-recreate cardout-green|0.1.0|0.1.0
+after stop -t 20 cardout-blue|0.1.1|0.1.0
+after cardout-green .*:8080/readyz|0.1.1|0.1.0
+after update --restart|0.1.1|0.1.1
+record|0.1.1|0.1.1
+journal|0.1.1|0.1.1
+CASES
+	# and while it is being undone
+	for at in "before stop -t 20 cardout-green" "after stop -t 20 cardout-green" "after rm -f cardout-green" \
+		"before migrate down-to" "after migrate down-to" "before ^start " "after ^start " journal; do
+		n=$((n + 1))
+		setup_release "recover-undo-$n"
+		touch "$FAKE/never-ready/cardout-green"
+		echo 6 >"$FAKE/migrates/cardout-green"
+		killed "$at" upgrade 0.1.1
+		$after
+		runs 0 recover
+		serves 0.1.0 5
+	done
+	# make rollback runs to its end instead
+	for from in cardout-green cardout-blue; do
+		for at in "before stop -t 20" "after stop -t 20" "after migrate down-to" "before force-recreate cardout-blue" \
+			"after force-recreate cardout-blue" "after update --restart" record journal; do
+			n=$((n + 1))
+			setup_shared "recover-rollback-$n" proxy "$from"
+			put_release
+			killed "$at" rollback "$repo_name:0.1.0"
+			$after
+			runs 0 recover
+			serves 0.1.0 5
+			held_is 0.1.1
+			record_is "current_image=$repo_name:0.1.0 current_schema=5 previous_image= previous_schema="
+			images_are 0.1.0
+		done
+	done
+done
+# The next upgrade and make rollback recover by themselves.
+setup_release recover-then-upgrade
+killed "after stop -t 20 cardout-blue" upgrade 0.1.1
+reboot
+runs 0 upgrade 0.1.1
+grep -q "recover: CardOut serves 0.1.0" "$FAKE/out" || fail "not recovered first: $(cat "$FAKE/out")"
+serves 0.1.1 6
+setup_shared recover-then-rollback proxy cardout-green
+put_release
+killed "after stop -t 20" rollback "$repo_name:0.1.0"
+runs 0 rollback "$repo_name:0.1.0"
+serves 0.1.0 5
+# Killed once the image is saved, a new version that is not ready after all gives way to the old image.
+setup_release recover-saved-image
+killed journal upgrade 0.1.1
+record_is "$switched"
+touch "$FAKE/unready/0.1.1"
+runs 0 recover
+serves 0.1.0 5
+held_is ""
+record_is "current_image=$repo_name:0.1.0 current_schema=5 previous_image= previous_schema="
+# make down leaves a switch to recover, and says that it starts CardOut again.
+setup_release recover-after-down
+killed "after stop -t 20 cardout-blue" upgrade 0.1.1
+runs 0 down
+grep -q "make down: warning: a switch of versions was not finished; .*starts CardOut again" "$FAKE/out" || fail "no warning: $(cat "$FAKE/out")"
+[ -e "$journal" ] && [ "$(ls "$FAKE/exists")" = wud ] || fail "the journal is gone or a container stayed: $(ls "$FAKE/exists")"
+runs 0 recover
+serves 0.1.0 5
+runs 0 down
+grep -q "warning" "$FAKE/out" && fail "warned without a journal: $(cat "$FAKE/out")"
+# The previous version does not come back: what to do by hand, with the paths.
+setup_release recover-old-unready
+touch "$FAKE/never-ready/cardout-green" "$FAKE/never-ready/cardout-blue"
+runs 6 upgrade 0.1.1
+for step in "docker logs aaaaaaaaaaab" "run: deploy/compose.sh recover" \
+	"only once CardOut serves the version you want, and recover still fails, remove $repo/cardout-data/deploy/switch"; do
+	grep -qF -- "$step" "$FAKE/out" || fail "no step \"$step\": $(cat "$FAKE/out")"
+done
+rm "${FAKE:?}/never-ready/cardout-blue"
+runs 0 recover
+serves 0.1.0 5
+# A previous container that is gone is made again from its image.
+setup_release recover-container-gone
+killed "after stop -t 20 cardout-blue" upgrade 0.1.1
+reboot
+rm "${FAKE:?}/byid/aaaaaaaaaaab" "${FAKE:?}/ids/cardout-blue" "${FAKE:?}/image/cardout-blue" \
+	"${FAKE:?}/exists/cardout-blue" "${FAKE:?}/policy/cardout-blue"
+runs 0 recover
+serves 0.1.0 5
+
+# A docker call that fails is not an answer. fault runs a command while the call "$1" names fails, for
+# fail-call, and wants a status that is true, whichever it is.
+fault() {
+	echo "$1" >"$FAKE/fail-call"
+	shift
+	tells_truth "$@" || true
+	rm -f "${FAKE:?}/fail-call"
+}
+# shim has the command $1 fail for a run when its last argument ends in $2.
+shim() {
+	mkdir -p "$FAKE/shim"
+	printf '#!/bin/sh\ncase "$*" in\n*%s) exit 1 ;;\nesac\nexec /bin/%s "$@"\n' "$2" "$1" >"$FAKE/shim/$1"
+	chmod +x "$FAKE/shim/$1"
+}
+unshim() { rm -r "${FAKE:?}/shim"; }
+# run_also puts the version $2 in the color $1 beside the one that runs.
+run_also() {
+	touch "$FAKE/running/$1" "$FAKE/exists/$1"
+	echo aaaaaaaaaaad >"$FAKE/ids/$1"
+	echo "$1" >"$FAKE/byid/aaaaaaaaaaad"
+	echo "$2" >"$FAKE/image/$1"
+}
+
+# The container cannot be looked up when its restart policy is due.
+for skip in 0 1 2; do
+	setup_release recover-id-fails
+	killed "after stop -t 20 cardout-blue" upgrade 0.1.1
+	fault "$skip ps -a -q cardout-green" recover
+	runs 0 recover
+	serves 0.1.1 6
+done
+for skip in 0 1; do
+	setup_release upgrade-id-fails
+	fault "$skip ps -a -q cardout-green" upgrade 0.1.1
+	held_is ""
+	[ ! -e "$journal" ] || fail "not undone: $(cat "$FAKE/out")"
+	setup_shared rollback-id-fails proxy cardout-green
+	put_release
+	fault "$skip ps -a -q cardout-blue" rollback "$repo_name:0.1.0"
+	runs 0 recover
+done
+# The previous version was made again, and the run killed before it set the restart policy.
+setup_release recover-recreated
+killed "after stop -t 20 cardout-blue" upgrade 0.1.1
+reboot
+rm "${FAKE:?}/byid/aaaaaaaaaaab" "${FAKE:?}/ids/cardout-blue" "${FAKE:?}/image/cardout-blue" \
+	"${FAKE:?}/exists/cardout-blue" "${FAKE:?}/policy/cardout-blue"
+killed "before update --restart" recover
+running cardout-blue || fail "the previous version was not made again"
+runs 0 recover
+serves 0.1.0 5
+# The same, and the policy cannot be set: it serves, and recover says it is not done.
+setup_release recover-policy-fails
+killed "before force-recreate" upgrade 0.1.1
+echo "all update --restart" >"$FAKE/fail-call"
+runs 1 recover
+grep -q "serves, but the switch was not finished" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ -e "$journal" ] && ! grep -q stuck "$journal" || fail "the journal is gone or stuck"
+rm "${FAKE:?}/fail-call"
+runs 0 recover
+serves 0.1.0 5
+
+# upgrade replaces a version that serves, and starts none from nothing.
+setup_release upgrade-none-ready
+run_also cardout-green 0.1.0
+runs 1 upgrade 0.1.1
+running cardout-blue && running cardout-green && [ ! -e "$FAKE/count" ] || fail "a color was touched: $(cat "$FAKE/log")"
+for what in "upgrade 0.1.1" "up 0.1.1" up; do
+	setup_release up-ps-fails
+	echo "all ps --status" >"$FAKE/fail-call"
+	# shellcheck disable=SC2086
+	runs 1 $what
+	grep -q "could not tell which containers run" "$FAKE/out" || fail "$what: no message: $(cat "$FAKE/out")"
+	untouched
+	serves 0.1.0 5
+done
+# Nor does any other command take an error for CardOut being stopped, or go on while it runs.
+for what in "backup $work/ps-fails.db" "export $work/ps-fails.json" "import $work/in.dump" "restore $work/in.dump" \
+	"rollback $repo_name:0.1.0"; do
+	setup_shared ps-fails proxy cardout-blue
+	put_release
+	echo "all ps --status" >"$FAKE/fail-call"
+	# shellcheck disable=SC2086
+	runs 1 $what
+	grep -q "could not tell which containers run" "$FAKE/out" || fail "$what: no message: $(cat "$FAKE/out")"
+	logged " run \| stop " && fail "$what went on: $(cat "$FAKE/log")"
+done
+for what in import restore; do
+	setup_release "$what-stop-fails"
+	touch "$FAKE/stop-fail"
+	runs 1 "$what" "$work/in.dump"
+	grep -q "could not stop CardOut" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+	logged " run " && fail "$what wrote to a database in use"
+	running cardout-blue || fail "CardOut was stopped"
+done
+setup_release network-unknown
+echo "all ^network " >"$FAKE/fail-call"
+runs 1 upgrade 0.1.1
+grep -q "could not read the network" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+untouched
+
+# Another version started with nothing running is a switch too: killed, it goes on or gives way to the
+# saved version, which is then the one that starts.
+for after in "" reboot; do
+	while IFS='|' read -r at live rebooted; do
+		n=$((n + 1))
+		setup_release "recover-idle-$n"
+		runs 0 down
+		killed "$at" up 0.1.1
+		ready cardout-blue || true
+		$after
+		want=$live
+		[ -z "$after" ] || want=$rebooted
+		runs 0 recover
+		schema=5
+		[ "$want" = 0.1.0 ] || schema=6
+		serves "$want" "$schema"
+		held_is ""
+	done <<'CASES'
+before up -d --no-build proxy cardout-blue|0.1.0|0.1.0
+after up -d --no-build proxy cardout-blue|0.1.1|0.1.0
+before update --restart|0.1.1|0.1.0
+after update --restart|0.1.1|0.1.1
+record|0.1.1|0.1.1
+journal|0.1.1|0.1.1
+CASES
+done
+# Killed again once the saved version was made in the same color: that one is not taken for the new.
+setup_release recover-idle-twice
+runs 0 down
+killed "before update --restart" up 0.1.1
+reboot
+killed "after force-recreate cardout-blue" recover
+id=$(cat "$FAKE/ids/cardout-blue")
+runs 0 recover
+serves 0.1.0 5
+[ "$(cat "$FAKE/ids/cardout-blue")" = "$id" ] || fail "the saved version was stopped and made again"
+# The record cannot be written: whichever way, the saved image goes back with the rest.
+setup_release up-idle-record-fails
+runs 0 down
+shim mv /rollback
+runs 1 up 0.1.1
+unshim
+serves 0.1.0 5
+
+# With a switch to recover, what stops recover tells what serves: nothing after the old color stopped.
+for wrong in wait network; do
+	for at in "after stop -t 20 cardout-blue" "before up -d --no-build proxy"; do
+		setup_release "recover-refused-$wrong"
+		killed "$at" upgrade 0.1.1
+		reboot
+		if [ "$wrong" = wait ]; then
+			echo "CARDOUT_READY_WAIT=soon" >>"$repo/.env"
+		else
+			echo "10.9.8.0/28 10.9.8.1" >"$FAKE/network"
+		fi
+		case "$at" in
+		after*)
+			for what in recover "upgrade 0.1.1"; do
+				# shellcheck disable=SC2086
+				runs 6 $what
+				grep -q "nothing serves" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+			done
+			;;
+		*) runs 1 recover ;;
+		esac
+		[ -e "$journal" ] && ! grep -q stuck "$journal" || fail "the journal is gone or stuck"
+		echo "CARDOUT_READY_WAIT=1" >>"$repo/.env"
+		rm -f "${FAKE:?}/network"
+		runs 0 recover
+		serves 0.1.0 5
+	done
+done
+
+# The previous version is back, but not its name in .env.image.
+setup_release recover-save-fails
+killed journal upgrade 0.1.1
+touch "$FAKE/unready/0.1.1"
+shim mv .env.image
+runs 1 recover
+grep -q "serves, but the switch was not finished" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+[ -e "$journal" ] && ! grep -q stuck "$journal" || fail "the journal is gone or stuck"
+unshim
+runs 0 recover
+serves 0.1.0 5
+
+# A rollback cut short is finished by the version it goes to, not by any that is ready in its color.
+setup_shared rollback-other-image proxy cardout-green
+put_release
+killed "after stop -t 20 cardout-blue cardout-green" rollback "$repo_name:0.1.0"
+run_also cardout-blue 0.1.1
+runs 0 recover
+serves 0.1.0 5
+
+# A recover that fails before the rollback changes anything starts the old version again: not stuck.
+setup_shared recover-rollback-restarted proxy cardout-green
+put_release
+killed "before stop -t 20 cardout-blue cardout-green" rollback "$repo_name:0.1.0"
+echo "0 migrate version" >"$FAKE/fail-call"
+runs 1 recover
+[ -e "$journal" ] && ! grep -q stuck "$journal" || fail "the journal is gone or stuck"
+runs 0 recover
+serves 0.1.0 5
+
+# Settings that stop every command do not hide that a switch left nothing serving.
+for wrong in parent-env image; do
+	for at in "after stop -t 20 cardout-blue" "before up -d --no-build proxy"; do
+		setup_release "recover-settings-$wrong"
+		killed "$at" upgrade 0.1.1
+		reboot
+		case "$wrong" in
+		parent-env) echo "CARDOUT_SECRET=s3cret" >"$parent/.env" ;;
+		image) echo "CARDOUT_IMAGE=other:1" >"$repo/.env.image" ;;
+		esac
+		case "$at" in
+		after*)
+			runs 6 recover
+			grep -q "nothing serves" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+			;;
+		*) runs 1 recover ;;
+		esac
+		grep -q "nothing was changed" "$FAKE/out" || fail "no cause: $(cat "$FAKE/out")"
+		[ -e "$journal" ] && ! grep -q stuck "$journal" || fail "the journal is gone or stuck"
+		rm -f "${parent:?}/.env"
+		[ "$wrong" != image ] || echo "CARDOUT_IMAGE=$repo_name:0.1.0" >"$repo/.env.image"
+		runs 0 recover
+		serves 0.1.0 5
+	done
+done
+# Where compose cannot be asked, no version is said to serve.
+setup_release recover-settings-no-compose
+killed "before up -d --no-build proxy" upgrade 0.1.1
+mv "$parent" "$parent.away"
+rc=0
+run_cmd recover || rc=$?
+[ "$rc" = 6 ] && ! grep -q "a version of CardOut serves" "$FAKE/out" || fail "want exit 6, got $rc: $(cat "$FAKE/out")"
+mv "$parent.away" "$parent"
+runs 0 recover
+serves 0.1.0 5
+
+# A version that serves without being saved is saved when the next one fails.
+setup_release release-unsaved-bad
+: >"$repo/.env.image"
+touch "$FAKE/unready/0.1.1"
+runs 5 up 0.1.1
+serves 0.1.0 5
+held_is 0.1.1
+
+# TERM during recover: while it waits for the new version nothing serves, and an undo runs to its end.
+setup_release recover-term-wait
+killed "after stop -t 20 cardout-blue" upgrade 0.1.1
+touch "$FAKE/never-ready/cardout-green"
+echo TERM >"$FAKE/kill-signal"
+echo "cardout-green .*:8080/readyz" >"$FAKE/kill-after"
+runs 6 recover
+grep -q stuck "$journal" && fail "a signal marked the journal stuck"
+runs 0 recover
+serves 0.1.0 5
+for at in "rm -f cardout-green" "migrate down-to" "^start " "update --restart"; do
+	setup_release recover-term-undo
+	killed "after stop -t 20 cardout-blue" upgrade 0.1.1
+	ready cardout-green
+	reboot
+	echo TERM >"$FAKE/kill-signal"
+	echo "$at" >"$FAKE/kill-after"
+	runs 0 recover
+	[ ! -e "$FAKE/kill-after" ] || fail "no signal at $at"
+	serves 0.1.0 5
+done
+# TERM as a rollback passes the point where the old version no longer fits.
+setup_shared rollback-term-between proxy cardout-green
+put_release
+# shellcheck disable=SC2016
+echo 'set -T; trap '\''[ "$BASH_COMMAND" != clear_cleanup ] || [ "${FUNCNAME[0]:-}" != run_rollback ] || kill -TERM $$'\'' DEBUG' >"$FAKE/env.sh"
+rc=0
+run_env BASH_ENV="$FAKE/env.sh" bash "$repo/deploy/compose.sh" rollback "$repo_name:0.1.0" || rc=$?
+[ "$rc" = 6 ] && [ -z "$(leader)" ] || fail "want 6 and nothing serving, got $rc: $(cat "$FAKE/out")"
+runs 0 recover
+serves 0.1.0 5
+
+# make rollback goes back to the previous release by its name, and holds the one it left.
+setup_shared release-rollback proxy cardout-green
+put_release
+runs 1 rollback
+grep -qF "run make rollback CONFIRM=$repo_name:0.1.0" "$FAKE/out" || fail "no plan: $(cat "$FAKE/out")"
+runs 0 rollback "$repo_name:0.1.0"
+serves 0.1.0 5
+held_is 0.1.1
+images_are 0.1.0
+logged "docker tag" && fail "rollback tagged an image"
+runs 3 upgrade 0.1.1
+runs 0 upgrade 0.1.2
+held_is 0.1.1
+shared_only
+# With nothing running it goes back too.
+setup_shared release-rollback-idle proxy
+put_release
+runs 0 rollback "$repo_name:0.1.0"
+serves 0.1.0 5
+# Before the schema moves a failure starts the version that served again.
+for fault in stop-fail version-fail; do
+	setup_shared "release-rollback-$fault" proxy cardout-green
+	put_release
+	touch "$FAKE/$fault"
+	runs 1 rollback "$repo_name:0.1.0"
+	serves 0.1.1 6
+	held_is ""
+done
+setup_shared release-rollback-unready proxy cardout-green
+put_release
+touch "$FAKE/unready/0.1.0"
+runs 6 rollback "$repo_name:0.1.0"
+grep -qx stuck=1 "$journal" || fail "not marked stuck: $(cat "$journal")"
+rm "${FAKE:?}/unready/0.1.0"
+runs 0 recover
+serves 0.1.0 5
+setup_shared release-rollback-signal proxy cardout-green
+put_release
+echo TERM >"$FAKE/kill-signal"
+echo "migrate down-to" >"$FAKE/kill-after"
+runs 6 rollback "$repo_name:0.1.0"
+grep -q stuck "$journal" && fail "a signal marked the journal stuck"
+runs 0 recover
+serves 0.1.0 5
+# A record of another version than the installed one is not used.
+setup_shared release-rollback-stale proxy cardout-blue
+put_release
+echo "CARDOUT_IMAGE=$repo_name:0.1.2" >"$repo/.env.image"
+runs 1 rollback "$repo_name:0.1.0"
+grep -q "is not about the installed version; nothing was changed" "$FAKE/out" || fail "no message: $(cat "$FAKE/out")"
+untouched
+
+# RELEASE reaches compose.sh as typed, from both Makefiles; elsewhere a release is refused.
+setup_release release-make
+cp "$src/Makefile" "$repo/deploy/Makefile"
+cp "$src/../Makefile" "$repo/Makefile"
+dir=$repo
+run_make up "RELEASE=$typed" && fail "a bad RELEASE was accepted"
+[ -z "$(find "$repo" -name 'pwned*')" ] || fail "RELEASE ran as shell"
+untouched
+run_make up RELEASE=0.1.1 || fail "make up RELEASE=: $(cat "$FAKE/out")"
+serves 0.1.1 6
+dir=$repo/deploy
+run_make up RELEASE=0.1.2 || fail "make up RELEASE= in deploy: $(cat "$FAKE/out")"
+serves 0.1.2 6
+setup release-not-shared proxy cardout-blue
+for what in "up 0.1.1" "up v0.1.1" "upgrade 0.1.1" recover; do
+	# shellcheck disable=SC2086
+	runs 1 $what
+	grep -q "nothing was changed" "$FAKE/out" || fail "$what: no message: $(cat "$FAKE/out")"
+done
+[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+
+# Empty is not shared mode.
+setup shared-empty proxy cardout-blue
+echo "CARDOUT_COMPOSE_FILE=" >"$repo/.env"
+run_cmd down || fail "exit $?: $(cat "$FAKE/out")"
+logged "compose --project-directory . -f deploy/compose.yaml --profile green --profile pg down --remove-orphans" ||
+	fail "not the project of its own: $(cat "$FAKE/log")"
+grep -q "remove=unset ignore=unset" "$FAKE/where" || fail "orphan settings outside shared mode: $(cat "$FAKE/where")"
+
+# What shared mode cannot work with stops every command before docker runs.
+shared_refused() {
+	local want=$1 cmd
+	for cmd in up down dc; do
+		run_cmd "$cmd" ps && fail "$cmd ran"
+		grep -qF -- "$want" "$FAKE/out" || fail "want \"$want\" from $cmd, got: $(cat "$FAKE/out")"
+	done
+	[ -s "$FAKE/log" ] && fail "docker ran: $(cat "$FAKE/log")"
+	return 0
+}
+setup_shared shared-relative proxy cardout-blue
+echo "CARDOUT_COMPOSE_FILE=deploy/compose.sh" >"$repo/.env"
+shared_refused "CARDOUT_COMPOSE_FILE must be an absolute path; nothing was changed"
+setup_shared shared-missing proxy cardout-blue
+rm "$parent/all.yml"
+shared_refused "which is not a file; nothing was changed"
+setup_shared shared-postgres proxy cardout-blue
+echo "CARDOUT_DB_DRIVER=postgres" >>"$repo/.env"
+shared_refused "supports SQLite only"
+setup_shared shared-own-env proxy cardout-blue
+echo "services: {}" >"$repo/all.yml"
+echo "CARDOUT_COMPOSE_FILE=$repo/all.yml" >"$repo/.env"
+shared_refused "must be in another directory; nothing was changed"
+setup_shared shared-parent-bom proxy cardout-blue
+printf '\xef\xbb\xbfCARDOUT_SECRET=s3cret\n' >"$parent/.env"
+shared_refused "sets CARDOUT_SECRET, which would win over"
+for line in "CARDOUT_SECRET=s3cret" "  export CARDOUT_SECRET = s3cret" "CARDOUT_SECRET: s3cret"; do
+	setup_shared shared-parent-env proxy cardout-blue
+	printf '%s\n' "TZ=UTC" "$line" >"$parent/.env"
+	shared_refused "sets CARDOUT_SECRET, which would win over"
+	grep -q s3cret "$FAKE/out" && fail "the value is printed"
+done
+printf '%s\n' "TZ=UTC" "# CARDOUT_SECRET=x" "MY_CARDOUT_X=1" >"$parent/.env"
+run_cmd dc ps --status running || fail "refused a parent .env without CardOut's keys: $(cat "$FAKE/out")"
+
 # The hints compose.sh prints and the README run deploy/compose.sh itself, not bash compose.sh.
 for script in compose.sh backup.sh; do
 	[ -x "$src/$script" ] || { case_name=executable; fail "deploy/$script is not executable"; }
@@ -2403,6 +3733,69 @@ for arg in sys.argv[1:]:
 	got=$(compose_config | color_env $settings) || fail "compose config failed"
 	want=$(for s in $settings; do printf '%s\n' "cardout-blue ${s%%=*}=" "cardout-green ${s%%=*}="; done)
 	[ "$got" = "$want" ] || fail "an unset setting is not empty in the container: $got"
+
+	# Included in a parent file, as a shared host does it.
+	case_name=shared-render
+	shared="$work/shared"
+	mkdir -p "$shared/parent" "$shared/app/deploy"
+	cp "$root/deploy/compose.yaml" "$root/deploy/compose.shared.yaml" "$shared/app/deploy/"
+	echo "CARDOUT_IMAGE=from-env" >"$shared/app/.env"
+	: >"$shared/app/.env.image"
+	cat >"$shared/parent/all.yml" <<YAML
+include:
+  - path: [$shared/app/deploy/compose.yaml, $shared/app/deploy/compose.shared.yaml]
+    project_directory: $shared/app
+    env_file: [$shared/app/.env, $shared/app/.env.image]
+services:
+  wud:
+    image: wud
+YAML
+	# shared_config prints what compose makes of the parent file with the arguments before config.
+	shared_config() {
+		env -i PATH="$PATH" HOME="$HOME" DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}" \
+			docker compose -f "$shared/parent/all.yml" "$@" config --format json
+	}
+	shared_view() {
+		python3 -c '
+import json, sys
+cfg = json.load(sys.stdin)
+for name, svc in sorted(cfg["services"].items()):
+    env = svc.get("environment") or {}
+    labels = {k: v for k, v in (svc.get("labels") or {}).items() if k.startswith("wud.")}
+    print(name, "build" in svc, sorted(svc["networks"]), env.get("CARDOUT_TRUSTED_PROXY"),
+        env.get("CARDOUT_PROXY_TRUSTED"), sorted(labels.items()))
+print(cfg["services"].get("cardout-blue", {}).get("image"), cfg["networks"].get("cardout", {}).get("ipam"))
+print("proxy address", ((cfg["services"].get("proxy", {}).get("networks") or {}).get("cardout") or {}).get("ipv4_address"))'
+	}
+	got=$(shared_config | shared_view) || fail "compose config failed"
+	[ "$got" = "wud False ['default'] None None []"$'\n'"None None"$'\n'"proxy address None" ] || fail "a plain compose reaches CardOut: $got"
+	color_view() {
+		echo "$1 False ['cardout'] $2 None [('wud.tag.include', '$3'), ('wud.trigger.include', 'command.cardout'), ('wud.watch', 'true')]"
+	}
+	# config doubles the $ it prints
+	got=$(shared_config --profile cardout | shared_view) || fail "compose config failed"
+	# the colors trust the proxy's own address, not the gateway every host process arrives from
+	want="$(color_view cardout-blue 172.31.250.2/32 '^$$')
+$(color_view cardout-green 172.31.250.2/32 '^$$')
+proxy False ['cardout'] None 172.31.250.1/32 []
+wud False ['default'] None None []
+from-env {'config': [{'subnet': '172.31.250.0/28', 'gateway': '172.31.250.1', 'ip_range': '172.31.250.8/29'}]}
+proxy address 172.31.250.2"
+	[ "$got" = "$want" ] || fail "defaults: $got"
+	printf '%s\n' "CARDOUT_SUBNET=10.9.8.0/29" "CARDOUT_GATEWAY=10.9.8.1" "CARDOUT_PROXY_ADDRESS=10.9.8.2" \
+		"CARDOUT_IP_RANGE=10.9.8.4/30" >>"$shared/app/.env"
+	printf '%s\n' "CARDOUT_IMAGE=from-image" "CARDOUT_WUD_TAGS='^0\.1\.\d+\$'" >"$shared/app/.env.image"
+	got=$(shared_config --profile cardout | shared_view) || fail "compose config failed"
+	want="$(color_view cardout-blue 10.9.8.2/32 '^0\\.1\\.\\d+$$')
+$(color_view cardout-green 10.9.8.2/32 '^0\\.1\\.\\d+$$')
+proxy False ['cardout'] None 10.9.8.1/32 []
+wud False ['default'] None None []
+from-image {'config': [{'subnet': '10.9.8.0/29', 'gateway': '10.9.8.1', 'ip_range': '10.9.8.4/30'}]}
+proxy address 10.9.8.2"
+	[ "$got" = "$want" ] || fail "settings: $got"
+	echo "CARDOUT_TRUSTED_PROXY=10.0.0.0/8" >>"$shared/app/.env"
+	got=$(shared_config --profile cardout | shared_view | grep "^cardout-blue ") || fail "compose config failed"
+	[ "$got" = "$(color_view cardout-blue 10.0.0.0/8 '^0\\.1\\.\\d+$$')" ] || fail "CARDOUT_TRUSTED_PROXY does not win: $got"
 
 	case_name=log-caps
 	got=$(compose_config | python3 -c '
