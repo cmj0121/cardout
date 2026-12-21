@@ -106,33 +106,61 @@ device() {
 	df -P -- "$1" 2>/dev/null | awk 'NR == 2 { print $1 }' || true
 }
 
-# slack_alert posts "$2 on <host>: $3", or "$2 on <host>" without $3, to the Slack webhook in up to
-# 3 attempts, and fails when none was posted; $1 is the job, for the log. $2 and $3 go into JSON as
-# they are, so they hold fixed text and checked values only. The URL is a credential: curl reads it
-# from its input, so it is in no argument list, and nothing here prints it.
-slack_alert() {
-	local url try text
+# alert posts "$2 on <host>: $3", or "$2 on <host>" without $3, to every alert channel set: the
+# Slack webhook CARDOUT_ALERT_SLACK_WEBHOOK, and Telegram's sendMessage with
+# CARDOUT_ALERT_TELEGRAM_TOKEN and CARDOUT_ALERT_TELEGRAM_CHAT. $1 is the job, for the log, which
+# gets a line for each channel that is set wrongly or did not post. It passes when one channel
+# posted, and fails when none is set or none posted: a caller that owes the alert then retries it
+# on every channel, while one that passes never retries the channel that failed. $2 and $3 go into
+# JSON as they are, so they hold fixed text and checked values only.
+alert() {
+	local text slack token chat posted=1
 	text="$2 on $(uname -n | tr -cd 'A-Za-z0-9._-')${3:+: $3}"
-	url=$(compose_value CARDOUT_ALERT_SLACK_WEBHOOK)
-	case "$url" in
-	"") return 1 ;;
-	*[[:space:]\"\\]*) url="" ;;
-	https://*) ;;
-	*) url="" ;;
-	esac
-	if [ -z "$url" ]; then
-		echo "$1: CARDOUT_ALERT_SLACK_WEBHOOK is not an https:// URL, so no alert was sent" >&2
-		return 1
+	slack=$(compose_value CARDOUT_ALERT_SLACK_WEBHOOK)
+	token=$(compose_value CARDOUT_ALERT_TELEGRAM_TOKEN)
+	chat=$(compose_value CARDOUT_ALERT_TELEGRAM_CHAT)
+	if [ -n "$slack" ]; then
+		case "$slack" in
+		*[[:space:]\"\\]*) slack="" ;;
+		https://*) ;;
+		*) slack="" ;;
+		esac
+		if [ -z "$slack" ]; then
+			echo "$1: CARDOUT_ALERT_SLACK_WEBHOOK is not an https:// URL, so no alert was sent to Slack" >&2
+		elif alert_post "$slack" "{\"text\":\"$text\"}"; then
+			posted=0
+		else
+			echo "$1: could not post the alert to Slack" >&2
+		fi
 	fi
+	if [ -n "$token$chat" ]; then
+		if [ -z "$token" ] || [ -z "$chat" ]; then
+			echo "$1: CARDOUT_ALERT_TELEGRAM_TOKEN and CARDOUT_ALERT_TELEGRAM_CHAT must be set together, so no alert was sent to Telegram" >&2
+		elif ! [[ "$token" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]]; then
+			echo "$1: CARDOUT_ALERT_TELEGRAM_TOKEN is not a bot token, so no alert was sent to Telegram" >&2
+		elif [[ "$chat" == *[[:space:][:cntrl:]\"\\]* ]]; then
+			echo "$1: CARDOUT_ALERT_TELEGRAM_CHAT holds a blank, a quote or a backslash, so no alert was sent to Telegram" >&2
+		elif alert_post "https://api.telegram.org/bot$token/sendMessage" "{\"chat_id\":\"$chat\",\"text\":\"$text\"}"; then
+			posted=0
+		else
+			echo "$1: could not post the alert to Telegram" >&2
+		fi
+	fi
+	return "$posted"
+}
+
+# alert_post posts the JSON $2 to the URL $1 in up to 3 attempts. The URL is a credential: curl
+# reads it from its input, so it is in no argument list, and nothing here prints it.
+alert_post() {
+	local try
 	for try in 1 2 3; do
-		if printf 'url = "%s"\n' "$url" | curl -fs -g --max-time 10 -o /dev/null --config - \
-			-H "Content-Type: application/json" --data "{\"text\":\"$text\"}"; then
+		if printf 'url = "%s"\n' "$1" | curl -fs -g --max-time 10 -o /dev/null --config - \
+			-H "Content-Type: application/json" --data "$2"; then
 			return 0
 		fi
 		if [ "$try" -lt 3 ]; then
 			sleep 5
 		fi
 	done
-	echo "$1: could not post the alert to Slack" >&2
 	return 1
 }

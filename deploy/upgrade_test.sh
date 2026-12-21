@@ -59,7 +59,7 @@ upgrades() {
 settled() {
 	! ls -d "$state"/notice.* "$state"/upgrade.* >/dev/null 2>&1 || fail "left in the state directory: $(ls "$state")"
 	[ ! -f "$pending" ] || [ "$(ls -l "$pending" | cut -c1-10)" = "-rw-------" ] || fail "mode of the pending file"
-	! grep -q s3cret "$FAKE/out" "$FAKE/alert-args" 2>/dev/null || fail "the webhook URL leaked"
+	! grep -q s3cret "$FAKE/out" "$FAKE/alert-args" "$FAKE/telegram-args" 2>/dev/null || fail "a webhook URL or bot token leaked"
 }
 calls_are() { [ "$(tr '\n' ',' <"$FAKE/asked")" = "$1" ] || fail "want calls $1 got $(tr '\n' ',' <"$FAKE/asked")"; }
 pending_is() { [ "$(cat "$pending" 2>/dev/null | xargs)" = "$1" ] || fail "want \"$1\" pending, got: $(cat "$pending" 2>/dev/null)"; }
@@ -459,8 +459,75 @@ echo "CARDOUT_COMPOSE_FILE=$FAKE/all/all.yml" >"$repo/.env"
 echo 0.1.1 >"$notice"
 echo 5 >"$FAKE/statuses"
 upgrades 1
-says "warning: CARDOUT_ALERT_SLACK_WEBHOOK is not set"
+says "warning: neither CARDOUT_ALERT_SLACK_WEBHOOK nor CARDOUT_ALERT_TELEGRAM_TOKEN with CARDOUT_ALERT_TELEGRAM_CHAT is set"
 says "version 0.1.1 did not become ready"
+
+# Telegram alone gets the alerts and the news, with the bot token in curl's input alone.
+# telegram_env writes an .env with Telegram's settings and the lines given.
+telegram_env() {
+	printf '%s\n' "CARDOUT_COMPOSE_FILE=$FAKE/all/all.yml" "CARDOUT_ALERT_TELEGRAM_TOKEN=123:s3cret" \
+		"CARDOUT_ALERT_TELEGRAM_CHAT=@ops" "$@" >"$repo/.env"
+}
+# telegrammed wants Telegram's last post to say $1.
+telegrammed() {
+	grep -qE "^\{\"chat_id\":\"@ops\",\"text\":\"$1" "$FAKE/telegram-args" 2>/dev/null ||
+		fail "no Telegram post \"$1\": $(cat "$FAKE/telegram-args" "$FAKE/out" 2>&1)"
+	grep -qxF 'url = "https://api.telegram.org/bot123:s3cret/sendMessage"' "$FAKE/telegram-config" ||
+		fail "the Telegram post went elsewhere: $(cat "$FAKE/telegram-config")"
+}
+stubbed telegram
+telegram_env
+echo 0.1.1 >"$notice"
+echo 5 >"$FAKE/statuses"
+upgrades 79
+telegrammed "CardOut upgrade failed on [A-Za-z0-9._-]*: version 0\.1\.1 did not become ready"
+alerts_are 0
+! ls "$state"/owed.* >/dev/null 2>&1 || fail "owed after Telegram took it: $(ls "$state")"
+stubbed telegram-news
+telegram_env
+echo 0.1.1 >"$notice"
+upgrades 0
+telegrammed "CardOut upgraded 0\.1\.0 -> 0\.1\.1 on "
+
+# With both channels each gets the alert; when one of them fails, the other one taking it is
+# enough, and it is not owed or posted again.
+for failing in "" alert telegram; do
+	stubbed "both-channels-$failing"
+	telegram_env "CARDOUT_ALERT_SLACK_WEBHOOK=$hook"
+	[ -z "$failing" ] || touch "$FAKE/$failing-fail"
+	echo 0.1.1 >"$notice"
+	echo 5 >"$FAKE/statuses"
+	upgrades 79
+	telegrammed "CardOut upgrade failed on [A-Za-z0-9._-]*: version 0\.1\.1 did not become ready"
+	[ "$failing" = alert ] || alerts_are 1 "version 0\.1\.1 did not become ready"
+	[ -z "$failing" ] || [ "$(wc -l <"$FAKE/$failing-tries" | tr -d ' ')" = 3 ] || fail "want 3 tries of $failing"
+	case "$failing" in
+	alert) says "could not post the alert to Slack" ;;
+	telegram) says "could not post the alert to Telegram" ;;
+	esac
+	! ls "$state"/owed.* >/dev/null 2>&1 || fail "owed after one channel took it: $(ls "$state")"
+	rm -f "$FAKE/alert-fail" "$FAKE/telegram-fail"
+	tries=$(cat "$FAKE/alert-tries" "$FAKE/telegram-tries" | wc -l)
+	upgrades 0
+	[ "$(cat "$FAKE/alert-tries" "$FAKE/telegram-tries" | wc -l)" = "$tries" ] || fail "posted again"
+done
+
+# A Telegram setting that is wrong, or alone, is named and nothing goes to Telegram.
+while IFS='|' read -r name token chat var; do
+	stubbed "telegram-bad-$name"
+	printf '%s\n' "CARDOUT_COMPOSE_FILE=$FAKE/all/all.yml" "CARDOUT_ALERT_SLACK_WEBHOOK=$hook" \
+		"CARDOUT_ALERT_TELEGRAM_TOKEN=$token" "CARDOUT_ALERT_TELEGRAM_CHAT=$chat" >"$repo/.env"
+	echo 0.1.1 >"$notice"
+	echo 5 >"$FAKE/statuses"
+	upgrades 79
+	[ ! -e "$FAKE/telegram-args" ] || fail "posted to Telegram: $(cat "$FAKE/telegram-args")"
+	says "upgrade: $var.*no alert was sent to Telegram"
+	alerts_are 1 "version 0\.1\.1 did not become ready"
+done <<'CASES'
+alone|123:s3cret||CARDOUT_ALERT_TELEGRAM_TOKEN and CARDOUT_ALERT_TELEGRAM_CHAT
+token|s3cret|@ops|CARDOUT_ALERT_TELEGRAM_TOKEN
+chat|123:s3cret|"@ops x"|CARDOUT_ALERT_TELEGRAM_CHAT
+CASES
 
 # Any notice but X.Y.Z is dropped, alerted and never printed, and leaves the pending version.
 malformed() {

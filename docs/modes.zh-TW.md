@@ -2030,8 +2030,8 @@ CardOut 如上自成一個 project。
 
    共用模式下，`make up` 預期 group 會讀取 `.env`，只在其他人也能讀取時才警告（`chmod 640 .env`）。
 
-2. 在 `/opt/cardout/.env` 加入共用模式的設定，與 [service 模式](#compose)的設定以及通知用的
-   `CARDOUT_ALERT_SLACK_WEBHOOK` 並列：
+2. 在 `/opt/cardout/.env` 加入共用模式的設定，與 [service 模式](#compose)的設定以及通知管道
+   （`CARDOUT_ALERT_SLACK_WEBHOOK`，或 `CARDOUT_ALERT_TELEGRAM_TOKEN` 搭配 `CARDOUT_ALERT_TELEGRAM_CHAT`）並列：
 
    ```sh
    CARDOUT_COMPOSE_FILE=/srv/docker-compose/all-in-one.yml

@@ -53,8 +53,9 @@ message() {
 	esac
 }
 
-webhook() {
-	[ -n "$(compose_value CARDOUT_ALERT_SLACK_WEBHOOK)" ]
+# alerting passes when an alert channel is set, the Slack webhook or a Telegram token or chat.
+alerting() {
+	[ -n "$(compose_value CARDOUT_ALERT_SLACK_WEBHOOK)$(compose_value CARDOUT_ALERT_TELEGRAM_TOKEN)$(compose_value CARDOUT_ALERT_TELEGRAM_CHAT)" ]
 }
 
 # kept passes when a file $1, a pattern, is in either directory; put makes it, and drop removes it
@@ -109,7 +110,7 @@ failed="" untold=""
 post() {
 	local kind=${1%%.*} version=""
 	[ "$kind" = "$1" ] || version=${1#*.}
-	slack_alert upgrade "CardOut upgrade failed" "$(message "$kind" "$version")" || return 1
+	alert upgrade "CardOut upgrade failed" "$(message "$kind" "$version")" || return 1
 	if ! drop "owed.$1"; then
 		put "told.$1" || true
 	fi
@@ -145,13 +146,13 @@ owe() {
 }
 
 # tell logs the failure $1 of version $2 and alerts, once for as long as it lasts. The alert is owed
-# before it is posted, so neither a kill nor a fault of Slack loses it. Without a webhook the run
-# only fails.
+# before it is posted, so neither a kill nor a fault of the channels loses it. Without an alert
+# channel the run only fails.
 tell() {
 	local name=$1${2:+.$2}
 	echo "upgrade: $(message "$1" "${2:-}")" >&2
-	if ! webhook; then
-		echo "upgrade: warning: CARDOUT_ALERT_SLACK_WEBHOOK is not set, so no alert was sent" >&2
+	if ! alerting; then
+		echo "upgrade: warning: neither CARDOUT_ALERT_SLACK_WEBHOOK nor CARDOUT_ALERT_TELEGRAM_TOKEN with CARDOUT_ALERT_TELEGRAM_CHAT is set, so no alert was sent" >&2
 		untold=1
 	elif known "$name"; then
 		failed=1
@@ -168,7 +169,7 @@ tell() {
 # pay posts what earlier runs owe, up to the first that fails.
 pay() {
 	local kind store file name
-	webhook || return 0
+	alerting || return 0
 	for kind in $kinds; do
 		for store in "$ledger" "$notes"; do
 			[ -n "$store" ] || continue
@@ -354,8 +355,8 @@ saved_version() {
 # news posts that the version $1 was upgraded to $2, once: it is no alert, so it is never owed, and
 # one that cannot be posted is lost.
 news() {
-	if webhook; then
-		slack_alert upgrade "CardOut upgraded ${1:-?} -> $2" || true
+	if alerting; then
+		alert upgrade "CardOut upgraded ${1:-?} -> $2" || true
 	fi
 }
 

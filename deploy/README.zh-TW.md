@@ -125,13 +125,19 @@ Unit 預期 checkout 位於 `/opt/cardout`。使用其他路徑時，請修改�
    它必須屬於執行這個工作的使用者（沒有設定 `User=` 時為 root），且只有該使用者可以寫入。每個部署使用各自的目錄，因為這個工作依檔名刪除最舊的檔案；也不要放在 `/tmp` 或
    `/var/tmp` 之下，unit 看到的是私有的空目錄。
 
-2. 在 `/opt/cardout/.env` 加入設定。設定了 `CARDOUT_ALERT_SLACK_WEBHOOK` 時，失敗會發到那裡；沒有設定時，失敗只出現在
-   journal 與 `systemctl --failed`。
+2. 在 `/opt/cardout/.env` 加入設定。失敗會發到每個設定了的通知管道：`CARDOUT_ALERT_SLACK_WEBHOOK`，以及
+   `CARDOUT_ALERT_TELEGRAM_TOKEN` 搭配 `CARDOUT_ALERT_TELEGRAM_CHAT` 的 Telegram，與[管理員通知](../docs/modes.zh-TW.md#通知)
+   的設定相同。可以設定其中之一或兩者；都沒有設定時，失敗只出現在 journal 與 `systemctl --failed`。
 
    ```sh
    CARDOUT_BACKUP_DIR=/mnt/backup/cardout
    CARDOUT_ALERT_SLACK_WEBHOOK=<Slack incoming webhook 的 URL>
+   CARDOUT_ALERT_TELEGRAM_TOKEN=<@BotFather 給的 bot token>
+   CARDOUT_ALERT_TELEGRAM_CHAT=<chat id 或 @channel>
    ```
+
+   每個管道最多嘗試 3 次，間隔 5 秒；只要有一個管道收下，這個工作就視為已通知。Telegram 的設定只設了其中一個、token 不是
+   bot token 的格式（`<數字>:<英文字母、數字、_ 或 ->`），或值含有空白、引號或反斜線時，日誌會指出是哪個設定，並略過該管道。
 
 3. 這個工作以 root 執行 checkout 中的 script，所以能寫入 checkout 的人就等於 root。請把它與它上層的每個目錄都只交給
    root，之後以 `sudo` 執行 `make`：
@@ -165,7 +171,7 @@ Unit 預期 checkout 位於 `/opt/cardout`。使用其他路徑時，請修改�
 systemctl list-timers cardout-backup.timer             # 必須顯示下一次執行時間
 journalctl -u cardout-backup.service -n 20             # 「backed up ...」與任何警告
 sudo ls -l /mnt/backup/cardout
-sudo systemctl start cardout-backup-alert.service      # 發出一則測試通知；沒有 webhook 時會失敗
+sudo systemctl start cardout-backup-alert.service      # 發出一則測試通知；沒有任何通知管道時會失敗
 ```
 
 從未啟用的 timer 不會有任何東西告訴你，所以安裝之後，以及每次搬到另一台 host 之後，都要看一次 `list-timers`。目錄與
@@ -252,8 +258,10 @@ Docker?）](https://github.com/getwud/wud)監看兩個顏色，registry 出現[�
    之前不符合任何 tag。以 `docker compose -f /srv/docker-compose/all-in-one.yml up -d whatsupdocker` 套用。WUD 對每個新
    tag 只執行一次這個指令，失敗也只記在日誌，所以第一個發行版出來之後請看它的日誌。
 
-3. 在 `/opt/cardout/.env` 設定 `CARDOUT_ALERT_SLACK_WEBHOOK`，與備份相同。沒有它時，失敗只出現在 journal 與
-   `systemctl --failed`，而且每次失敗的執行都會警告 `CARDOUT_ALERT_SLACK_WEBHOOK is not set`。
+3. 在 `/opt/cardout/.env` 設定通知管道，與備份相同：`CARDOUT_ALERT_SLACK_WEBHOOK`，或 `CARDOUT_ALERT_TELEGRAM_TOKEN`
+   搭配 `CARDOUT_ALERT_TELEGRAM_CHAT`，或兩者。都沒有時，失敗只出現在 journal 與 `systemctl --failed`，而且每次失敗的執行
+   都會警告沒有設定任何通知管道。設定了卻無法使用的管道（例如 Telegram token 沒有搭配 chat，或 webhook 不是
+   `https://`）會讓通知一直欠著，每次執行都會在日誌記下原因，直到修正為止。
 
 4. Checkout 不在 `/opt/cardout` 時，請修改每個 unit 中的路徑：`cardout-upgrade.path` 的 `PathExists=`，以及
    `cardout-upgrade.service`、`cardout-upgrade-alert.service` 與 `cardout-recover.service` 的 `WorkingDirectory=`。
@@ -289,7 +297,7 @@ systemctl is-enabled cardout-upgrade.path cardout-recover.service
 sudo systemctl start cardout-upgrade.service             # 沒有通知、也沒有要試的版本時立刻結束
 journalctl -u cardout-upgrade.service -n 20              # 「... is installed」與任何警告
 sudo cat /opt/cardout/cardout-data/deploy/upgrade        # 還待安裝的版本（若有）
-sudo systemctl start cardout-upgrade-alert.service       # 發出一則測試通知；沒有 webhook 時會失敗
+sudo systemctl start cardout-upgrade-alert.service       # 發出一則測試通知；沒有任何通知管道時會失敗
 ```
 
 `deploy/upgrade.sh` 沒有剩下要做的事時以 0 結束；還有版本待試時以 75 結束（systemd 視為成功）；失敗且通知已發出或仍欠著時
@@ -349,8 +357,8 @@ sudo systemctl daemon-reload
 
 ### 升級通知
 
-通知發到 `CARDOUT_ALERT_SLACK_WEBHOOK`，格式為 `CardOut upgrade failed on <host>: <reason>`，是固定文字，最多帶一個檢查過的
-版本。每個問題在持續期間只通知一次，再次發生時會再通知。無法發出的通知會欠著：以空檔 `owed.<kind>` 保留在 state 目錄中，
+通知發到每個設定了的通知管道（Slack 與 Telegram），格式為 `CardOut upgrade failed on <host>: <reason>`，是固定文字，最多帶一個檢查過的
+版本。每個問題在持續期間只通知一次，再次發生時會再通知。沒有任何管道收下的通知會欠著：以空檔 `owed.<kind>` 保留在 state 目錄中，
 之後的執行（包括 timer 的）會一直嘗試發出，直到成功。升級成功時發出一次 `CardOut upgraded <old> -> <new> on <host>`：
 這是消息而非告警，所以無法發出時就遺失，不會欠著。一些限制：
 

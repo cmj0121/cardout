@@ -1,6 +1,7 @@
-# Alerts to CARDOUT_ALERT_SLACK_WEBHOOK when cardout-upgrade.service fails without doing so
-# itself: the job was killed, or its script did not run. systemd starts it (OnFailure=, for that
-# unit alone), so it is not enabled. It needs only the checkout: set WorkingDirectory as there.
+# Alerts to every alert channel set, Slack or Telegram, when cardout-upgrade.service fails without
+# doing so itself: the job was killed, or its script did not run. systemd starts it (OnFailure=,
+# for that unit alone), so it is not enabled. It needs only the checkout: set WorkingDirectory as
+# there.
 [Unit]
 Description=Alert that the CardOut upgrade failed
 Documentation=https://github.com/cmj0121/cardout

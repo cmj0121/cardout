@@ -2,8 +2,9 @@
 # The scheduled backup of the compose deployment, run by deploy/systemd/cardout-backup.timer:
 # writes cardout-<UTC>.db (SQLite) or .dump (PostgreSQL) to CARDOUT_BACKUP_DIR through
 # compose.sh backup and keeps the newest CARDOUT_BACKUP_KEEP (14) of them. The directory must
-# hold the file .cardout-backup. Any failure exits non-zero and, with CARDOUT_ALERT_SLACK_WEBHOOK
-# set, posts one line there. `backup.sh alert` only posts that line, for a job that failed
+# hold the file .cardout-backup. Any failure exits non-zero and, with an alert channel set
+# (CARDOUT_ALERT_SLACK_WEBHOOK, or CARDOUT_ALERT_TELEGRAM_TOKEN with CARDOUT_ALERT_TELEGRAM_CHAT),
+# posts one line there. `backup.sh alert` only posts that line, for a job that failed
 # without a word: deploy/systemd/cardout-backup-alert.service runs it.
 set -euo pipefail
 umask 077
@@ -15,9 +16,9 @@ cd "$(cd "$(dirname "$0")" && pwd)/.."
 # status by systemd, then posts no second one.
 alerted=79
 
-# alert posts why the backup failed, $1, which is always fixed text.
-alert() {
-	slack_alert backup "CardOut backup failed" "$1"
+# failed posts why the backup failed, $1, which is always fixed text.
+failed() {
+	alert backup "CardOut backup failed" "$1"
 }
 
 case "${1:-}" in
@@ -25,7 +26,7 @@ case "${1:-}" in
 alert)
 	# systemd 251 and later say how the job ended; an older one alerts twice rather than not at all.
 	if [ "${MONITOR_EXIT_STATUS:-}" != "$alerted" ]; then
-		alert "the job did not finish; see the journal of cardout-backup.service"
+		failed "the job did not finish; see the journal of cardout-backup.service"
 	fi
 	exit
 	;;
@@ -43,7 +44,7 @@ on_exit() {
 	trap '' INT TERM
 	if [ "$rc" -ne 0 ]; then
 		echo "backup: $reason" >&2
-		if alert "$reason"; then
+		if failed "$reason"; then
 			rc=$alerted
 		fi
 	fi

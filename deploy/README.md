@@ -131,13 +131,21 @@ The units expect the checkout in `/opt/cardout`. For another path, change `Worki
    one directory per deployment, since the job removes the oldest files by their
    name, and none under `/tmp` or `/var/tmp`, which the unit sees as private empty ones.
 
-2. Add the settings to `/opt/cardout/.env`. With `CARDOUT_ALERT_SLACK_WEBHOOK` set, a failure is posted there; without
-   it, a failure shows only in the journal and in `systemctl --failed`.
+2. Add the settings to `/opt/cardout/.env`. A failure is posted to every alert channel set:
+   `CARDOUT_ALERT_SLACK_WEBHOOK`, and Telegram with `CARDOUT_ALERT_TELEGRAM_TOKEN` and `CARDOUT_ALERT_TELEGRAM_CHAT`
+   together, the settings of the [admin alerts](../docs/modes.md#alerts). Set either or both; without any, a failure
+   shows only in the journal and in `systemctl --failed`.
 
    ```sh
    CARDOUT_BACKUP_DIR=/mnt/backup/cardout
    CARDOUT_ALERT_SLACK_WEBHOOK=<a Slack incoming webhook's URL>
+   CARDOUT_ALERT_TELEGRAM_TOKEN=<the bot's token from @BotFather>
+   CARDOUT_ALERT_TELEGRAM_CHAT=<a chat id or @channel>
    ```
+
+   Each channel is tried 3 times, 5 seconds apart, and the job counts the alert as sent when one channel took it. A
+   Telegram setting that is set alone, a token not in bot-token form (`<digits>:<letters, digits, _ or ->`), or a
+   value with a blank, a quote or a backslash is named in the log and that channel skipped.
 
 3. The job runs the checkout's scripts as root, so whoever can write to the checkout is root. Give it, and every
    directory above it, to root alone, and run `make` with `sudo` from then on:
@@ -171,7 +179,7 @@ failure. Before systemd 251 it cannot tell the two apart, and you get two alerts
 systemctl list-timers cardout-backup.timer             # must show a next run
 journalctl -u cardout-backup.service -n 20             # "backed up ...", and any warning
 sudo ls -l /mnt/backup/cardout
-sudo systemctl start cardout-backup-alert.service      # posts a test alert; fails without a webhook
+sudo systemctl start cardout-backup-alert.service      # posts a test alert; fails without an alert channel
 ```
 
 Nothing tells you about a timer that was never enabled, so look at `list-timers` after the install and after each move
@@ -265,8 +273,11 @@ checkout given to root as in step 3 of [Install (backup)](#install-backup). The 
    release is installed. Apply it with `docker compose -f /srv/docker-compose/all-in-one.yml up -d whatsupdocker`.
    WUD runs the command once per new tag and only logs a failure, so look at its log after the first release.
 
-3. Set `CARDOUT_ALERT_SLACK_WEBHOOK` in `/opt/cardout/.env`, as for the backup. Without it a failure shows only in
-   the journal and in `systemctl --failed`, and every run that fails warns `CARDOUT_ALERT_SLACK_WEBHOOK is not set`.
+3. Set the alert channels in `/opt/cardout/.env`, as for the backup: `CARDOUT_ALERT_SLACK_WEBHOOK`, or
+   `CARDOUT_ALERT_TELEGRAM_TOKEN` with `CARDOUT_ALERT_TELEGRAM_CHAT`, or both. Without any a failure shows only in the
+   journal and in `systemctl --failed`, and every run that fails warns that neither channel is set. A channel that is
+   set but unusable, such as a Telegram token without its chat or a webhook that is not `https://`, keeps the alert
+   owed and logs why on every run until it is fixed.
 
 4. For another checkout than `/opt/cardout`, edit the path in each unit: `PathExists=` in `cardout-upgrade.path`, and
    `WorkingDirectory=` in `cardout-upgrade.service`, `cardout-upgrade-alert.service` and `cardout-recover.service`.
@@ -302,7 +313,7 @@ systemctl is-enabled cardout-upgrade.path cardout-recover.service
 sudo systemctl start cardout-upgrade.service             # with no notice and nothing to try, ends at once
 journalctl -u cardout-upgrade.service -n 20              # "... is installed", and any warning
 sudo cat /opt/cardout/cardout-data/deploy/upgrade        # the version still to install, if any
-sudo systemctl start cardout-upgrade-alert.service       # posts a test alert; fails without a webhook
+sudo systemctl start cardout-upgrade-alert.service       # posts a test alert; fails without an alert channel
 ```
 
 `deploy/upgrade.sh` exits 0 when nothing is left to do, 75 while a version is still to be tried (a success for
@@ -367,11 +378,11 @@ use. `cardout-backup.service` names `cardout-recover.service` only to start afte
 
 ### Upgrade alerts
 
-Alerts go to `CARDOUT_ALERT_SLACK_WEBHOOK` as `CardOut upgrade failed on <host>: <reason>`, fixed text with at most a
-checked version in it. Each trouble alerts once while it lasts, and again when it comes back. An alert that cannot be
-posted is owed: it is kept as an empty file `owed.<kind>` in the state directory, and later runs, the timer's too,
-post it until that works. A successful upgrade posts `CardOut upgraded <old> -> <new> on <host>` once: it is news, not
-an alert, so one that cannot be posted is lost, never owed. Some limits:
+Alerts go to every alert channel set, Slack and Telegram, as `CardOut upgrade failed on <host>: <reason>`, fixed text
+with at most a checked version in it. Each trouble alerts once while it lasts, and again when it comes back. An alert
+that no channel took is owed: it is kept as an empty file `owed.<kind>` in the state directory, and later runs, the
+timer's too, post it until that works. A successful upgrade posts `CardOut upgraded <old> -> <new> on <host>` once: it
+is news, not an alert, so one that cannot be posted is lost, never owed. Some limits:
 
 - A syntax error in `deploy/upgrade.sh`, as after a bad edit, cannot alert: `cardout-upgrade-alert.service` runs the
   same script. Look at `systemctl --failed` after each change to the checkout.
