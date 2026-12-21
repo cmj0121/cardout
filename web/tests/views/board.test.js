@@ -3125,20 +3125,11 @@ test("boardNotice offers one next step: New card, or Clear filter with the count
   assert.equal(cleared, 1);
 });
 
-test("Initial offers Add card as a plain icon, its name in its tip; a filtered empty column offers no button", () => {
+test("no column offers a button of its own; a filtered empty column says so", () => {
   faceDocument();
   const opts = { below: () => null, single: false };
-  const initial = pile("initial", [], { ...opts, onAdd: () => {} });
-  const adds = (node) => findAll(node, (n) => /\badd-card\b/.test(cls(n)));
-  assert.deepEqual(
-    adds(initial).map((b) => [b.attrs["aria-label"], cls(b)]),
-    [["Add card", "icon-button add-card"]],
-  );
-  assert.equal(primaries(initial).length, 0);
-  const [add] = adds(initial);
-  assert.equal(cls(add.children[0]), "icon icon-deal");
-  assert.equal(add.children[1].className, "tip");
-  assert.equal(add.children[1].textContent, "Add card");
+  const initial = pile("initial", [], opts);
+  assert.equal(byTag(initial, "button").length, 0);
   const queued = pile("queued", [], { ...opts, filtered: true });
   assert.equal(byTag(queued, "button").length, 0);
   assert.match(queued.textContent, /No cards match this filter/);

@@ -216,7 +216,6 @@ export default {
   "create.more": "More options: repository, parent, agent and place",
   "create.submitTip": "Create card (Ctrl+Enter)",
   "nav.allRepos": "All repositories",
-  "board.addCard": "Add card",
   "nav.blockedCount.one": "Blocked: {n} card needs a decision",
   "nav.blockedCount.other": "Blocked: {n} cards need a decision",
   "menu.account": "Account menu for {login}",

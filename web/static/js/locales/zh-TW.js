@@ -207,7 +207,6 @@ export default {
   "create.more": "更多選項：儲存庫、上層卡片、代理與位置",
   "create.submitTip": "建立卡片（Ctrl+Enter）",
   "nav.allRepos": "所有儲存庫",
-  "board.addCard": "新增卡片",
   "nav.blockedCount.one": "已阻擋：{n} 張卡片待決定",
   "nav.blockedCount.other": "已阻擋：{n} 張卡片待決定",
   "menu.account": "{login} 的帳號選單",

@@ -1566,7 +1566,6 @@ export function pile(
   status,
   cards,
   {
-    onAdd,
     closed = false,
     filtered = false,
     onRun,
@@ -1609,7 +1608,6 @@ export function pile(
   const body = [
     stack,
     cards.length === 0 && emptyState(status, filtered),
-    onAdd && newCardAction(onAdd, "add-card", t("board.addCard")),
   ].filter(Boolean);
   const hint =
     collapsible && h("p", { class: "fold-hint" }, foldHint(cards.length));
@@ -2132,7 +2130,6 @@ export function render(root, ctx) {
           s,
           cards.filter((c) => c.status === s),
           {
-            onAdd: s === "initial" && !closed ? create : null,
             closed,
             filtered: isFiltered(f),
             onRun,

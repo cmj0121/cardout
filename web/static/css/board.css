@@ -479,9 +479,3 @@ body:has(.board) #app,
   font-family: var(--serif);
   color: var(--muted);
 }
-
-.add-card {
-  flex: none;
-  align-self: flex-start;
-  margin: 0 var(--space-4) var(--space-4);
-}
