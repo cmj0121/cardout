@@ -746,14 +746,14 @@ export function heldRedraw(draw, drag = { carrying, afterCarry }) {
 }
 
 // Where a redraw glides from. A just-dropped card starts at its slot;
-// a drag that ended without a drop contributes no landing and is left
-// out, so that card stays put while the rest of the update still moves.
+// a drag that ended without a drop contributes no landing and is marked
+// still, so that card stays put while the rest of the update still moves.
 export function glideFrom(before, landing, quietKey, now = Date.now()) {
   const seed = landing && landing.key !== quietKey ? landing : null;
   const seeded = landingSeed(before, seed, now);
   if (!seeded || !quietKey || !seeded.has(quietKey)) return seeded;
   const out = new Map(seeded);
-  out.delete(quietKey);
+  out.set(quietKey, { ...out.get(quietKey), still: true });
   return out;
 }
 
@@ -2060,8 +2060,9 @@ export function render(root, ctx) {
   // the one drawn before. The bar, the stage and its notice slot
   // stay mounted and are brought up to date: chips, filter menu, off-board
   // counts and the notice. The columns are drawn again, for a filter update
-  // as for a live one, and every card still shown glides from where it was
-  // (play). `refilter` marks a filter change, which is no
+  // as for a live one: every card still shown glides from where it was, a
+  // card new to the board fades in and one gone from it fades out (play).
+  // `refilter` marks a filter change, which is no
   // change of the cards to tell of on return to the tab.
   function reconcile(next, refilter = false) {
     const { f, all, cards, side } = next;
@@ -2235,9 +2236,10 @@ export function render(root, ctx) {
       restoreFocus(board, focus);
       focus = null;
     }
-    // Cards that moved glide from their old place (after scroll is restored,
-    // so both measures share one viewport).
-    play(board, first, { reduced: reduced.matches });
+    // Cards that moved glide from their old place, and cards that came or
+    // went fade (after scroll is restored, so both measures share one
+    // viewport).
+    play(board, first, { reduced: reduced.matches, gone: prev });
     const back = away.seen(f.repo, cards);
     if (back && !refilter) {
       if (reduced.matches) highlight(board, [...back.moved, ...back.added]);
