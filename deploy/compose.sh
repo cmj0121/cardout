@@ -96,35 +96,96 @@ check_shared() {
 	fi
 }
 
-# check_network stops $1 in shared mode when CardOut's network exists with another subnet or
-# gateway than the settings name. compose run and up would replace it: they detach the running
-# containers, then fail on a service of the parent that was never attached, and nothing serves.
-# The defaults are those of compose.shared.yaml.
+# ipv4_number prints the dotted quad $1 as a number, and fails on anything else.
+ipv4_number() {
+	local part='(0|[1-9][0-9]{0,2})' re n=0 i
+	re="^$part\\.$part\\.$part\\.$part\$"
+	[[ $1 =~ $re ]] || return 1
+	for i in 1 2 3 4; do
+		((BASH_REMATCH[i] <= 255)) || return 1
+		n=$((n * 256 + BASH_REMATCH[i]))
+	done
+	printf '%s' "$n"
+}
+
+# ipv4_cidr sets cidr_net and cidr_mask from the IPv4 range $1, and fails on anything else, on
+# host bits that are set, and on a range of fewer than four addresses.
+ipv4_cidr() {
+	local bits=${1#*/}
+	[[ $1 == */* && $bits =~ ^(0|[1-9][0-9]?)$ ]] && ((bits <= 30)) || return 1
+	cidr_net=$(ipv4_number "${1%/*}") || return 1
+	cidr_mask=$(((0xffffffff << (32 - bits)) & 0xffffffff))
+	((cidr_net == (cidr_net & cidr_mask)))
+}
+
+# network_fits passes when, in the subnet $1 with the gateway $2, $3 is an address a container can
+# have other than the gateway, and $4 is a range of the subnet that holds neither: Docker gives
+# dynamic addresses from $4 alone, so no color can take the proxy's.
+network_fits() {
+	local cidr_net cidr_mask net mask gateway address
+	ipv4_cidr "$1" && gateway=$(ipv4_number "$2") && address=$(ipv4_number "$3") || return 1
+	net=$cidr_net mask=$cidr_mask
+	((
+		(address & mask) == net && address != net && address != (net | (~mask & 0xffffffff)) &&
+			address != gateway
+	)) || return 2
+	ipv4_cidr "$4" || return 3
+	((
+		cidr_mask >= mask && (cidr_net & mask) == net &&
+			(address & cidr_mask) != cidr_net && (gateway & cidr_mask) != cidr_net
+	)) || return 3
+}
+
+# check_network stops $1 in shared mode when the network settings do not fit together, or when
+# CardOut's network exists with another subnet, gateway or range than the settings name. compose
+# run and up would replace it: they detach the running containers, then fail on a service of the
+# parent that was never attached, and nothing serves. The defaults are those of
+# compose.shared.yaml.
 check_network() {
 	if [ -z "$shared" ]; then
 		return 0
 	fi
-	local project have subnet gateway
+	local project have subnet gateway address range rc=0
+	subnet=$(compose_value CARDOUT_SUBNET)
+	subnet=${subnet:-172.31.250.0/28}
+	gateway=$(compose_value CARDOUT_GATEWAY)
+	gateway=${gateway:-172.31.250.1}
+	address=$(compose_value CARDOUT_PROXY_ADDRESS)
+	address=${address:-172.31.250.2}
+	range=$(compose_value CARDOUT_IP_RANGE)
+	range=${range:-172.31.250.8/29}
+	network_fits "$subnet" "$gateway" "$address" "$range" || rc=$?
+	case $rc in
+	0) ;;
+	3)
+		echo "$1: CARDOUT_IP_RANGE $range must be a range of CARDOUT_SUBNET $subnet that holds neither CARDOUT_GATEWAY $gateway nor CARDOUT_PROXY_ADDRESS $address; nothing was changed" >&2
+		exit 1
+		;;
+	*)
+		echo "$1: CARDOUT_PROXY_ADDRESS $address must be an address of CARDOUT_SUBNET $subnet other than its first, its last and CARDOUT_GATEWAY $gateway; nothing was changed" >&2
+		exit 1
+		;;
+	esac
 	if ! project=$(dc config | sed -n 's/^name: //p') || [ -z "$project" ]; then
 		echo "$1: could not read $shared; nothing was changed" >&2
 		exit 1
 	fi
 	project=${project//\"/}
 	if ! have=$(docker network inspect "${project}_cardout" \
-		--format '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{end}}' 2>/dev/null); then
+		--format '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}} {{.IPRange}}{{end}}' 2>/dev/null); then
 		if have=$(docker network ls --filter "name=^${project}_cardout\$" --format '{{.Name}}') && [ -z "$have" ]; then
 			return 0
 		fi
 		echo "$1: could not read the network ${project}_cardout; nothing was changed" >&2
 		exit 1
 	fi
-	subnet=$(compose_value CARDOUT_SUBNET)
-	gateway=$(compose_value CARDOUT_GATEWAY)
-	if [ "$have" = "${subnet:-172.31.250.0/28} ${gateway:-172.31.250.1}" ]; then
+	# Docker prints this for a network with no range
+	have=${have%invalid Prefix}
+	if [ "$have" = "$subnet $gateway $range" ]; then
 		return 0
 	fi
 	cat >&2 <<MSG
-$1: the network ${project}_cardout has the subnet and gateway $have, not those of CARDOUT_SUBNET and CARDOUT_GATEWAY; nothing was changed
+$1: the network ${project}_cardout has the subnet, gateway and range ${have% }, not those of CARDOUT_SUBNET, CARDOUT_GATEWAY and CARDOUT_IP_RANGE; nothing was changed
 $1: to apply the settings, run make down, docker network rm ${project}_cardout, and make up
 MSG
 	exit 1
