@@ -208,6 +208,11 @@ export class Element {
         this.children.length,
       );
   }
+  prepend(...nodes) {
+    nodes.forEach((n, i) =>
+      this.insertAt(typeof n === "object" ? n : new Text(n), i),
+    );
+  }
   removeChild(node) {
     const at = this.children.indexOf(node);
     if (at !== -1) this.children.splice(at, 1);

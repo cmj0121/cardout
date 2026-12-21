@@ -8,6 +8,7 @@ import {
   SETUP_TABS,
   inWorkspace,
   parse,
+  sameBoard,
   scoped,
   unscoped,
 } from "../../static/js/lib/router.js";
@@ -153,4 +154,13 @@ test("scoped puts a hash under a workspace", () => {
     scoped("#/card/CO-42?repo=A", "acme"),
     "#/w/acme/card/CO-42?repo=A",
   );
+});
+
+test("sameBoard holds only for two boards of one workspace", () => {
+  const board = parse("#/board?repo=AAAAAAAA");
+  assert.equal(sameBoard(board, parse("#/board?repo=AAAAAAAA&type=bug")), true);
+  assert.equal(sameBoard(board, parse("#/board?repo=BBBBBBBB")), true);
+  assert.equal(sameBoard(board, parse("#/w/other-team/board")), false);
+  assert.equal(sameBoard(board, parse("#/status/blocked")), false);
+  assert.equal(sameBoard(null, board), false);
 });
