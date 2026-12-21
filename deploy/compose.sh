@@ -493,6 +493,12 @@ on_exit() {
 	local rc=$? undone=0
 	trap - EXIT
 	trap '' INT TERM
+	# a pull that a signal cut short
+	local job
+	for job in $(jobs -p); do
+		kill -KILL "$job" 2>/dev/null || true
+		wait "$job" 2>/dev/null || true
+	done
 	if [ -n "$releasing" ] && [ "$rc" -ne 0 ] && [ "$rc" -lt 128 ] && [ "$rc" != "$verdict" ]; then
 		rc=1
 	fi
@@ -1627,7 +1633,9 @@ fetch_image() {
 		return 0
 	fi
 	echo "make up: pulling $CARDOUT_IMAGE" >&2
-	if ! docker pull -q "$CARDOUT_IMAGE" >/dev/null; then
+	# in the background, as bash acts on a signal only once a command in the foreground ends
+	docker pull -q "$CARDOUT_IMAGE" >/dev/null &
+	if ! wait "$!"; then
 		echo "make up: could not pull $CARDOUT_IMAGE; nothing was changed" >&2
 		exit 1
 	fi

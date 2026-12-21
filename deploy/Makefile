@@ -15,7 +15,8 @@ all:				# nothing to prepare
 
 clean:				# nothing to remove
 
-test:				# test compose.sh against a stub docker
+test:				# test compose.sh, backup.sh and upgrade.sh against a stub docker
+	bash upgrade_test.sh
 	bash compose_test.sh
 
 cover:				# no coverage to measure

@@ -1,0 +1,47 @@
+# Installs the release a notice names through deploy/upgrade.sh; cardout-upgrade.path and
+# cardout-upgrade.timer start it. Only for a deployment with CARDOUT_COMPOSE_FILE in its .env:
+# without it the job fails and says so. Set WorkingDirectory to the checkout, here and in
+# cardout-upgrade-alert.service and cardout-recover.service.
+#
+# The job runs the scripts in that checkout as root, so whoever can write to it is root: the
+# checkout and every directory above it must belong to root and be writable by no group and no
+# others. WUD's container gets cardout-data/notice alone.
+[Unit]
+Description=Install a new CardOut release
+Documentation=https://github.com/cmj0121/cardout
+# Not Requires=: without Docker the job must still run, to fail and alert by itself.
+Wants=docker.service network-online.target
+# At boot a switch that was cut short is finished first. The order is set here and not on the path
+# unit, which comes before basic.target, and so before every service.
+After=docker.service network-online.target cardout-recover.service
+# Alerts on a failure deploy/upgrade.sh could not report itself.
+OnFailure=cardout-upgrade-alert.service
+# Runs that follow each other quickly must not turn the path unit off; ExecStopPost= slows them down.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# With the - a wrong path fails the script and not the unit, whose ExecStopPost= then still runs.
+WorkingDirectory=-/opt/cardout
+ExecStart=/bin/bash deploy/upgrade.sh
+# The path unit starts the next run at once while there is a notice. This slows that down when a run
+# failed, whatever the reason, or left a notice behind.
+ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" != success ] || [ -e cardout-data/notice/version ]; then sleep 30; fi'
+# 75 says that a version is still to be tried: no failure yet.
+SuccessExitStatus=75
+# Notes which failure was alerted when the state directory cannot be written.
+RuntimeDirectory=cardout-upgrade
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+# Stopping it signals the script alone, which lets deploy/compose.sh put the running version back.
+KillMode=mixed
+TimeoutStartSec=1h
+TimeoutStopSec=10min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+LockPersonality=yes
+RestrictRealtime=yes
