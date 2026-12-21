@@ -198,75 +198,109 @@ export function filterChoices(all, now = new Date()) {
   };
 }
 
+// The redraw of each filterMenu and boardBar on screen, by its element.
+const syncs = new WeakMap();
+
 // The board's filter beyond the types: a funnel that opens a popover of three
 // pickers (agent, pick state, parent); solid, with how many are on, while any
-// is. onPick(next) runs with the whole next filter.
+// is. onPick(next) runs with the whole next filter. syncFilterMenu redraws it
+// in place for another filter, so an open popover and its focus stay.
 export function filterMenu(f, choices, onPick) {
-  const on = [f.agent, f.picked, f.parent].filter(Boolean).length;
-  const select = (name, label, choices) => {
-    // A value from the URL the board offers no more (a closed parent, an
-    // agent with no card) still shows as picked, so the picker matches the
-    // count on the funnel.
-    const lost = f[name] && !choices.some(([value]) => value === f[name]);
-    const shown = name === "parent" ? shortKey(f[name]) : f[name];
-    const options = lost ? [...choices, [f[name], shown]] : choices;
-    const el = h(
-      "select",
-      {
-        name,
-        class: "filter-select",
-        onChange: () => onPick({ ...f, [name]: el.value }),
-      },
-      h("option", { value: "" }, t("board.filter.any")),
-      options.map(([value, text]) =>
-        h("option", { value, selected: value === f[name] }, text),
-      ),
-    );
-    el.value = f[name];
-    return h("label", { class: "filter-field" }, h("span", {}, label), el);
+  let now = f;
+  const select = (name) => {
+    const el = h("select", {
+      name,
+      class: "filter-select",
+      onChange: () => onPick({ ...now, [name]: el.value }),
+    });
+    return el;
   };
-  const label = on ? tn("board.filter.on", on) : t("board.filter");
+  const [agent, picked, parent] = ["agent", "picked", "parent"].map(select);
+  const field = (el, label) =>
+    h("label", { class: "filter-field" }, h("span", {}, label), el);
+  const clear = iconAction("button", {
+    name: "unfilter",
+    label: t("board.filter.clear"),
+    className: "filter-clear",
+    onClick: () => onPick({ ...now, agent: "", picked: "", parent: "" }),
+  });
   const m = menu({
-    label,
-    // The funnel and its tip, solid with the count while a filter is on.
-    content: [
-      icon("filter", { active: on > 0 }),
-      tip(label, { "aria-hidden": "true" }),
-      on > 0 &&
-        h("span", { class: "filter-count", "aria-hidden": "true" }, String(on)),
-    ],
-    buttonClass: on
-      ? "icon-button filter-button filter-on"
-      : "icon-button filter-button",
+    label: t("board.filter"),
+    content: [],
+    buttonClass: "icon-button filter-button",
     panelClass: "filter-menu",
     head: [
-      select(
-        "agent",
-        t("board.filter.agent"),
-        choices.agents.map((a) => [a, a]),
-      ),
-      select("picked", t("board.filter.picked"), [
-        ["yes", t("board.filter.pickedYes")],
-        ["no", t("board.filter.pickedNo")],
-      ]),
-      select(
-        "parent",
-        t("board.filter.parent"),
-        choices.parents.map((c) => [c.key, `${shortKey(c)} · ${c.subject}`]),
-      ),
+      field(agent, t("board.filter.agent")),
+      field(picked, t("board.filter.picked")),
+      field(parent, t("board.filter.parent")),
     ],
-    foot: on
-      ? [
-          iconAction("button", {
-            name: "unfilter",
-            label: t("board.filter.clear"),
-            className: "filter-clear",
-            onClick: () => onPick({ ...f, agent: "", picked: "", parent: "" }),
-          }),
-        ]
-      : [],
   });
+  // A value from the URL the board offers no more (a closed parent, an
+  // agent with no card) still shows as picked, so the picker matches the
+  // count on the funnel.
+  const fill = (el, name, offered) => {
+    const lost = now[name] && !offered.some(([value]) => value === now[name]);
+    const shown = name === "parent" ? shortKey(now[name]) : now[name];
+    const options = lost ? [...offered, [now[name], shown]] : offered;
+    el.replaceChildren(
+      h("option", { value: "" }, t("board.filter.any")),
+      ...options.map(([value, text]) =>
+        h("option", { value, selected: value === now[name] }, text),
+      ),
+    );
+    el.value = now[name];
+  };
+  syncs.set(m.el, (next, choices) => {
+    now = next;
+    const on = [now.agent, now.picked, now.parent].filter(Boolean).length;
+    const label = on ? tn("board.filter.on", on) : t("board.filter");
+    m.button.setAttribute("aria-label", label);
+    m.panel.querySelector(".menu-list")?.setAttribute("aria-label", label);
+    m.button.classList.toggle("filter-on", on > 0);
+    // The funnel and its tip, solid with the count while a filter is on.
+    m.button.replaceChildren(
+      ...[
+        icon("filter", { active: on > 0 }),
+        tip(label, { "aria-hidden": "true" }),
+        on > 0 &&
+          h(
+            "span",
+            { class: "filter-count", "aria-hidden": "true" },
+            String(on),
+          ),
+      ].filter(Boolean),
+    );
+    fill(
+      agent,
+      "agent",
+      choices.agents.map((a) => [a, a]),
+    );
+    fill(picked, "picked", [
+      ["yes", t("board.filter.pickedYes")],
+      ["no", t("board.filter.pickedNo")],
+    ]);
+    fill(
+      parent,
+      "parent",
+      choices.parents.map((c) => [c.key, `${shortKey(c)} · ${c.subject}`]),
+    );
+    if (on) {
+      if (!clear.parentElement) m.panel.append(clear);
+    } else if (clear.parentElement) {
+      // Clear filter, gone with the last filter, hands its focus to the
+      // first picker.
+      const had = document.activeElement === clear;
+      clear.remove();
+      if (had) agent.focus();
+    }
+  });
+  syncFilterMenu(m.el, f, choices);
   return m.el;
+}
+
+// Redraws a filterMenu for the filter f and its choices, keeping the element.
+export function syncFilterMenu(el, f, choices) {
+  syncs.get(el)?.(f, choices);
 }
 
 export const sideHash = (status, f, workspace = null) =>
@@ -1299,7 +1333,7 @@ export function applySearch(root, cards, query) {
 
 // The board's own controls: the type filter, the search box and the
 // off-board lists, which are also drop targets. The repo and general actions
-// live in the navbar.
+// live in the navbar. syncBoardBar redraws it in place for another filter.
 export function boardBar({
   filter,
   side,
@@ -1308,48 +1342,88 @@ export function boardBar({
   workspace = null,
   choices = null,
 }) {
-  return subbar(
-    chips(
-      t("board.types"),
-      TYPES,
-      filter.type,
-      (v) =>
-        go(
-          boardHash(
-            {
-              ...filter,
-              type: toggleFilter(filter.type, v, TYPES),
-            },
-            workspace,
-          ),
+  let now = filter;
+  const types = chips(
+    t("board.types"),
+    TYPES,
+    filter.type,
+    (v) =>
+      go(
+        boardHash(
+          { ...now, type: toggleFilter(now.type, v, TYPES) },
+          workspace,
         ),
-      typeMark,
-    ),
-    choices &&
-      filterMenu(filter, choices, (next) => go(boardHash(next, workspace))),
-    search,
-    sideLinks(sideCounts(side), filter, null, workspace, blockedOf(side)),
+      ),
+    typeMark,
   );
+  const funnel =
+    choices &&
+    filterMenu(filter, choices, (next) => go(boardHash(next, workspace)));
+  const links = (side) =>
+    sideLinks(sideCounts(side), now, null, workspace, blockedOf(side));
+  const sideNav = links(side);
+  const bar = subbar(types, funnel, search, sideNav);
+  syncs.set(bar, (next) => {
+    now = next.filter;
+    syncs.get(types)(now.type);
+    if (funnel) syncFilterMenu(funnel, now, next.choices);
+    syncSideLinks(sideNav, links(next.side));
+  });
+  return bar;
+}
+
+// Brings the off-board links of `nav` to those of `fresh` in place, so a
+// focused link keeps its focus: its href, count, hot mark and blocked tip.
+function syncSideLinks(nav, fresh) {
+  const was = nav.querySelectorAll(".side-link");
+  [...fresh.querySelectorAll(".side-link")].forEach((link, i) => {
+    const el = was[i];
+    el.setAttribute("href", link.getAttribute("href"));
+    el.classList.toggle("side-hot", link.classList.contains("side-hot"));
+    el.querySelector(".count").textContent =
+      link.querySelector(".count").textContent;
+    const tipNow = link.querySelector(".side-tip");
+    const tipWas = el.querySelector(".side-tip");
+    if (tipWas && tipNow) tipWas.replaceWith(tipNow);
+    else if (tipWas) {
+      tipWas.remove();
+      el.removeAttribute("aria-describedby");
+      el.removeAttribute("data-hold-tip");
+    } else if (tipNow) {
+      el.append(tipNow);
+      el.setAttribute("aria-describedby", tipNow.id);
+      el.setAttribute("data-hold-tip", "");
+    }
+  });
+}
+
+// Redraws a boardBar for the filter, the side cards and the filter choices
+// given, keeping the bar, its chips, its filter menu and its search box.
+export function syncBoardBar(bar, { filter, side, choices }) {
+  syncs.get(bar)?.({ filter, side, choices });
 }
 
 export function chips(label, all, selected, onToggle, mark) {
-  const shown = selected.length ? selected : all;
-  return h(
+  const buttons = all.map((v) =>
+    h("button", { type: "button", class: "chip", onClick: () => onToggle(v) }),
+  );
+  const group = h(
     "div",
     { class: "chips", role: "group", "aria-label": label },
-    all.map((v) =>
-      h(
-        "button",
-        {
-          type: "button",
-          class: "chip",
-          "aria-pressed": String(shown.includes(v)),
-          onClick: () => onToggle(v),
-        },
-        mark ? mark(v, { active: shown.includes(v) }) : LABELS[v],
-      ),
-    ),
+    buttons,
   );
+  // Each chip's pressed state and mark, for the selected values.
+  const press = (selected) => {
+    const shown = selected.length ? selected : all;
+    all.forEach((v, i) => {
+      const on = shown.includes(v);
+      buttons[i].setAttribute("aria-pressed", String(on));
+      buttons[i].replaceChildren(mark ? mark(v, { active: on }) : LABELS[v]);
+    });
+  };
+  syncs.set(group, press);
+  press(selected);
+  return group;
 }
 
 function emptyState(status, filtered) {
@@ -1732,12 +1806,31 @@ function highlight(board, keys) {
   }, NOTICE_MS);
 }
 
+// The board's filtered view of the cards `all` under the filter f → { f,
+// all, cards, side }: the cards f shows, by type and the filter menu's
+// choices, and of those the ones off the board (Blocked, Closed).
+export function filterStep(all, f) {
+  const family = familyOf(f, nestedUnder(all));
+  const cards = all.filter(
+    (c) =>
+      (!f.type.length || f.type.includes(c.type)) &&
+      matchesFilter(c, f, family),
+  );
+  const side = cards.filter((c) => SIDE_STATUSES.includes(c.status));
+  return { f, all, cards, side };
+}
+
 export function render(root, ctx) {
-  const { api, session, route, go, toast } = ctx;
+  const { api, session, go, toast } = ctx;
+  let { route } = ctx;
   let turn = 0;
   // What the board on screen was drawn from: { repos, f, all }, null before
   // the first draw and with no repository.
   let shown = null;
+  // The parts of the board kept from one draw to the next, as reconcile
+  // keeps them: the bar, the stage and its notice slot, for the repo and
+  // workspace they were built for; null before the first draw.
+  let frame = null;
   // The cards live changes named that the board has yet to read again, as
   // joinTouched keeps them: `owed` no draw has asked for, `asked` the draw in
   // flight did, or one that failed. null is the whole board.
@@ -1890,7 +1983,8 @@ export function render(root, ctx) {
   // again only the cards they named, when they named them and a board is
   // shown, and puts them into it; a failed read of those, like any other
   // redraw, reads everything. A newer redraw supersedes this one (turn), and
-  // then asks for what this one asked.
+  // then asks for what this one asked. It filters with the route of the time
+  // it lands, so a filter update() made while it read is kept.
   async function paint(patch) {
     const mine = ++turn;
     expiry.stop();
@@ -1902,10 +1996,10 @@ export function render(root, ctx) {
       root,
       { toast, live, label: t("board.loading") },
       async () => {
-        let repos, f, all;
+        let repos, all;
         if (want?.length && shown) {
-          ({ repos, f } = shown);
-          all = await api.listCards({ repo: f.repo, touched: want }).then(
+          ({ repos } = shown);
+          all = await api.listCards({ repo: shown.f.repo, touched: want }).then(
             (got) => patchCards(shown.all, want, got),
             () => null,
           );
@@ -1913,18 +2007,11 @@ export function render(root, ctx) {
         if (!all) {
           repos = await api.listRepos();
           if (repos.length === 0) return { repos };
-          f = parseBoardQuery(route.query, repos);
+          const { repo } = parseBoardQuery(route.query, repos);
           // Every card, so an epic's menu sees descendants the filter hides.
-          all = await api.listCards({ repo: f.repo });
+          all = await api.listCards({ repo });
         }
-        const family = familyOf(f, nestedUnder(all));
-        const cards = all.filter(
-          (c) =>
-            (!f.type.length || f.type.includes(c.type)) &&
-            matchesFilter(c, f, family),
-        );
-        const side = cards.filter((c) => SIDE_STATUSES.includes(c.status));
-        return { repos, f, all, cards, side };
+        return { repos, all };
       },
       draw,
     );
@@ -1935,29 +2022,66 @@ export function render(root, ctx) {
       return;
     }
     asked = [];
-    const { repos, f, all, cards, side } = loaded;
-    shown = repos.length === 0 ? null : { repos, f, all };
+    const { repos, all } = loaded;
     if (repos.length === 0) {
+      shown = null;
+      frame = null;
       unhook();
       clear(root);
       root.append(noRepos(ctx));
       return;
     }
-    const current = repos.find((r) => r.hash === f.repo);
+    const f = parseBoardQuery(route.query, repos);
+    shown = { repos, f, all };
+    reconcile(filterStep(all, f));
+  }
+
+  // A filter-only change → true when handled in place; false asks app.js to
+  // remount.
+  function update(next) {
+    if (!shown) return false;
+    const f = parseBoardQuery(next.query, shown.repos);
+    if (f.repo !== shown.f.repo) return false;
+    route = next;
+    front = frontColumn(next.query);
+    if (front) column = front;
+    // The search box follows ?q= (back and forward).
+    const q = next.query.get("q") ?? "";
+    if (q !== query) {
+      query = q;
+      search.querySelector(".board-search-input").value = q;
+    }
+    shown = { ...shown, f };
+    reconcile(filterStep(shown.all, f), true);
+    return true;
+  }
+
+  // Puts the filtered board `next` (see filterStep) on screen in place of
+  // the one drawn before. The bar, the stage and its notice slot
+  // stay mounted and are brought up to date: chips, filter menu, off-board
+  // counts and the notice. The columns are drawn again, for a filter update
+  // as for a live one, and every card still shown glides from where it was
+  // (play). `refilter` marks a filter change, which is no
+  // change of the cards to tell of on return to the tab.
+  function reconcile(next, refilter = false) {
+    const { f, all, cards, side } = next;
+    const current = shown.repos.find((r) => r.hash === f.repo);
     const closed = isClosed(current);
     const workspace = api.workspace();
 
+    // Both read the filter shown when used, so a notice drawn for an older
+    // filter still acts on the current one.
     const create = () =>
       openCreate(
-        { ...ctx, onCreated: afterCreate(f, go, workspace) },
-        { repo: f.repo },
+        { ...ctx, onCreated: afterCreate(shown.f, go, workspace) },
+        { repo: shown.f.repo },
       );
     // Clears both the type filter and the search.
     const clearFilter = () => {
       const input = search.querySelector(".board-search-input");
       query = "";
       input.value = "";
-      if (isFiltered(f)) go(boardHash({ repo: f.repo }, workspace));
+      if (isFiltered(shown.f)) go(boardHash({ repo: shown.f.repo }, workspace));
       else {
         keepSearch();
         refresh();
@@ -2013,61 +2137,76 @@ export function render(root, ctx) {
     // A redraw keeps focus on its tile: the menu button, else the subject.
     focus ??= tileFocus(root);
     unhook();
-    clear(root);
-    // Stays in the stage, so screen readers hear the notice it is given.
-    const slot = h("div", {
-      class: "board-notice-slot",
-      "aria-live": "polite",
-    });
     const picker = single ? columnPicker(cards, pickColumn) : null;
-    let showing = null;
+    const auth = authNotice(current, {
+      next: boardHash(f, workspace),
+      setupHref: settingsHash(f.repo, null, workspace),
+      signIn: session?.authEnabled === true,
+      onLink: () => linkSignIn({ api, toast, repo: current }),
+    });
+    const choices = filterChoices(all);
+    const kept =
+      frame &&
+      frame.repo === f.repo &&
+      frame.workspace === workspace &&
+      !frame.auth === !auth &&
+      !frame.picker === !picker &&
+      root.contains(frame.stage);
+    if (kept) {
+      syncBoardBar(frame.bar, { filter: f, side, choices });
+      frame.auth?.replaceWith(auth);
+      frame.picker?.replaceWith(picker);
+      frame.board.replaceWith(board);
+    } else {
+      clear(root);
+      // Stays in the stage, so screen readers hear the notice it is given.
+      const slot = h("div", {
+        class: "board-notice-slot",
+        "aria-live": "polite",
+      });
+      frame = {
+        repo: f.repo,
+        workspace,
+        slot,
+        showing: null,
+        bar: boardBar({ filter: f, side, go, search, workspace, choices }),
+        stage: h(
+          "div",
+          { class: "board-stage" },
+          slot,
+          ...(picker ? [picker] : []),
+          board,
+        ),
+      };
+      root.append(frame.bar, ...[auth].filter(Boolean), frame.stage);
+    }
+    Object.assign(frame, { auth, picker, board });
+    const { slot } = frame;
     refresh = () => {
-      const shown = applySearch(root, searched, query);
-      const filtered = isFiltered(f) || query.trim() !== "";
-      const kind = noticeKind({ total, shown, filtered });
-      // Each keystroke of a missing search keeps the notice it shows: no
-      // replayed entrance, no repeated announcement.
-      if (kind === showing) return;
-      showing = kind;
-      slot.replaceChildren(
-        ...(kind
-          ? [
-              boardNotice(kind, {
-                total,
-                onCreate: closed ? null : create,
-                onClear: clearFilter,
-              }),
-            ]
-          : []),
-      );
+      const hits = applySearch(root, searched, query);
+      const filtered = isFiltered(shown.f) || query.trim() !== "";
+      const kind = noticeKind({ total, shown: hits, filtered });
+      // Each keystroke of a missing search, and each redraw that leaves the
+      // same notice, keeps the notice it shows: no replayed entrance, no
+      // repeated announcement.
+      const showing = kind && `${kind} ${total} ${closed}`;
+      if (showing !== frame.showing) {
+        frame.showing = showing;
+        slot.replaceChildren(
+          ...(kind
+            ? [
+                boardNotice(kind, {
+                  total,
+                  onCreate: closed ? null : create,
+                  onClear: clearFilter,
+                }),
+              ]
+            : []),
+        );
+      }
       veil(board, kind !== null);
       if (picker) veil(picker, kind !== null);
     };
-    root.append(
-      boardBar({
-        filter: f,
-        side,
-        go,
-        search,
-        workspace,
-        choices: filterChoices(all),
-      }),
-      ...[
-        authNotice(current, {
-          next: boardHash(f, workspace),
-          setupHref: settingsHash(f.repo, null, workspace),
-          signIn: session?.authEnabled === true,
-          onLink: () => linkSignIn({ api, toast, repo: current }),
-        }),
-      ].filter(Boolean),
-      h(
-        "div",
-        { class: "board-stage" },
-        slot,
-        ...(picker ? [picker] : []),
-        board,
-      ),
-    );
     searched = cards;
     refresh();
     const stacks = board.querySelectorAll(".stack");
@@ -2100,7 +2239,7 @@ export function render(root, ctx) {
     // so both measures share one viewport).
     play(board, first, { reduced: reduced.matches });
     const back = away.seen(f.repo, cards);
-    if (back) {
+    if (back && !refilter) {
       if (reduced.matches) highlight(board, [...back.moved, ...back.added]);
       notice(awayText(back));
     }
@@ -2110,7 +2249,7 @@ export function render(root, ctx) {
   root.addEventListener("drop", onDropCapture, true);
   const unsubscribe = api.subscribe(onChange);
   narrow.addEventListener("change", draw);
-  return () => {
+  const stop = () => {
     turn++;
     unsubscribe();
     narrow.removeEventListener("change", draw);
@@ -2121,4 +2260,6 @@ export function render(root, ctx) {
     unhook();
     expiry.stop();
   };
+  stop.update = update;
+  return stop;
 }
