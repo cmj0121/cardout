@@ -2845,7 +2845,7 @@ test("only one in-place form is open on the page across both groups", () => {
 const LABELLED = {
   "js/views/admin-users.js": 2, // the confirmation's submit, danger or not
   "js/views/admin.js": 1, // Save plan
-  "js/views/board.js": 2, // Clear filter, Add card
+  "js/views/board.js": 1, // Clear filter
   "js/views/create.js": 1, // Deal the card
   "js/views/github-app.js": 1, // Install the app
   "js/views/members.js": 1, // Invite

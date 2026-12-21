@@ -3096,7 +3096,7 @@ test("boardNotice offers one next step: New card, or Clear filter with the count
   const [neu] = byTag(empty, "button");
   assert.equal(byTag(empty, "button").length, 1);
   assert.equal(neu.attrs["aria-label"], "New card");
-  assert.equal(cls(neu), "icon-button icon-button-primary");
+  assert.equal(cls(neu), "icon-button");
   assert.equal(cls(neu.children[0]), "icon icon-deal");
   assert.equal(neu.children[1].className, "tip");
   assert.equal(neu.children[1].textContent, "New card");
@@ -3125,20 +3125,17 @@ test("boardNotice offers one next step: New card, or Clear filter with the count
   assert.equal(cleared, 1);
 });
 
-test("the board's one primary is Add card, its name written out, in Initial; a filtered empty column offers no button", () => {
+test("Initial offers Add card as a plain icon, its name in its tip; a filtered empty column offers no button", () => {
   faceDocument();
   const opts = { below: () => null, single: false };
   const initial = pile("initial", [], { ...opts, onAdd: () => {} });
+  const adds = (node) => findAll(node, (n) => /\badd-card\b/.test(cls(n)));
   assert.deepEqual(
-    primaries(initial).map((b) => [b.attrs["aria-label"], cls(b)]),
-    [
-      [
-        "Add card",
-        "icon-button icon-button-primary add-card icon-button-labelled",
-      ],
-    ],
+    adds(initial).map((b) => [b.attrs["aria-label"], cls(b)]),
+    [["Add card", "icon-button add-card"]],
   );
-  const [add] = primaries(initial);
+  assert.equal(primaries(initial).length, 0);
+  const [add] = adds(initial);
   assert.equal(cls(add.children[0]), "icon icon-deal");
   assert.equal(add.children[1].className, "tip");
   assert.equal(add.children[1].textContent, "Add card");
