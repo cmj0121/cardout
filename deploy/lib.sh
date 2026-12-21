@@ -56,13 +56,36 @@ db_driver() {
 	printf '%s' "$driver"
 }
 
-# dir_private passes when the directory $1 is not writable by its group or others, who could
-# otherwise plant or replace the files make up and make rollback trust in it.
+# dir_private passes when the directory $1 belongs to the user this runs as and is not writable by
+# its group or others, who could otherwise plant or replace the files make up and make rollback
+# trust in it. An owner who is another user could give it write access at any time. A path that is
+# not there passes, as before.
 dir_private() {
+	if [ -e "$1" ] && [ ! -O "$1" ]; then
+		return 1
+	fi
 	case "$(ls -ldL "$1" 2>/dev/null)" in
 	?????w* | ????????w*) return 1 ;;
 	esac
 	return 0
+}
+
+# private_why prints why dir_private refuses the directory $1, and private_fix the commands that
+# make it private: an owner who is another user needs chown as well as chmod. private_fix is for
+# CardOut's own directories only, never one the operator named, such as make backup's FILE.
+private_why() {
+	if [ -e "$1" ] && [ ! -O "$1" ]; then
+		printf 'belongs to another user'
+	else
+		printf 'is writable by other users'
+	fi
+}
+private_fix() {
+	if [ -e "$1" ] && [ ! -O "$1" ]; then
+		printf 'chown %s %s && chmod 700 %s' "$(id -un)" "$1" "$1"
+	else
+		printf 'chmod 700 %s' "$1"
+	fi
 }
 
 # keep_count prints the number of files to keep that the setting value $1 gives, and fails unless
@@ -83,13 +106,13 @@ device() {
 	df -P -- "$1" 2>/dev/null | awk 'NR == 2 { print $1 }' || true
 }
 
-# slack_alert posts "$2 on <host>: $3" to the Slack webhook in up to 3 attempts, and fails when
-# none was posted; $1 is the job, for the log. $2 and $3 go into JSON as they are, so they hold
-# fixed text and checked values only. The URL is a credential: curl reads it from its input, so
-# it is in no argument list, and nothing here prints it.
+# slack_alert posts "$2 on <host>: $3", or "$2 on <host>" without $3, to the Slack webhook in up to
+# 3 attempts, and fails when none was posted; $1 is the job, for the log. $2 and $3 go into JSON as
+# they are, so they hold fixed text and checked values only. The URL is a credential: curl reads it
+# from its input, so it is in no argument list, and nothing here prints it.
 slack_alert() {
 	local url try text
-	text="$2 on $(uname -n | tr -cd 'A-Za-z0-9._-'): $3"
+	text="$2 on $(uname -n | tr -cd 'A-Za-z0-9._-')${3:+: $3}"
 	url=$(compose_value CARDOUT_ALERT_SLACK_WEBHOOK)
 	case "$url" in
 	"") return 1 ;;

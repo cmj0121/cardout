@@ -45,7 +45,7 @@ message() {
 	undone) echo "the job did not finish; see the journal of cardout-recover.service" ;;
 	died) echo "the job did not finish; see the journal of cardout-upgrade.service" ;;
 	unshared) echo "CARDOUT_COMPOSE_FILE is not set, and only a deployment with it upgrades itself; set it, or disable the cardout-upgrade and cardout-recover units" ;;
-	exposed) echo "the state directory cannot be created or is writable by other users; chmod 700 it" ;;
+	exposed) echo "the state directory cannot be created, belongs to another user or is writable by other users; chown it to the user the job runs as and chmod 700 it" ;;
 	state) echo "could not write the state directory, so the version to install is not noted and nothing is installed" ;;
 	claim) echo "a notice could not be moved to the state directory, which must be writable and on the filesystem of cardout-data/notice" ;;
 	damaged) echo "the file upgrade in the state directory was damaged and is removed; install the newest version with make up RELEASE=X.Y.Z" ;;
@@ -342,14 +342,31 @@ read_pending() {
 	fi
 }
 
+# saved_version prints the version installed, as .env.image names it, or nothing.
+saved_version() {
+	local saved
+	saved=$(sed -n 's|^CARDOUT_IMAGE=ghcr\.io/cmj0121/cardout:||p' .env.image 2>/dev/null | tail -n 1)
+	if valid_version "$saved"; then
+		printf '%s' "$saved"
+	fi
+}
+
+# news posts that the version $1 was upgraded to $2, once: it is no alert, so it is never owed, and
+# one that cannot be posted is lost.
+news() {
+	if webhook; then
+		slack_alert upgrade "CardOut upgraded ${1:-?} -> $2" || true
+	fi
+}
+
 # drop_reached forgets a version that is given up once an operator has installed it or a later one.
 drop_reached() {
 	local saved
-	if [ "$tries" -lt "$max_tries" ] || [ ! -f .env.image ]; then
+	if [ "$tries" -lt "$max_tries" ]; then
 		return 0
 	fi
-	saved=$(sed -n 's|^CARDOUT_IMAGE=ghcr\.io/cmj0121/cardout:||p' .env.image | tail -n 1)
-	if valid_version "$saved" && ! older "$saved" "$version"; then
+	saved=$(saved_version)
+	if [ -n "$saved" ] && ! older "$saved" "$version"; then
 		clear_pending || true
 	fi
 }
@@ -382,20 +399,52 @@ read_claims() {
 				save_pending || return 1
 			fi
 		fi
-		rm -rf "${dir:?}" || true
+		unclaim "$dir"
 	done
+}
+
+# unclaim removes the claim $1. What was claimed and is not a file, as a directory the container
+# may still fill, is not removed with recursion, which it could keep busy: a directory loses what
+# is in it at each call, and what that leaves stays, so read_claims meets it and calls this again
+# at every run until the operator removes it.
+unclaim() {
+	local entry=$1/version
+	if [ -d "$entry" ] && [ ! -L "$entry" ]; then
+		rm -f "$entry"/* "$entry"/.[!.]* "$entry"/..?* 2>/dev/null || true
+		rmdir "$entry" 2>/dev/null || true
+	else
+		rm -f "$entry" 2>/dev/null || true
+	fi
+	if ! rmdir "$1" 2>/dev/null; then
+		echo "upgrade: could not remove $1; remove it once nothing writes to it" >&2
+	fi
+}
+
+# device_id prints the number of the device the path $1 is on, as GNU or BSD stat gives it.
+device_id() {
+	stat -c %d -- "$1" 2>/dev/null || stat -f %d -- "$1" 2>/dev/null
+}
+
+# move_whole moves $1 to $2 with rename(2) alone, which fails where mv would copy: across a bind
+# mount or into another btrfs subvolume, on the same device.
+move_whole() {
+	case "$(mv --help 2>/dev/null || true)" in
+	*--no-copy*) mv -T --no-copy -- "$1" "$2" ;;
+	*) perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' -- "$1" "$2" ;;
+	esac
 }
 
 # claim takes the notice out of the container's reach before it is looked at. Only a rename does
 # that: between filesystems mv would copy, whatever the size.
 claim() {
-	local dir
+	local dir from to
 	if ! noticed; then
 		solved claim
 		return 0
 	fi
-	if [ "$(device "${notice%/*}")" = "$(device "$state")" ] && dir=$(mktemp -d "$state/notice.XXXXXX" 2>/dev/null); then
-		if mv -f "$notice" "$dir/version" 2>/dev/null; then
+	from=$(device_id "${notice%/*}") to=$(device_id "$state")
+	if [ -n "$from" ] && [ "$from" = "$to" ] && dir=$(mktemp -d "$state/notice.XXXXXX" 2>/dev/null); then
+		if move_whole "$notice" "$dir/version" 2>/dev/null; then
 			read_claims
 			return
 		fi
@@ -441,15 +490,17 @@ give_up() {
 # is counted before, so that a kill or a hang cannot repeat it for ever.
 tried=""
 try_pending() {
-	local rc=0 this=$version before=$tries
+	local rc=0 this=$version before=$tries from
 	tries=$((tries + 1))
 	save_pending || return 0
 	tried="$tried $this "
+	from=$(saved_version)
 	run_compose upgrade "$this" || rc=$?
 	case "$rc" in
 	0)
 		echo "upgrade: $this is installed" >&2
 		clear_pending || true
+		news "$from" "$this"
 		;;
 	3) clear_pending || true ;;
 	5)

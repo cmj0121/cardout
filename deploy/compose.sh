@@ -1481,7 +1481,7 @@ snapshot_pg() {
 		exit 1
 	fi
 	if ! dir_private "$dir"; then
-		echo "make up: $dir is writable by other users, so no dump was taken and $left; chmod 700 $dir" >&2
+		echo "make up: $dir $(private_why "$dir"), so no dump was taken and $left; $(private_fix "$dir")" >&2
 		exit 1
 	fi
 	tmp=$(new_tmp "$dir")
@@ -1540,7 +1540,7 @@ write_record() {
 	file=$dir/rollback
 	if ! dir_private "$dir"; then
 		rm -f "$file" 2>/dev/null || true
-		echo "make up: warning: $dir is writable by other users, so no rollback record was written; chmod 700 $dir" >&2
+		echo "make up: warning: $dir $(private_why "$dir"), so no rollback record was written; $(private_fix "$dir")" >&2
 		return 0
 	fi
 	if ! schema=$(schema_version); then
@@ -1621,24 +1621,54 @@ pick_image() {
 	fi
 }
 
-# fetch_image pulls the image this run is to start, before anything running is touched. The saved
-# one, which $1 is empty for, is pulled only when it is not on this host.
+# pull_image pulls the image $1 or ends the run; a pull changes nothing that runs.
+pulled=""
+pull_image() {
+	echo "make up: pulling $1" >&2
+	# in the background, as bash acts on a signal only once a command in the foreground ends
+	docker pull -q "$1" >/dev/null &
+	if ! wait "$!"; then
+		echo "make up: could not pull $1; nothing was changed" >&2
+		exit 1
+	fi
+	pulled=$1
+}
+
+# pull_early pulls the release $1 before the lock is taken, so that a slow registry holds up no
+# backup or other command; $2 is set for upgrade. A release pick_image would refuse is not pulled,
+# nor one the network would stop, and while a switch is to be recovered first fetch_image pulls
+# under the lock, as before.
+pull_early() {
+	local release=$1 auto=$2 saved=${saved_image##*:}
+	if [ -z "$release" ] || [ -e "$(state_file switch)" ] || [ -L "$(state_file switch)" ]; then
+		return 0
+	fi
+	if [ -n "$auto" ] && { [ -z "$saved" ] || ! newer "$release" "$saved" || ! same_range "$release" "$saved" ||
+		is_held "$release"; }; then
+		return 0
+	fi
+	if [ -n "$saved" ] && newer "$saved" "$release"; then
+		return 0
+	fi
+	check_network "make up"
+	pull_image "$release_repo:$release"
+}
+
+# fetch_image pulls the image this run is to start, before anything running is touched, unless
+# pull_early did. The saved one, which $1 is empty for, is pulled only when it is not on this host.
 fetch_image() {
 	local dir
 	if ! dir=$(host_dir CARDOUT_STATE_DIR ./cardout-data/deploy) || ! dir_private "$dir"; then
-		echo "make up: the state directory ${dir:-$(state_file .)} cannot be created or is writable by other users, so nothing was changed" >&2
+		echo "make up: the state directory ${dir:-$(state_file .)} cannot be created, belongs to another user or is writable by other users, so nothing was changed" >&2
 		exit 1
+	fi
+	if [ "$CARDOUT_IMAGE" = "$pulled" ]; then
+		return 0
 	fi
 	if [ -z "$1" ] && docker image inspect -- "$CARDOUT_IMAGE" >/dev/null 2>&1; then
 		return 0
 	fi
-	echo "make up: pulling $CARDOUT_IMAGE" >&2
-	# in the background, as bash acts on a signal only once a command in the foreground ends
-	docker pull -q "$CARDOUT_IMAGE" >/dev/null &
-	if ! wait "$!"; then
-		echo "make up: could not pull $CARDOUT_IMAGE; nothing was changed" >&2
-		exit 1
-	fi
+	pull_image "$CARDOUT_IMAGE"
 }
 
 # cmd_up builds and starts this checkout, or in shared mode the release $1; $2 is set for upgrade.
@@ -1651,6 +1681,9 @@ cmd_up() {
 	if [ -n "$shared" ] && [ -n "$release" ] && ! valid_version "$release"; then
 		echo "make up: a release is named X.Y.Z, such as 0.1.0; nothing was changed" >&2
 		exit 1
+	fi
+	if [ -n "$shared" ]; then
+		pull_early "$release" "$auto"
 	fi
 	take_lock "make up"
 	if [ -n "$shared" ]; then
@@ -1886,7 +1919,7 @@ rollback_restore() {
 		local dumps=("$dir"/cardout-*-schema*.dump)
 		newest=${dumps[$((${#dumps[@]} - 1))]}
 		if ! dir_private "$dir"; then
-			echo "make rollback: $dir is writable by other users, so no dump in it is named; chmod 700 $dir" >&2
+			echo "make rollback: $dir $(private_why "$dir"), so no dump in it is named; $(private_fix "$dir")" >&2
 			set_aside rollback "<dump>"
 		elif [ -f "$newest" ]; then
 			echo "make rollback: the newest pre-upgrade dump is $newest" >&2
@@ -1933,8 +1966,8 @@ cmd_rollback() {
 		exit 1
 	fi
 	if ! dir_private "${file%/*}"; then
-		echo "make rollback: ${file%/*} is writable by other users, so its rollback record is not used; nothing was changed" >&2
-		echo "make rollback: chmod 700 ${file%/*}, check that $file names the images you expect, and run make rollback again" >&2
+		echo "make rollback: ${file%/*} $(private_why "${file%/*}"), so its rollback record is not used; nothing was changed" >&2
+		echo "make rollback: $(private_fix "${file%/*}"), check that $file names the images you expect, and run make rollback again" >&2
 		exit 1
 	fi
 	current_image=$(record_value current_image "$file")
@@ -2207,10 +2240,17 @@ cmd_backup() {
 	fi
 	dir=$(dirname -- "$file")
 	if ! dir_private "$dir"; then
-		echo "make backup: $dir is writable by other users, so no backup was written there; chmod go-w it, or name a FILE in another directory" >&2
+		# the operator named it, as a home directory under sudo: it is never handed to another user
+		if [ -e "$dir" ] && [ ! -O "$dir" ]; then
+			echo "make backup: $dir belongs to another user, so no backup was written there; name a FILE in a directory owned by $(id -un), or run it without sudo" >&2
+		else
+			echo "make backup: $dir is writable by other users, so no backup was written there; chmod go-w it, or name a FILE in another directory" >&2
+		fi
 		exit 1
 	fi
 	take_lock "make backup" 180
+	# recover would wait for it with no version serving, and the database may yet migrate back
+	refuse_journal "make backup"
 	local tmp
 	tmp=$(new_tmp "$dir")
 	cleanup_tmp=$tmp

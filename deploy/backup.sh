@@ -82,7 +82,9 @@ fi
 if [ ! -f "$dir/.cardout-backup" ]; then
 	fail "CARDOUT_BACKUP_DIR holds no file .cardout-backup; mount the share, or if this is the right directory create the file once with touch"
 fi
-if ! dir_private "$dir"; then
+if [ ! -O "$dir" ]; then
+	fail "CARDOUT_BACKUP_DIR belongs to another user; chown it to the user the job runs as and chmod 700 it"
+elif ! dir_private "$dir"; then
 	fail "CARDOUT_BACKUP_DIR is writable by other users; chmod 700 it"
 fi
 keep=$(env_file_value CARDOUT_BACKUP_KEEP)

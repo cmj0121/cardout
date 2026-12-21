@@ -12,6 +12,9 @@ Documentation=https://github.com/cmj0121/cardout
 Wants=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
+# The run a boot catches up on waits for a switch of versions that was cut short to be finished or
+# undone; without cardout-recover.service installed this changes nothing.
+After=cardout-recover.service
 # Alerts on a failure deploy/backup.sh could not report itself.
 OnFailure=cardout-backup-alert.service
 
