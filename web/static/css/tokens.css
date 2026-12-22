@@ -25,6 +25,8 @@
   --panel-hot: #caced3;
   --panel-ring: #4d535c;
   --picked-face: #f0f1f3;
+  /* A mask reads only alpha: the opaque stop of a fade, in either theme. */
+  --mask-solid: #000;
   --radius-xs: 0.15rem;
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
