@@ -315,6 +315,70 @@ body:has(.board) #app,
   list-style: none;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Fallback: a thin scrollbar in the board's own greys. */
+  scrollbar-width: thin;
+  scrollbar-color: var(--panel-ring) transparent;
+}
+
+/* A long column hides its scrollbar and fades its cut edges instead: the
+   top fades in once scrolled, the bottom fades out at the end. A column
+   that fits has an inactive scroll timeline, so it does not fade at all.
+   Only where scroll-driven animation runs: without it, or under reduced
+   motion (which stops every animation), the thin scrollbar above stays. */
+@property --stack-fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --stack-fade-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes stack-fade-top {
+  from {
+    --stack-fade-top: 0px;
+  }
+  to {
+    --stack-fade-top: var(--space-12);
+  }
+}
+
+@keyframes stack-fade-bottom {
+  from {
+    --stack-fade-bottom: var(--space-12);
+  }
+  to {
+    --stack-fade-bottom: 0px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: scroll()) {
+    .stack {
+      scrollbar-width: none;
+      mask-image: linear-gradient(
+        to bottom,
+        transparent,
+        #000 var(--stack-fade-top),
+        #000 calc(100% - var(--stack-fade-bottom)),
+        transparent
+      );
+      animation:
+        stack-fade-top linear both,
+        stack-fade-bottom linear both;
+      animation-timeline: scroll(self), scroll(self);
+      animation-range:
+        0 var(--space-12),
+        calc(100% - var(--space-12)) 100%;
+    }
+
+    .stack::-webkit-scrollbar {
+      display: none;
+    }
+  }
 }
 
 .pile .stack:empty {
