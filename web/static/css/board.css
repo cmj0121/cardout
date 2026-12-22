@@ -362,8 +362,8 @@ body:has(.board) #app,
       mask-image: linear-gradient(
         to bottom,
         transparent,
-        #000 var(--stack-fade-top),
-        #000 calc(100% - var(--stack-fade-bottom)),
+        var(--mask-solid) var(--stack-fade-top),
+        var(--mask-solid) calc(100% - var(--stack-fade-bottom)),
         transparent
       );
       animation:
