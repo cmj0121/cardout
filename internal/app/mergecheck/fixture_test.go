@@ -74,22 +74,42 @@ func (e *mcEnv) passed(t *testing.T, base *string) string {
 // verifying files a task and moves it to verifying with verify base base.
 func (e *mcEnv) verifying(t *testing.T, base *string) string {
 	t.Helper()
-	c, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "task", AC: []string{"done"}}, apptest.Worker)
+	key := e.processing(t, core.NewCard{})
+	ctx := e.ctx
+	if base != nil {
+		ctx = store.WithVerifyBase(ctx, e.repo(t), *base)
+	}
+	e.toVerifying(t, ctx, key)
+	return key
+}
+
+// processing files in as a task, queues it and has worker take it to processing.
+func (e *mcEnv) processing(t *testing.T, in core.NewCard) string {
+	t.Helper()
+	in.Repo, in.Type, in.Subject, in.AC = apptest.RepoA, "task", "task", []string{"done"}
+	c, err := e.st.CreateCard(e.ctx, in, apptest.Worker)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.st.QueueCard(e.ctx, c.Key, "", apptest.Worker); err != nil {
 		t.Fatal(err)
 	}
-	e.pickToVerifying(t, c.Key)
-	if err := e.st.SetVerifyBase(e.ctx, c.Key, base); err != nil {
-		t.Fatal(err)
-	}
+	e.pickToProcessing(t, c.Key)
 	return c.Key
 }
 
-// pickToVerifying picks key as worker and moves it through to verifying.
-func (e *mcEnv) pickToVerifying(t *testing.T, key string) {
+// toVerifying moves key, which its holder has in processing, to verifying under ctx.
+func (e *mcEnv) toVerifying(t *testing.T, ctx context.Context, key string) core.Card {
+	t.Helper()
+	c, err := e.st.SetStatus(ctx, key, "verifying", "to verifying", e.held[key])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// pickToProcessing picks key as worker and moves it to processing.
+func (e *mcEnv) pickToProcessing(t *testing.T, key string) {
 	t.Helper()
 	c, err := e.st.PickCard(e.ctx, key, nil, apptest.Worker)
 	if err != nil {
@@ -98,7 +118,7 @@ func (e *mcEnv) pickToVerifying(t *testing.T, key string) {
 	by := apptest.Worker
 	by.Token = c.PickToken
 	e.held[key] = by
-	for _, to := range []string{"planning", "processing", "verifying"} {
+	for _, to := range []string{"planning", "processing"} {
 		if _, err := e.st.SetStatus(e.ctx, key, to, "to "+to, by); err != nil {
 			t.Fatal(err)
 		}

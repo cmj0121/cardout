@@ -300,9 +300,7 @@ func TestBlockCauseRulesChangeMerges(t *testing.T) {
 	wantCause(t, getCard(t, s, ka(3)), core.BlockRulesChange)
 
 	base := strings.Repeat("a", 40)
-	if err := s.SetVerifyBase(ctx, ka(3), &base); err != nil {
-		t.Fatal(err)
-	}
+	setVerifyBase(t, s, ka(3), base)
 	stale := strings.Repeat("b", 40)
 	res, err = s.MergeCheck(ctx, repoA, core.MergeScan{Landed: []core.Landing{{Key: ka(3), Base: &stale}}, Checked: []string{ka(3)}}, core.System)
 	if err != nil || len(res.Merged) != 0 {

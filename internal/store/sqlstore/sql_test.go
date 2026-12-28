@@ -49,7 +49,6 @@ func TestClosedStoreFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	const ws = core.DefaultWorkspace
-	sha := strings.Repeat("a", 40)
 	calls := map[string]func() error{
 		"ListRepos":    func() error { _, err := s.ListRepos(ctx); return err },
 		"PublicRepos":  func() error { _, err := s.PublicRepos(ctx); return err },
@@ -111,7 +110,6 @@ func TestClosedStoreFails(t *testing.T) {
 		"PassCard":       func() error { _, err := s.PassCard(ctx, ka(3), "ok", agentA); return err },
 		"BlockCard":      func() error { _, err := s.BlockCard(ctx, ka(3), "why", core.BlockQuestion, agentA); return err },
 		"LinkCard":       func() error { _, err := s.LinkCard(ctx, ka(3), new("b"), nil, agentA); return err },
-		"SetVerifyBase":  func() error { return s.SetVerifyBase(ctx, ka(3), &sha) },
 		"StackCard":      func() error { _, err := s.StackCard(ctx, ka(3), new(ka(4)), human); return err },
 		"DependCard":     func() error { _, err := s.DependCard(ctx, ka(3), []string{ka(4)}, human); return err },
 		"MergeDue":       func() error { _, _, err := s.MergeDue(ctx, repoA); return err },

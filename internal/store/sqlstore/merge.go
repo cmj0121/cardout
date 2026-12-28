@@ -6,25 +6,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"regexp"
 	"slices"
 	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
 )
-
-var shaPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
-
-// SetVerifyBase records the default-branch head at the card's move to verifying; nil clears it. No event is logged.
-func (s *SQL) SetVerifyBase(ctx context.Context, key string, sha *string) error {
-	if sha != nil && !shaPattern.MatchString(*sha) {
-		return core.Errorf(core.Invalid, "verify base must be a 40 or 64 hex digit commit SHA")
-	}
-	return s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, s.q("UPDATE cards SET verify_base = ? WHERE key = ?"), sha, key)
-		return mustAffect(res, err, "card %s not found", key)
-	})
-}
 
 func (s *SQL) MergeDue(ctx context.Context, repo string) ([]core.Card, []string, error) {
 	var due []core.Card

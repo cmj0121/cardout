@@ -102,6 +102,12 @@ func (s *SQL) stillRead(ctx context.Context, tx *sql.Tx, key string) error {
 	if !ok {
 		return nil
 	}
+	return s.unchanged(ctx, tx, key, read)
+}
+
+// unchanged fails unless repository key is still approved and has the URL read: with NotFound,
+// NotApproved or store.ErrReplaced.
+func (s *SQL) unchanged(ctx context.Context, tx *sql.Tx, key string, read *string) error {
 	var url *string
 	var review string
 	err := tx.QueryRowContext(ctx, s.q("SELECT url, review FROM repos WHERE hash = ?"), key).Scan(&url, &review)

@@ -1,7 +1,9 @@
 package mcpapi_test
 
 import (
+	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/ui/server"
 	"github.com/cmj0121/cardout/internal/ui/server/uitest"
 )
 
@@ -127,5 +130,77 @@ func TestUnblockLandedBaseToClosed(t *testing.T) {
 	}
 	if got := uitest.Call[core.Card](t, sess, "card_get", map[string]any{"key": top}); got.Status != "verifying" || got.PassedAt == nil {
 		t.Fatalf("stacked card = %s, passed %v", got.Status, got.PassedAt)
+	}
+}
+
+// headReader calls onHead at each read of the default-branch head.
+type headReader struct {
+	*apptest.Reader
+	onHead func()
+}
+
+func (r *headReader) Head(ctx context.Context, src gitsrc.Source, branch string) (string, error) {
+	r.onHead()
+	return r.Reader.Head(ctx, src, branch)
+}
+
+// TestHeadReadBeforeMove: card_status reads the head while the card is still processing, so the
+// next agent cannot hold it yet; a move from another status reads none.
+func TestHeadReadBeforeMove(t *testing.T) {
+	st := apptest.OpenStore(t)
+	rd := &headReader{Reader: apptest.NewReader()}
+	rd.Push(apptest.RepoURL, gitsrc.Commit{SHA: apptest.SHA(1)})
+	srv := uitest.MCPServerOn(t, st, server.WithReader(rd))
+	sess := uitest.MCPSession(t, srv.URL)
+	key := apptest.KeyA(1)
+	var at []string // the card's status at each head read
+	rd.onHead = func() {
+		c, err := st.GetCard(context.Background(), key)
+		if err != nil {
+			t.Error(err)
+		}
+		at = append(at, c.Status)
+	}
+	in := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": "claude"}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	uitest.Call[core.Repo](t, sess, "repo_register", in("url", apptest.RepoURL))
+	uitest.Call[core.Card](t, sess, "card_file", in("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"},
+		"steps", map[string]any{"verify": map[string]any{"agent": "codex"}}))
+	uitest.Call[mcpapi.CardsOut](t, sess, "card_queue", in("key", key))
+	tok := uitest.Call[mcpapi.PickOut](t, sess, "card_pick", in("key", key)).PickToken
+	to := func(status string) map[string]any {
+		return in("key", key, "pick_token", tok, "to", status, "text", "to "+status)
+	}
+	uitest.CallFail(t, sess, "card_status", to("verifying"), "invalid")
+	uitest.Call[core.Card](t, sess, "card_status", to("planning"))
+	uitest.Call[core.Card](t, sess, "card_status", to("processing"))
+	uitest.Call[core.Card](t, sess, "card_link", in("key", key, "pick_token", tok, "branch", "feat/x"))
+	if len(at) != 0 {
+		t.Fatalf("the head was read %d times before the move to verifying", len(at))
+	}
+	c := uitest.Call[core.Card](t, sess, "card_status", to("verifying"))
+	if !slices.Equal(at, []string{"processing"}) || !c.HandedOver || core.Deref(c.VerifyBase) != apptest.SHA(1) {
+		t.Fatalf("head read at %v, handedOver %v, base %v", at, c.HandedOver, c.VerifyBase)
+	}
+
+	// an unblock to verifying does the same
+	at, key = nil, apptest.KeyA(2)
+	uitest.Call[core.Card](t, sess, "card_file", in("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"done"}))
+	uitest.Call[mcpapi.CardsOut](t, sess, "card_queue", in("key", key))
+	tok = uitest.Call[mcpapi.PickOut](t, sess, "card_pick", in("key", key)).PickToken
+	uitest.Call[core.Card](t, sess, "card_block", in("key", key, "pick_token", tok, "text", "stuck"))
+	res, err := srv.Client().Post(srv.URL+"/api/v1/cards/"+key+"/unblock", "application/json", strings.NewReader(`{"to":"verifying","text":"built by hand"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	c = uitest.Call[core.Card](t, sess, "card_get", map[string]any{"key": key})
+	if res.StatusCode != 200 || !slices.Equal(at, []string{"blocked"}) || core.Deref(c.VerifyBase) != apptest.SHA(1) {
+		t.Fatalf("unblock = %d, head read at %v, base %v", res.StatusCode, at, c.VerifyBase)
 	}
 }

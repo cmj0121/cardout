@@ -211,11 +211,10 @@ func (m *mcpTools) holderTools(s *mcp.Server) {
 				}
 				return st.RequestChanges(ctx, key, in.Text, by)
 			}
-			c, err := st.SetStatus(ctx, key, in.To, in.Text, by, in.Skills...)
-			if err != nil {
-				return c, err
+			if in.To == "verifying" {
+				ctx = m.mc.ReadBase(ctx, key, "processing")
 			}
-			return m.mc.RecordBase(ctx, c), nil
+			return st.SetStatus(ctx, key, in.To, in.Text, by, in.Skills...)
 		})
 	addTool(s, m, "card_link", "Holder only. Record the branch, pull request URL, stacked-on base card and/or the cards it depends on of a card you hold.",
 		func(ctx context.Context, in cardLinkIn) (core.Card, error) {

@@ -16,6 +16,7 @@ import (
 	"github.com/cmj0121/cardout/internal/app/repocreds"
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/gitsrc"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 func TestIgnoresTrailerBeforeVerifyBase(t *testing.T) {
@@ -84,10 +85,8 @@ func TestIssueLinkedCard(t *testing.T) {
 	if _, err := e.st.QueueCard(e.ctx, key, "", human); err != nil {
 		t.Fatal(err)
 	}
-	e.pickToVerifying(t, key)
-	if err := e.st.SetVerifyBase(e.ctx, key, &base); err != nil {
-		t.Fatal(err)
-	}
+	e.pickToProcessing(t, key)
+	e.toVerifying(t, store.WithVerifyBase(e.ctx, e.repo(t), base), key)
 	e.pass(t, key)
 	e.rd.Push(apptest.RepoURL, e.commit(2, key))
 	e.check(t)
@@ -265,18 +264,14 @@ func TestWaitsForStackedBase(t *testing.T) {
 func TestCloseLandedBaseKeepsStack(t *testing.T) {
 	e := newMCEnv(t, "")
 	e.rd.Push(apptest.RepoURL, e.commit(1))
-	start := apptest.SHA(1)
-	base := e.passed(t, &start)
+	// The base first moves to verifying after it landed, so its verify base is the landing itself.
+	start, later := apptest.SHA(1), apptest.SHA(2)
+	base := e.passed(t, &later)
 	top := e.passed(t, &start)
 	if _, err := e.st.StackCard(e.ctx, top, &base, e.held[top]); err != nil {
 		t.Fatal(err)
 	}
 	e.rd.Push(apptest.RepoURL, e.commit(2, base))
-	// The base came back to verifying after it landed, with a later verify base.
-	later := apptest.SHA(2)
-	if err := e.st.SetVerifyBase(e.ctx, base, &later); err != nil {
-		t.Fatal(err)
-	}
 
 	closed, err := e.mc.CloseCard(e.ctx, base, "PR merged", core.Actor{Kind: "human", Name: "local"})
 	if err != nil {
@@ -330,10 +325,7 @@ func TestCloseUnlandedBaseBlocksStack(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.held[top] = core.Actor{Kind: apptest.Worker.Kind, Name: apptest.Worker.Name, Token: c.PickToken}
-		if _, err := e.st.SetStatus(e.ctx, top, "verifying", "again", e.held[top]); err != nil {
-			t.Fatal(err)
-		}
-		if c = e.mc.RecordBase(e.ctx, e.card(t, top)); c.VerifyBase == nil || *c.VerifyBase != start {
+		if c = e.toVerifying(t, e.mc.ReadBase(e.ctx, top, "processing"), top); c.VerifyBase == nil || *c.VerifyBase != start {
 			t.Fatalf("verify base = %v, want %s", c.VerifyBase, start)
 		}
 		e.pass(t, top)

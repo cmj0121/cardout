@@ -162,6 +162,14 @@ func setStatus(t *testing.T, s *SQL, key, status string) {
 	}
 }
 
+// setVerifyBase gives key the verify base sha whatever state it is in.
+func setVerifyBase(t *testing.T, s *SQL, key, sha string) {
+	t.Helper()
+	if _, err := s.db.Exec(s.q("UPDATE cards SET verify_base = ? WHERE key = ?"), sha, key); err != nil {
+		t.Fatalf("setVerifyBase: %v", err)
+	}
+}
+
 func setPick(t *testing.T, s *SQL, key string) {
 	t.Helper()
 	if _, err := s.db.Exec(s.q("UPDATE cards SET pick_at = 'x', pick_agent = 'claude', lease_at = '2026-12-01T00:00:00.000Z' WHERE key = ?"), key); err != nil {

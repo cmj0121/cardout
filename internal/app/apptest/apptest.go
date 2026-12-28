@@ -114,14 +114,14 @@ func PassedIn(t *testing.T, st store.Store, repo string) string {
 	}
 	by := Worker
 	by.Token = c.PickToken
+	r, err := store.FindRepo(ctx, st, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, to := range []string{"planning", "processing", "verifying"} {
-		if _, err := st.SetStatus(ctx, c.Key, to, "to "+to, by); err != nil {
+		if _, err := st.SetStatus(store.WithVerifyBase(ctx, r, SHA(1)), c.Key, to, "to "+to, by); err != nil {
 			t.Fatal(err)
 		}
-	}
-	base := SHA(1)
-	if err := st.SetVerifyBase(ctx, c.Key, &base); err != nil {
-		t.Fatal(err)
 	}
 	if _, err := st.PassCard(ctx, c.Key, "green", by); err != nil {
 		t.Fatal(err)

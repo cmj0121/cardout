@@ -54,63 +54,6 @@ func TestTrigger(t *testing.T) {
 	}
 }
 
-// TestRecordBase: a card entering verifying takes the default-branch head as its verify base;
-// when the head cannot be read it takes the scan cursor, and none when there is no cursor yet.
-// A card in any other status is left as it is.
-func TestRecordBase(t *testing.T) {
-	e := newMCEnv(t, "")
-	file := func() core.Card {
-		t.Helper()
-		c, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "task", AC: []string{"done"}}, apptest.Worker)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := e.st.QueueCard(e.ctx, c.Key, "", apptest.Worker); err != nil {
-			t.Fatal(err)
-		}
-		return c
-	}
-	down := &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
-
-	queued := file()
-	if c := e.mc.RecordBase(e.ctx, e.card(t, queued.Key)); c.VerifyBase != nil {
-		t.Fatalf("a queued card took the verify base %s", *c.VerifyBase)
-	}
-
-	// no head to read and no cursor yet: no base
-	first := file()
-	e.pickToVerifying(t, first.Key)
-	e.rd.SetErr(apptest.RepoURL, down)
-	if c := e.mc.RecordBase(e.ctx, e.card(t, first.Key)); c.VerifyBase != nil {
-		t.Fatalf("without a head or a cursor the verify base = %s", *c.VerifyBase)
-	}
-	e.rd.SetErr(apptest.RepoURL, nil)
-
-	// the head of the default branch
-	e.rd.Push(apptest.RepoURL, e.commit(1))
-	if c := e.mc.RecordBase(e.ctx, e.card(t, first.Key)); c.VerifyBase == nil || *c.VerifyBase != apptest.SHA(1) {
-		t.Fatalf("verify base = %v, want the head %s", c.VerifyBase, apptest.SHA(1))
-	}
-	if c := e.card(t, first.Key); c.VerifyBase == nil || *c.VerifyBase != apptest.SHA(1) {
-		t.Fatalf("stored verify base = %v", c.VerifyBase)
-	}
-
-	// a scan leaves its cursor at commit 2; with the head unreadable the next card takes it
-	e.passed(t, nil)
-	e.rd.Push(apptest.RepoURL, e.commit(2))
-	e.check(t)
-	if r := e.repo(t); r.CursorSHA != apptest.SHA(2) {
-		t.Fatalf("cursor = %q, want %s", r.CursorSHA, apptest.SHA(2))
-	}
-	e.rd.Push(apptest.RepoURL, e.commit(3))
-	second := file()
-	e.pickToVerifying(t, second.Key)
-	e.rd.SetErr(apptest.RepoURL, down)
-	if c := e.mc.RecordBase(e.ctx, e.card(t, second.Key)); c.VerifyBase == nil || *c.VerifyBase != apptest.SHA(2) {
-		t.Fatalf("verify base with the head unreadable = %v, want the cursor %s", c.VerifyBase, apptest.SHA(2))
-	}
-}
-
 // TestRereadLogin: after a sign-in, every repository borrowing that account's token is read
 // again in the background, and no other.
 func TestRereadLogin(t *testing.T) {
@@ -210,44 +153,5 @@ func TestCounterAndRequestLog(t *testing.T) {
 	}
 	if got := strings.Join(counted, ","); got != ResultOK+","+ResultUnreadable+","+ResultError {
 		t.Fatalf("counted = %s", got)
-	}
-}
-
-// TestRecordBaseHandedOver: the card RecordBase returns still says its move handed it over, also when the next
-// agent has picked it by then.
-func TestRecordBaseHandedOver(t *testing.T) {
-	e := newMCEnv(t, "")
-	e.rd.Push(apptest.RepoURL, e.commit(1))
-	c, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "task", AC: []string{"done"},
-		Steps: &core.Steps{Verify: &core.StepSetting{Agent: new("codex")}}}, apptest.Worker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.st.QueueCard(e.ctx, c.Key, "", apptest.Worker); err != nil {
-		t.Fatal(err)
-	}
-	by := core.Actor{Kind: "agent", Name: "claude"}
-	picked, err := e.st.PickCard(e.ctx, c.Key, nil, by)
-	if err != nil {
-		t.Fatal(err)
-	}
-	by.Token = picked.PickToken
-	if _, err := e.st.LinkCard(e.ctx, c.Key, new("feat/x"), nil, by); err != nil {
-		t.Fatal(err)
-	}
-	for _, to := range []string{"planning", "processing", "verifying"} {
-		if c, err = e.st.SetStatus(e.ctx, c.Key, to, to, by); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := e.st.PickCard(e.ctx, c.Key, nil, core.Actor{Kind: "agent", Name: "codex"}); err != nil {
-		t.Fatal(err)
-	}
-	c = e.mc.RecordBase(e.ctx, c)
-	if !c.HandedOver || c.Pick == nil || c.Pick.Agent != "codex" || c.VerifyBase == nil {
-		t.Fatalf("handedOver %v, pick %+v, base %v; want it handed over, held by codex, with a base", c.HandedOver, c.Pick, c.VerifyBase)
-	}
-	if e.card(t, c.Key).HandedOver {
-		t.Fatal("handedOver was stored")
 	}
 }

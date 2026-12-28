@@ -211,9 +211,7 @@ func TestClosedBaseUnblockedStackMerges(t *testing.T) {
 	passed(t, s, ka(3))
 	passed(t, s, ka(4))
 	base := strings.Repeat("ab", 20)
-	if err := s.SetVerifyBase(ctx, ka(4), &base); err != nil {
-		t.Fatal(err)
-	}
+	setVerifyBase(t, s, ka(4), base)
 	stack(t, s, ka(4), ka(3), human)
 
 	if _, err := s.CloseCard(ctx, ka(3), "dropped", human); err != nil {

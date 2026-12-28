@@ -132,9 +132,6 @@ type Merges interface {
 	// verifying card, or one blocked on a rules change, whose verify base is still the Base it was
 	// scanned from; otherwise it is skipped. A card blocked on a rules change never counts a check.
 	MergeCheck(ctx context.Context, repo string, scan core.MergeScan, by core.Actor) (core.MergeResult, error)
-	// SetVerifyBase records the default-branch head at the card's move to verifying (nil clears
-	// it): a plain update, no event.
-	SetVerifyBase(ctx context.Context, key string, sha *string) error
 }
 
 // Issues files cards from GitHub issues.

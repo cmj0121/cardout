@@ -32,7 +32,6 @@ func TestReadOfBindsWrites(t *testing.T) {
 	bg := context.Background()
 	passed(t, s, ka(3))
 	base := getCard(t, s, ka(3)).VerifyBase
-	sha := "00000000000000000000000000000000000000aa"
 	writes := []struct {
 		name string
 		do   func(ctx context.Context) error
@@ -44,7 +43,6 @@ func TestReadOfBindsWrites(t *testing.T) {
 		{"SetRepoRead", func(ctx context.Context) error {
 			return s.SetRepoRead(ctx, repoA, core.RepoRead{Status: core.ReadOK, DefaultBranch: "trunk"})
 		}},
-		{"SetVerifyBase", func(ctx context.Context) error { return s.SetVerifyBase(ctx, ka(4), &sha) }},
 		{"ImportIssues", func(ctx context.Context) error {
 			_, err := s.ImportIssues(ctx, repoA, []core.NewIssue{newIssue(4, "task", "x")}, human)
 			return err

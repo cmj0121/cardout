@@ -300,10 +300,10 @@ func (a *api) unblock(c *gin.Context) {
 			return
 		}
 	}
-	card, err := a.st.Unblock(ctx, c.Param("key"), in.To, in.Text, reqctx.Actor(c))
-	if err == nil {
-		card = a.mc.RecordBase(ctx, card)
+	if in.To == "verifying" {
+		ctx = a.mc.ReadBase(ctx, c.Param("key"), "blocked")
 	}
+	card, err := a.st.Unblock(ctx, c.Param("key"), in.To, in.Text, reqctx.Actor(c))
 	respond(a, c, http.StatusOK, card, err)
 }
 

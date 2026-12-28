@@ -110,7 +110,8 @@ func TestClosedRepoCards(t *testing.T) {
 	eachClosed(t, func(t *testing.T, state string) {
 		e := newClosedEnv(t)
 		start := apptest.SHA(1)
-		base, top, moved := e.passed(t, &start), e.passed(t, &start), e.verifying(t, nil)
+		base, top, moved := e.passed(t, &start), e.passed(t, &start), e.processing(t, core.NewCard{})
+		apptest.ExecAt(t, e.path, "UPDATE repos SET cursor_sha = ? WHERE hash = ?", start, apptest.RepoA) // not taken either
 		if _, err := e.st.StackCard(e.ctx, top, &base, e.held[top]); err != nil {
 			t.Fatal(err)
 		}
@@ -118,8 +119,8 @@ func TestClosedRepoCards(t *testing.T) {
 		e.rd.Push(apptest.RepoURL, e.commit(2, base))
 		apptest.Review(t, e.path, apptest.RepoA, state)
 
-		if c := e.mc.RecordBase(e.ctx, e.card(t, moved)); c.Status != "verifying" || c.VerifyBase != nil {
-			t.Errorf("RecordBase = %s, base %v", c.Status, c.VerifyBase)
+		if c := e.toVerifying(t, e.mc.ReadBase(e.ctx, moved, "processing"), moved); c.Status != "verifying" || c.VerifyBase != nil {
+			t.Errorf("moved = %s, base %v", c.Status, c.VerifyBase)
 		}
 		if _, ok, err := e.mc.CloseLanded(e.ctx, base, "landed", core.Actor{Kind: "human", Name: "local"}); ok || err != nil {
 			t.Errorf("CloseLanded = %v, %v of an unread repository", ok, err)
@@ -279,11 +280,15 @@ func TestRefreshOfReplacedRepo(t *testing.T) {
 // import replaced during the read; its close then blocks the cards stacked on it.
 func TestBaseReadsOfReplacedRepo(t *testing.T) {
 	eachSwap(t, 1, func(t *testing.T, e *closedEnv, arm func()) {
-		card := e.verifying(t, nil)
+		card := e.processing(t, core.NewCard{})
 		e.rd.Push(apptest.RepoURL, e.commit(1))
 		arm()
-		if c := e.mc.RecordBase(e.ctx, e.card(t, card)); c.VerifyBase != nil || e.card(t, card).VerifyBase != nil {
-			t.Errorf("verify base = %v, want none", c.VerifyBase)
+		ctx := e.mc.ReadBase(e.ctx, card, "processing")
+		if n := e.reads.Reads.Load(); n != 1 {
+			t.Errorf("%d reads, so nothing was swapped", n)
+		}
+		if c := e.toVerifying(t, ctx, card); c.Status != "verifying" || c.VerifyBase != nil {
+			t.Errorf("card = %s, base %v; want verifying without one", c.Status, c.VerifyBase)
 		}
 		e.unrecorded(t)
 	})

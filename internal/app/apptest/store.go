@@ -323,8 +323,6 @@ func (f FakeStore) SetRepoRead(context.Context, string, core.RepoRead) error { r
 
 func (f FakeStore) ListReadable(context.Context) ([]core.Repo, error) { return nil, f.Err }
 
-func (f FakeStore) SetVerifyBase(context.Context, string, *string) error { return f.Err }
-
 func (f FakeStore) SyncDefaults(context.Context, string, []byte, core.Actor) (core.Repo, core.Rules, error) {
 	return core.Repo{Hash: RepoA}, core.Rules{}, f.Err
 }

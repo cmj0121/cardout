@@ -147,14 +147,6 @@ func (n *notifying) UnqueueCard(ctx context.Context, key, text string, by core.A
 	return n.cards(ctx)(n.st.UnqueueCard(ctx, key, text, by))
 }
 
-func (n *notifying) SetVerifyBase(ctx context.Context, key string, sha *string) error {
-	if err := n.st.SetVerifyBase(ctx, key, sha); err != nil {
-		return err
-	}
-	n.republish(ctx, key, "verify base")
-	return nil
-}
-
 func (n *notifying) CreateTree(ctx context.Context, repo string, parent *string, root core.NewTree, by core.Actor) (core.Node, error) {
 	node, err := n.st.CreateTree(ctx, repo, parent, root, by)
 	if err == nil {

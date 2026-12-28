@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
+	"github.com/cmj0121/cardout/internal/store"
 )
 
 func TestMergeDue(t *testing.T) {
@@ -116,39 +117,111 @@ func TestMergeReportBySystem(t *testing.T) {
 	wantCode(t, err, core.Invalid)
 }
 
-func TestSetVerifyBase(t *testing.T) {
+// TestMoveStoresVerifyBase: a move to verifying, by the holder or an unblock, stores the head its
+// context carries, with no event of its own; a card keeps the first one it got.
+func TestMoveStoresVerifyBase(t *testing.T) {
 	s := fixture(t)
-	ctx := context.Background()
-	if c, _ := s.GetCard(ctx, ka(3)); c.VerifyBase != nil {
-		t.Fatalf("new card verifyBase = %v", *c.VerifyBase)
-	}
-	before, _ := s.GetCard(ctx, ka(3))
-	sha1, sha256 := strings.Repeat("a1", 20), strings.Repeat("0f", 32)
-	for _, sha := range []string{sha1, sha256} {
-		if err := s.SetVerifyBase(ctx, ka(3), &sha); err != nil {
-			t.Fatal(err)
-		}
-		c, _ := s.GetCard(ctx, ka(3))
-		if c.VerifyBase == nil || *c.VerifyBase != sha || c.UpdatedAt != before.UpdatedAt || len(c.Activity) != len(before.Activity) {
-			t.Fatalf("after SetVerifyBase(%s) = %+v", sha, c)
-		}
-	}
-	setStatus(t, s, ka(3), "blocked")
-	if c, _ := s.GetCard(ctx, ka(3)); c.VerifyBase == nil || *c.VerifyBase != sha256 {
-		t.Fatalf("status change dropped verifyBase: %+v", c.VerifyBase)
-	}
-	js, _ := json.Marshal(before)
-	if !bytes.Contains(js, []byte(`"verifyBase":null`)) {
-		t.Fatalf("card JSON = %s", js)
-	}
-	if err := s.SetVerifyBase(ctx, ka(3), nil); err != nil {
+	repo, err := s.getRepo(context.Background(), s.db, repoA)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if c, _ := s.GetCard(ctx, ka(3)); c.VerifyBase != nil {
-		t.Fatalf("cleared verifyBase = %v", *c.VerifyBase)
+	sha1, sha2 := strings.Repeat("a1", 20), strings.Repeat("0f", 32)
+	first, later := store.WithVerifyBase(context.Background(), repo, sha1), store.WithVerifyBase(context.Background(), repo, sha2)
+	want := func(c core.Card, err error, status, base string, events int) {
+		t.Helper()
+		if err != nil || c.Status != status || core.Deref(c.VerifyBase) != base || len(c.Activity) != events {
+			t.Fatalf("card = %s, base %q, %d events, %v; want %s, %q, %d", c.Status, core.Deref(c.VerifyBase), len(c.Activity), err, status, base, events)
+		}
 	}
-	for _, bad := range []string{"", "abc", strings.Repeat("A1", 20), strings.Repeat("a", 41), strings.Repeat("g", 40)} {
-		wantCode(t, s.SetVerifyBase(ctx, ka(3), &bad), core.Invalid)
+	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
+	claude := hold(t, s, ka(3), agentA)
+	n := len(getCard(t, s, ka(3)).Activity)
+	if js, _ := json.Marshal(getCard(t, s, ka(3))); !bytes.Contains(js, []byte(`"verifyBase":null`)) {
+		t.Fatalf("card JSON = %s", js)
 	}
-	wantCode(t, s.SetVerifyBase(ctx, "CO-FFFFFFFF-1", &sha1), core.NotFound)
+	c, err := s.SetStatus(first, ka(3), "planning", "plan", claude)
+	want(c, err, "planning", "", n+1)
+	c, err = s.SetStatus(first, ka(3), "processing", "build", claude)
+	want(c, err, "processing", "", n+2)
+	c, err = s.SetStatus(first, ka(3), "verifying", "built", claude)
+	want(c, err, "verifying", sha1, n+3)
+	c, err = s.FailVerify(later, ka(3), "red", claude)
+	want(c, err, "processing", sha1, n+4)
+	c, err = s.SetStatus(later, ka(3), "verifying", "again", claude)
+	want(c, err, "verifying", sha1, n+5)
+
+	setStatus(t, s, ka(4), "blocked")
+	n = len(getCard(t, s, ka(4)).Activity)
+	c, err = s.Unblock(later, ka(4), "verifying", "go on", human)
+	want(c, err, "verifying", sha2, n+1)
+}
+
+// TestMoveWithoutVerifyBase: a refused move stores no base, and a head read of another repository, or
+// of one closed or replaced since, is dropped while the move goes through.
+func TestMoveWithoutVerifyBase(t *testing.T) {
+	sha := strings.Repeat("a1", 20)
+	verify := func(ctx context.Context, s *SQL, by core.Actor) error {
+		_, err := s.SetStatus(ctx, ka(3), "verifying", "built", by)
+		return err
+	}
+	none := func(*testing.T, *SQL) {}
+	for name, tc := range map[string]struct {
+		read    string // the repository the head was read of
+		since   func(t *testing.T, s *SQL)
+		move    func(ctx context.Context, s *SQL, by core.Actor) error
+		refused core.Code
+	}{
+		"unchanged":          {repoA, none, verify, ""},
+		"another repository": {repoB, none, verify, ""},
+		"closed":             {repoA, func(t *testing.T, s *SQL) { setReview(t, s, repoA, core.ReviewPending) }, verify, ""},
+		"replaced":           {repoA, func(t *testing.T, s *SQL) { setURL(t, s, repoA, "https://example.invalid/other") }, verify, ""},
+		"not the holder": {repoA, none, func(ctx context.Context, s *SQL, by core.Actor) error {
+			by.Token = "nope"
+			return verify(ctx, s, by)
+		}, core.Forbidden},
+		"no comment": {repoA, none, func(ctx context.Context, s *SQL, by core.Actor) error {
+			_, err := s.SetStatus(ctx, ka(3), "verifying", "", by)
+			return err
+		}, core.Invalid},
+		"no branch to hand over": {repoA, func(t *testing.T, s *SQL) {
+			setSteps(t, s, ka(3), &core.Steps{Verify: &core.StepSetting{Agent: new("codex")}})
+		}, verify, core.Invalid},
+		"unblock of an unblocked card": {repoA, none, func(ctx context.Context, s *SQL, _ core.Actor) error {
+			_, err := s.Unblock(ctx, ka(3), "verifying", "go", human)
+			return err
+		}, core.Forbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := fixture(t)
+			giveAC(t, s, ka(3))
+			queue(t, s, ka(3))
+			by := hold(t, s, ka(3), agentA)
+			setStatus(t, s, ka(3), "processing")
+			repo, err := s.getRepo(context.Background(), s.db, tc.read)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := store.WithVerifyBase(context.Background(), repo, sha)
+			tc.since(t, s)
+			before := getCard(t, s, ka(3))
+			if err := tc.move(ctx, s, by); core.CodeOf(err) != tc.refused {
+				t.Fatalf("move = %v, want code %q", err, tc.refused)
+			}
+			after := getCard(t, s, ka(3))
+			if tc.refused != "" {
+				if !reflect.DeepEqual(before, after) {
+					t.Fatalf("a refused move changed the card: %+v", after)
+				}
+				return
+			}
+			want := ""
+			if name == "unchanged" {
+				want = sha
+			}
+			if after.Status != "verifying" || core.Deref(after.VerifyBase) != want {
+				t.Fatalf("card = %s, base %q; want verifying, %q", after.Status, core.Deref(after.VerifyBase), want)
+			}
+		})
+	}
 }

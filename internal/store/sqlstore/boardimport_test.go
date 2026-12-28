@@ -70,9 +70,7 @@ func TestBoardRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	sha := strings.Repeat("ab", 20)
-	if err := s.SetVerifyBase(ctx, task.Key, &sha); err != nil {
-		t.Fatal(err)
-	}
+	setVerifyBase(t, s, task.Key, sha)
 	rules := []byte("version: 1\nagents:\n  language: zh-TW\n  parallel: 2\n")
 	if _, _, err := s.SyncRules(ctx, repo.Hash, rules, core.SourceAgent, bot); err != nil {
 		t.Fatal(err)
