@@ -39,7 +39,7 @@
   通知或空白處唯一的引導動作（登入、新增卡片、清除篩選）會寫出名稱，並可用同一種 tooltip 提供更多說明。
 - 每個 `⋯` menu（card 的操作、More actions 與帳號 menu）都是同一個 WAI-ARIA menu button：Enter、Space 或 `↓`
   開啟並停在第一項（`↑` 停在最後一項），方向鍵、Home、End 在項目間移動，Escape 或選擇項目後收合並回到它的按鈕，
-  Tab 離開即收合。即時重繪後 focus 仍在按鈕上。
+  Tab 離開即收合。card 的 menu 開啟時，看板會等它收合後才即時重繪。
 - 看板即時更新：agent 透過 MCP 建立、認領或移動 card 時，不必重新整理就會出現。變更若指出它碰到的每一張 card，
   看板只會重新讀取那些 card 與跟著它們變的 card；其他的變更與每次重新連線，都會重新讀取整個看板。事件串流連線時，
   navbar 的標記顯示「Live」，斷線時顯示「Reconnecting…」，分頁隱藏時顯示「Paused」。每個可見的看板分頁各占一條即時連線，

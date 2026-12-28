@@ -33,7 +33,7 @@ import {
   notifyState,
 } from "../lib/away.js";
 import { REDUCED_MOTION, landingSeed, measure, play } from "../lib/flip.js";
-import { joinTouched } from "../lib/live.js";
+import { joinTouched, trackPress } from "../lib/live.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES, byRank } from "../lib/model.js";
 import { inWorkspace } from "../lib/router.js";
 import {
@@ -1949,6 +1949,23 @@ export function render(root, ctx) {
     );
   }
 
+  // A redraw that has read its cards waits while a pointer is pressed or a tile
+  // menu is open: it would take the pressed control or the menu out of the page.
+  let resume = null;
+  const inHand = () =>
+    press.pressed() ||
+    !!root.querySelector(
+      '.board-card:not(.flip-ghost) .tile-menu-button[aria-expanded="true"]',
+    );
+  const letGo = () => {
+    if (!resume || inHand()) return;
+    resume();
+    resume = null;
+  };
+  const press = trackPress(letGo);
+  // Heard before the menu itself hears that it closed.
+  const onToggle = () => setTimeout(letGo);
+
   const held = heldRedraw(() => paint(true));
   const hidden = deferHidden(held.onChange, document);
   // A live change that names its cards asks only for them; any other change,
@@ -2043,7 +2060,10 @@ export function render(root, ctx) {
       },
       draw,
     );
+    if (inHand()) await new Promise((done) => (resume = done));
     if (!live()) return;
+    // The press became a drag: read again once it ends.
+    if (carrying()) return held.onChange();
     if (!loaded) {
       // A board kept on screen keeps its drop zones.
       if (!root.querySelector(".board")) unhook();
@@ -2272,10 +2292,13 @@ export function render(root, ctx) {
       if (reduced.matches) highlight(board, [...back.moved, ...back.added]);
       notice(awayText(back));
     }
+    // A menu open on the board replaced is gone, and tells no one it closed.
+    letGo();
   }
 
   draw();
   root.addEventListener("drop", onDropCapture, true);
+  root.addEventListener("toggle", onToggle, true);
   const unsubscribe = api.subscribe(onChange);
   narrow.addEventListener("change", draw);
   const stop = () => {
@@ -2283,6 +2306,8 @@ export function render(root, ctx) {
     unsubscribe();
     narrow.removeEventListener("change", draw);
     root.removeEventListener("drop", onDropCapture, true);
+    root.removeEventListener("toggle", onToggle, true);
+    press.stop();
     held.stop();
     hidden.stop();
     away.stop();

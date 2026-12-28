@@ -546,12 +546,67 @@ test("a redraw keeps focus held in More actions, on the button or the moved acti
   board.focus();
   api.change();
   await settle();
-  assert.equal(document.activeElement, button, "a live redraw");
+  assert.equal(document.activeElement, board, "a live redraw");
+  // The bell, the merge checker or a folded action changed.
+  api.repos = [{ ...REPOS[0], lastCheckAt: "2026-11-30T10:05:00Z" }];
+  api.change();
+  await settle();
+  assert.equal(document.activeElement, button, "a redraw of the items");
   board.focus();
   media.matches = false;
   media.fire();
   assert.equal(document.activeElement, board, "unfolded onto the row");
   assert.equal(board.attrs.role, undefined);
+  nav.stop();
+});
+
+test("a redraw that changes nothing leaves the actions in place, so a press gets its click", async () => {
+  const { nav, show, api } = setup();
+  await show("#/board?repo=3F9A1B2C");
+  const actions = actionsOf(nav);
+  const icons = () =>
+    actions.children
+      .slice(1)
+      .flatMap((n) => walk(n))
+      .filter((n) => n.tag === "svg");
+  const before = icons();
+  let moves = 0;
+  const replace = actions.replaceChildren;
+  actions.replaceChildren = function (...nodes) {
+    moves++;
+    replace.apply(this, nodes);
+  };
+  api.change();
+  await settle();
+  // A new merge check changes only what More holds.
+  api.repos = [{ ...REPOS[0], lastCheckAt: "2026-11-30T10:05:00Z" }, REPOS[1]];
+  api.change();
+  await settle();
+  assert.equal(moves, 0);
+  assert.ok(
+    icons().every((n, i) => n === before[i]),
+    "nor are the icons, which a press lands on",
+  );
+  nav.stop();
+});
+
+test("a repo's attention mark stays in place until what it says changes", async () => {
+  const at = (extra) => [{ ...REPOS[0], readStatus: "no_url", ...extra }];
+  const { nav, show, api } = setup({ repos: at({ nextId: 7 }) });
+  await show("#/board?repo=3F9A1B2C");
+  const mark = () =>
+    actionsOf(nav).children.find((n) => /icon-button-alarm/.test(n.className));
+  const before = mark();
+  assert.ok(before);
+  api.repos = at({ nextId: 8 });
+  api.change();
+  await settle();
+  assert.equal(mark(), before, "a card was filed");
+  api.repos = at({ nextId: 8, readStatus: "unreadable" });
+  api.change();
+  await settle();
+  assert.notEqual(mark(), before, "another reason");
+  assert.notEqual(mark().attrs["aria-label"], before.attrs["aria-label"]);
   nav.stop();
 });
 

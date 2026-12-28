@@ -102,6 +102,9 @@ export function foldActions(items, phone) {
   return [items.slice(0, -PHONE_KEEP), items.slice(-PHONE_KEEP)];
 }
 
+const sameNodes = (a, b) =>
+  a.length === b.length && a.every((n, i) => n === b[i]);
+
 // New card is the navbar's one primary action, its name written out on a wide
 // screen; the view links write theirs out there too, and Blocked counts the
 // repo's blocked cards.
@@ -134,6 +137,7 @@ export function createNavbar({
   let blocked = 0;
   let counted = null; // the repo blocked was read for
   let counts = 0;
+  let laid = { head: [], row: [] }; // what layout() put in More and on the row
 
   const brand = h(
     "a",
@@ -236,18 +240,23 @@ export function createNavbar({
     const [folded, tail] = foldActions(items, media.matches);
     const head = [checker?.el, notify, ...folded].filter(Boolean);
     const view = route && currentView(route);
-    const was = document.activeElement;
-    const had = more.el.contains(was);
-    more.setItems(head);
     setIcon(
       more.button,
       "more",
       folded.some((n) => n.dataset?.view === view),
     );
-    actions.replaceChildren(...(head.length ? [more.el] : []), ...tail);
+    const row = [...(head.length ? [more.el] : []), ...tail];
+    const was = document.activeElement;
+    const had = more.el.contains(was);
+    // The same actions stay in place: one taken out while it is pressed gets no click.
+    const sameHead = sameNodes(head, laid.head);
+    const sameRow = sameNodes(row, laid.row);
+    if (!sameHead) more.setItems(head);
+    if (!sameRow) actions.replaceChildren(...row);
+    laid = { head, row };
     // A redraw keeps focus in the More menu: on an action that moved back to
     // the row, else on the More button.
-    if (!had) return;
+    if (!had || (sameHead && sameRow)) return;
     if (tail.includes(was)) was.focus();
     else if (head.length) more.button.focus();
   }
@@ -297,10 +306,13 @@ export function createNavbar({
     repoSig = sig;
     checker?.stop();
     checker = repo ? mergeCheckBadge(repo) : null;
-    attention =
+    const mark =
       repo && needsAttention(repo)
         ? attentionAction(repo, settingsHash(repo.hash))
         : null;
+    // The mark that already says so stays, so a press on it keeps its click.
+    const same = (k) => attention?.getAttribute(k) === mark?.getAttribute(k);
+    if (!same("aria-label") || !same("href")) attention = mark;
   }
 
   function paint() {

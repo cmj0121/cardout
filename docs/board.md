@@ -46,8 +46,8 @@ repository first.
   Add card, Clear filter) write their name out, and may say more in the same tooltip.
 - Every `⋯` menu (a card's actions, More actions and the account menu) is one WAI-ARIA menu button: Enter, Space or
   `↓` opens it on its first item (`↑` on its last), the arrow keys, Home and End move between items, Escape or
-  picking an item closes it with focus back on its button, and Tab out of it closes it. A live redraw keeps focus
-  on the button.
+  picking an item closes it with focus back on its button, and Tab out of it closes it. A live redraw of the
+  board waits until an open card menu closes.
 - The board updates live: when an agent files, picks or moves a card over MCP, it shows up without a reload. A
   change that names every card it touched makes the board read only those cards again, with the cards that follow
   from them; any other change, and each reconnect, reads the whole board. The
