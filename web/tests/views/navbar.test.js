@@ -177,15 +177,16 @@ const current = (nav) =>
 const VIEWS = [
   ["#/overview", "overview"],
   ["#/board?repo=A7C04E91&type=bug", "board"],
+  ["#/deps?repo=A7C04E91&type=bug", "deps"],
   ["#/repo/settings?repo=A7C04E91", "settings"],
   ["#/status/blocked?repo=A7C04E91", "blocked"],
   ["#/status/closed?repo=A7C04E91", "closed"],
 ];
 
-test("currentView and viewHash name the five navbar views", () => {
+test("currentView and viewHash name the six navbar views", () => {
   assert.deepEqual(
     VIEWS.map(([hash]) => currentView(parse(hash))),
-    ["overview", "board", "settings", "blocked", "closed"],
+    ["overview", "board", "deps", "settings", "blocked", "closed"],
   );
   const f = { repo: "A7C04E91", type: ["bug"] };
   assert.deepEqual(
@@ -193,16 +194,18 @@ test("currentView and viewHash name the five navbar views", () => {
     [
       "#/overview",
       "#/board?repo=A7C04E91&type=bug",
+      "#/deps?repo=A7C04E91&type=bug",
       "#/status/blocked?repo=A7C04E91&type=bug",
       "#/status/closed?repo=A7C04E91&type=bug",
       "#/repo/settings?repo=A7C04E91",
     ],
   );
   assert.equal(viewHash("closed", { repo: null, type: [] }), "#/status/closed");
+  assert.equal(viewHash("deps", { repo: null, type: [] }), "#/deps");
   assert.equal(viewHash("overview", { repo: null, type: [] }), "#/overview");
 });
 
-test("the navbar is the same on the overview, board, Repo setup and status pages", async () => {
+test("the navbar is the same on the overview, board, flow, Repo setup and status pages", async () => {
   const { nav, show, badge } = setup();
   await show(VIEWS[1][0]);
   const first = {
@@ -226,6 +229,7 @@ test("the navbar is the same on the overview, board, Repo setup and status pages
     "Notify me of changes while this tab is hidden",
     "Overview",
     "Board",
+    "Dependencies",
     "Blocked",
     "Closed",
     "Repo setup",
@@ -320,6 +324,7 @@ test("links carry the repo and type filter; picking a repo stays in the view", a
   assert.deepEqual(hrefs, {
     overview: "#/overview",
     board: "#/board?repo=3F9A1B2C&type=bug",
+    deps: "#/deps?repo=3F9A1B2C&type=bug",
     blocked: "#/status/blocked?repo=3F9A1B2C&type=bug",
     closed: "#/status/closed?repo=3F9A1B2C&type=bug",
     settings: "#/repo/settings?repo=3F9A1B2C",
@@ -334,6 +339,8 @@ test("links carry the repo and type filter; picking a repo stays in the view", a
   );
   const pick = (hash) => select.listeners.change({ target: { value: hash } });
   pick("A7C04E91");
+  await show("#/deps?repo=3F9A1B2C&type=bug");
+  pick("A7C04E91");
   await show("#/repo/settings?repo=3F9A1B2C");
   pick("A7C04E91");
   await show("#/status/closed?repo=3F9A1B2C");
@@ -342,10 +349,28 @@ test("links carry the repo and type filter; picking a repo stays in the view", a
   pick("A7C04E91");
   assert.deepEqual(went, [
     "#/board?repo=A7C04E91&type=bug",
+    "#/deps?repo=A7C04E91&type=bug",
     "#/repo/settings?repo=A7C04E91",
     "#/status/closed?repo=A7C04E91",
     "#/board?repo=A7C04E91",
   ]);
+  nav.stop();
+});
+
+test("the board's filters go to the flow and back", async () => {
+  const { nav, show } = setup();
+  const query =
+    "repo=A7C04E91&type=bug&parent=CO-A7C04E91-3&agent=smith&picked=yes&q=log";
+  await show(`#/board?${query}`);
+  const flow = nav.href("deps");
+  assert.deepEqual(
+    parse(flow).query.toString(),
+    parse(nav.href("board")).query.toString(),
+  );
+  assert.equal(parse(flow).query.get("parent"), "CO-A7C04E91-3");
+  assert.equal(parse(flow).query.get("agent"), "smith");
+  await show(flow);
+  assert.equal(nav.href("board"), flow.replace("#/deps", "#/board"));
   nav.stop();
 });
 
@@ -406,6 +431,7 @@ test("at 360px the earlier actions fold into More actions, keeping the last two"
     "Merge checker",
     "Notify me of changes while this tab is hidden",
     "Board",
+    "Dependencies",
     "Blocked",
     "Closed",
   ]);
@@ -428,7 +454,7 @@ test("at 360px the earlier actions fold into More actions, keeping the last two"
     "Notify me of changes while this tab is hidden",
   ]);
   assert.equal(actions.children[1].attrs.role, undefined);
-  assert.equal(actions.children.length, 6);
+  assert.equal(actions.children.length, 7);
   for (const n of actions.children) assert.ok(kept.includes(n));
   nav.stop();
 });
@@ -441,11 +467,15 @@ test("New card works on every view and only moves to the board from it", async (
   neu.listeners.click();
   assert.deepEqual(opened[0].preset, { repo: "A7C04E91" });
   opened[0].ctx.onCreated({ repo: "3F9A1B2C", type: "task" });
+  await show("#/deps?repo=A7C04E91&type=bug");
+  neu.listeners.click();
+  assert.deepEqual(opened[1].preset, { repo: "A7C04E91" });
+  opened[1].ctx.onCreated({ repo: "A7C04E91", type: "task" });
   assert.deepEqual(went, []);
 
   await show("#/board?repo=A7C04E91&type=bug");
   neu.listeners.click();
-  opened[1].ctx.onCreated({ repo: "A7C04E91", type: "task" });
+  opened[2].ctx.onCreated({ repo: "A7C04E91", type: "task" });
   assert.deepEqual(went, ["#/board?repo=A7C04E91"]);
   nav.stop();
 });
@@ -579,12 +609,13 @@ test("the current view's icon is solid and the others are outline", async () => 
   nav.stop();
 });
 
-test("Overview, Board, Blocked and Closed show their own view icons, solid when current", async () => {
+test("Overview, Board, Dependencies, Blocked and Closed show their own view icons, solid when current", async () => {
   assert.deepEqual(
     NAV_VIEWS.map(([view, name]) => [view, name]),
     [
       ["overview", "overview"],
       ["board", "board"],
+      ["deps", "deps"],
       ["blocked", "blocked"],
       ["closed", "closed"],
       ["settings", "gear"],
@@ -615,6 +646,8 @@ test("More actions turns solid while it holds the current view", async () => {
   assert.equal(solid(more()), true, "Board is folded");
   await show("#/repo/settings?repo=3F9A1B2C");
   assert.equal(solid(more()), false, "Repo setup stays on the row");
+  await show("#/deps?repo=3F9A1B2C");
+  assert.equal(solid(more()), true, "Dependencies is folded");
   await show("#/status/closed?repo=3F9A1B2C");
   assert.equal(solid(more()), true, "Closed is folded");
   media.matches = false;
@@ -704,6 +737,7 @@ test("href and create serve the hotkeys with the navbar's filter", async () => {
   const { nav, show, opened } = setup();
   await show("#/status/blocked?repo=A7C04E91&type=bug");
   assert.equal(nav.href("board"), "#/board?repo=A7C04E91&type=bug");
+  assert.equal(nav.href("deps"), "#/deps?repo=A7C04E91&type=bug");
   assert.equal(nav.href("settings"), "#/repo/settings?repo=A7C04E91");
   assert.equal(nav.href("overview"), "#/overview");
   nav.create();
@@ -812,7 +846,15 @@ test("the merge checker's detail and the bell sit in More actions on a wide row"
   );
   assert.deepEqual(
     row.map((n) => n.attrs["aria-label"]),
-    ["Overview", "Board", "Blocked", "Closed", "Repo setup", "New card"],
+    [
+      "Overview",
+      "Board",
+      "Dependencies",
+      "Blocked",
+      "Closed",
+      "Repo setup",
+      "New card",
+    ],
   );
   nav.stop();
 });

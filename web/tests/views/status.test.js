@@ -2847,6 +2847,7 @@ const LABELLED = {
   "js/views/admin.js": 1, // Save plan
   "js/views/board.js": 1, // Clear filter
   "js/views/create.js": 1, // Deal the card
+  "js/views/deps.js": 1, // Clear filter, Show finished
   "js/views/github-app.js": 1, // Install the app
   "js/views/members.js": 1, // Invite
   "js/views/repo-form.js": 4, // sign in, sign in again, add a token, link the app

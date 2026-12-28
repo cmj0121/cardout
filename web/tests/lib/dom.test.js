@@ -241,7 +241,7 @@ test("ICON_NAMES lists every icon once", () => {
 });
 
 test("the view icons are their own, apart from the action icons", () => {
-  for (const name of ["board", "blocked", "closed"])
+  for (const name of ["board", "deps", "blocked", "closed"])
     assert.ok(ICON_NAMES.includes(name), name);
   assert.ok(!ICON_NAMES.includes("columns"));
   const pairs = [
@@ -251,6 +251,8 @@ test("the view icons are their own, apart from the action icons", () => {
     ["board", "blocked"],
     ["board", "closed"],
     ["blocked", "closed"],
+    ["deps", "board"],
+    ["deps", "merge"],
     ["deal", "add"],
   ];
   for (const [a, b] of pairs)

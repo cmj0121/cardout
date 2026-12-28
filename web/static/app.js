@@ -40,7 +40,7 @@ import {
   go,
   onChange,
   parse,
-  sameBoard,
+  sameView,
   scoped,
   unscoped,
 } from "./js/lib/router.js";
@@ -50,6 +50,7 @@ import * as adminView from "./js/views/admin.js";
 import * as boardView from "./js/views/board.js";
 import * as cardView from "./js/views/card.js";
 import { sentence } from "./js/views/create.js";
+import * as depsView from "./js/views/deps.js";
 import { languageSelect } from "./js/views/language.js";
 import { createNavbar } from "./js/views/navbar.js";
 import { planBanner } from "./js/views/plan.js";
@@ -63,6 +64,7 @@ const VIEWS = {
   signin: signinView,
   overview: overviewView,
   board: boardView,
+  deps: depsView,
   status: statusView,
   settings: settingsView,
   admin: adminView,
@@ -104,8 +106,8 @@ watchTips(document);
 holdTips(document);
 let cleanup = null;
 let renders = 0;
-// The list view on screen (overview, board or status) and the last one the user chose.
-const LISTS = ["overview", "board", "status"];
+// The list view on screen (overview, board, deps or status) and the last one the user chose.
+const LISTS = ["overview", "board", "deps", "status"];
 let mounted = null;
 // The parsed route of `mounted`.
 let mountedRoute = null;
@@ -134,7 +136,7 @@ const dragging = trackDrag(document);
 const live = createFollower({
   api,
   pickRepo: boardView.pickRepo,
-  routes: ["board", "status", "settings"],
+  routes: ["board", "deps", "status", "settings"],
   wide: ["overview"],
   busy: () => dragging() || editing(document),
   onStatus: setLive,
@@ -343,12 +345,12 @@ function bannerSlot() {
 
 // Mounts the view for `hash`; the one already on screen is kept, so opening
 // and closing a card modal leaves the board (and its scroll) as it was. A new
-// filter on the same workspace's board goes to the board on screen, which
-// redraws in place, or asks for a remount by not answering true.
+// filter on the same workspace's board or flow goes to the one on screen,
+// which redraws in place, or asks for a remount by not answering true.
 function mount(ctx, hash) {
   if (mounted === hash) return;
   const route = parse(hash);
-  if (sameBoard(mountedRoute, route) && cleanup?.update?.(route) === true) {
+  if (sameView(mountedRoute, route) && cleanup?.update?.(route) === true) {
     mounted = hash;
     mountedRoute = route;
     live.follow(route);

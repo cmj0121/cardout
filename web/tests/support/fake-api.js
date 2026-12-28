@@ -410,13 +410,21 @@ export function createFakeApi({
     const queue = events.findLast((a) => a.kind === "queue");
     const block = events.findLast((a) => a.to === "blocked");
     // As the server: an initial or queued card waits on its dependencies that
-    // have neither merged nor passed.
+    // have neither merged nor passed; one closed before it did either is a
+    // closed dependency too.
+    const wasDone = (d) =>
+      d.activity?.some((a) => a.kind === "pass" || a.to === "merged");
     const done = (d) =>
-      d?.status === "merged" || (d?.status === "verifying" && d.passedAt);
+      d?.status === "merged" ||
+      (d?.status === "verifying" && d.passedAt) ||
+      (d?.status === "closed" && wasDone(d));
     out.dependsOn = card.dependsOn ?? [];
     out.waitingOn = ["initial", "queued"].includes(out.status)
       ? out.dependsOn.filter((key) => !done(find(key)))
       : [];
+    out.closedDeps = out.waitingOn.filter(
+      (key) => find(key)?.status === "closed",
+    );
     if (queue) out.lastQueue = clone({ at: queue.at, actor: queue.actor });
     if (block && out.status === "blocked")
       out.lastBlock = clone({

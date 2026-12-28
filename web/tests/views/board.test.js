@@ -77,6 +77,7 @@ import {
   settingsHash,
   sideCounts,
   sideHash,
+  depsHash,
   sideLinks,
   SIDE_TIP_MAX,
   blockedOf,
@@ -603,6 +604,19 @@ test("sideHash keeps the repo and type filter for the list views", () => {
   );
   const back = parseBoardQuery(q("repo=A7C04E91&type=story,bug"), repos);
   assert.equal(boardHash(back), "#/board?repo=A7C04E91&type=story,bug");
+});
+
+test("depsHash keeps the repo and the filter, and is bare without a repo", () => {
+  assert.equal(
+    depsHash({ repo: "A7C04E91", type: ["bug"], parent: "CO-A7C04E91-1" }),
+    "#/deps?repo=A7C04E91&type=bug&parent=CO-A7C04E91-1",
+  );
+  assert.equal(
+    depsHash({ repo: "A7C04E91" }, "acme"),
+    "#/w/acme/deps?repo=A7C04E91",
+  );
+  assert.equal(depsHash({ repo: null, type: [] }), "#/deps");
+  assert.equal(depsHash({ repo: null }, "acme"), "#/w/acme/deps");
 });
 
 test("sideCounts counts blocked and closed among the given cards", () => {

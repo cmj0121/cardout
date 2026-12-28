@@ -1,7 +1,8 @@
 // Tests for app.js mount(): a new filter on the same workspace's board goes to
 // the board on screen, which redraws in place, while a repo or workspace
-// change, or a board that declines, still remounts. app.js runs against the
-// fake DOM with the board view swapped for a recorder.
+// change, or a board that declines, still remounts; the dependency flow does
+// the same. app.js runs against the fake DOM with the board view swapped for a
+// recorder and the flow as it is.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
@@ -56,6 +57,19 @@ globalThis.EventSource = class {
 // With no repo the follower polls; its timer must not keep the test process alive.
 const every = globalThis.setInterval;
 globalThis.setInterval = (...args) => every(...args).unref();
+// Each repository's cards: an epic and, under it, a card that waits on another.
+const cardsOf = (repo) =>
+  ["epic", "task", "task"].map((type, i) => ({
+    id: i + 1,
+    key: `CO-${repo}-${i + 1}`,
+    repo,
+    type,
+    subject: `card ${i + 1}`,
+    status: "queued",
+    rank: i + 1,
+    dependsOn: i === 2 ? [`CO-${repo}-2`] : [],
+    parent: i === 2 ? `CO-${repo}-1` : null,
+  }));
 const json = (body) => ({
   ok: true,
   status: 200,
@@ -65,7 +79,10 @@ const json = (body) => ({
 globalThis.fetch = async (url) => {
   if (url.endsWith("/session")) return json({ authEnabled: false });
   if (url.endsWith("/version")) return json({ version: "1", commit: "c" });
-  return json([]);
+  if (url.endsWith("/repos"))
+    return json(["AAAAAAAA", "BBBBBBBB"].map((hash) => ({ hash, name: hash })));
+  const cards = /\/repos\/(\w+)\/cards/.exec(url);
+  return json(cards ? cardsOf(cards[1]) : []);
 };
 
 const board = (await import("./support/fake-board.js")).default;
@@ -115,4 +132,23 @@ test("a workspace change remounts without asking the board", async () => {
   assert.equal(board.updates.length, asked);
   assert.equal(board.renders.length, 3);
   assert.equal(board.renders[2].workspace, "other-team");
+});
+
+test("the flow takes a new parent in place and remounts for another repository", async () => {
+  const outside = () => view().querySelectorAll(".flow-outside").length;
+  const keys = () =>
+    [...view().querySelectorAll(".flow-node")].map((el) => el.dataset.key);
+  await navigate("#/deps?repo=AAAAAAAA");
+  await settleAll();
+  const before = view();
+  assert.deepEqual(keys(), ["CO-AAAAAAAA-2", "CO-AAAAAAAA-3"]);
+  assert.equal(outside(), 0);
+  await navigate("#/deps?repo=AAAAAAAA&parent=CO-AAAAAAAA-1");
+  assert.ok(view() === before);
+  assert.equal(outside(), 1);
+  await navigate("#/deps?repo=BBBBBBBB&parent=CO-AAAAAAAA-1");
+  await settleAll();
+  assert.ok(view() !== before);
+  assert.deepEqual(keys(), ["CO-BBBBBBBB-2", "CO-BBBBBBBB-3"]);
+  assert.equal(outside(), 0);
 });

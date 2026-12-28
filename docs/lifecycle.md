@@ -244,7 +244,8 @@ waits for it.
   [Stacked cards](#stacked-cards)); the merge check then waits for the base.
 - **What waits.** An `initial` or `queued` card with an unsatisfied dependency shows it in `waitingOn`. `card_wait`
   leaves such a card out, and picking it answers `forbidden` (`<key> waits on <deps>`). A card that has already
-  started (`planning` or later) is not held back.
+  started (`planning` or later) is not held back. The board's [Dependencies view](board.md#dependencies-view) draws
+  what waits on what.
 - **A closed dependency.** Closed having neither passed nor merged, it never passes, so the card keeps waiting in
   `queued` and is never dispatched; the card lists it in `closedDeps`, and the board shows the reason. A human
   removes or replaces the dependency. A dependency closed after it passed or merged, such as by the board's "Close
