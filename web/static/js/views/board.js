@@ -306,8 +306,11 @@ export function syncFilterMenu(el, f, choices) {
 export const sideHash = (status, f, workspace = null) =>
   inWorkspace(`#/status/${status}?${query(f)}`, workspace);
 
+export const depsHash = (f, workspace = null) =>
+  inWorkspace(f.repo ? `#/deps?${query(f)}` : "#/deps", workspace);
+
 // The card modal's hash, under `workspace` when one is shown.
-const cardHash = (key, workspace, action) =>
+export const cardHash = (key, workspace, action) =>
   inWorkspace(`#/card/${key}${action ? `?action=${action}` : ""}`, workspace);
 
 // Blocked/Closed counts of the cards the current filter shows.
@@ -1022,7 +1025,7 @@ export function gripMark() {
 }
 
 // The tile's type as its icon alone, named for screen readers and on hover.
-function tileType(card) {
+export function tileType(card) {
   const name = t("board.typeMark", { type: LABELS[card.type] });
   return withTip(
     h(

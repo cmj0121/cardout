@@ -8,7 +8,7 @@ import {
   SETUP_TABS,
   inWorkspace,
   parse,
-  sameBoard,
+  sameView,
   scoped,
   unscoped,
 } from "../../static/js/lib/router.js";
@@ -30,6 +30,13 @@ test("parse maps each hash route to its name, params and query", () => {
       { repo: "3F9A1B2C" },
     ],
     ["#/status/closed", "status", { status: "closed" }, {}],
+    ["#/deps", "deps", {}, {}],
+    [
+      "#/deps?repo=3F9A1B2C&parent=CO-3F9A1B2C-1",
+      "deps",
+      {},
+      { repo: "3F9A1B2C", parent: "CO-3F9A1B2C-1" },
+    ],
     ["#/repo/settings?repo=A7C04E91", "settings", {}, { repo: "A7C04E91" }],
     ["#/repo/settings", "settings", {}, {}],
     [
@@ -69,6 +76,7 @@ test("parse returns unknown for anything else", () => {
     "#/card/CO-3f9a1b2c-42",
     "#/card/CO-3F9A1B2C",
     "#/board/x",
+    "#/deps/x",
     "#/repo",
     "#/repo/settings/x",
     "#/oauth/github/authorize?state=ab12",
@@ -156,11 +164,17 @@ test("scoped puts a hash under a workspace", () => {
   );
 });
 
-test("sameBoard holds only for two boards of one workspace", () => {
-  const board = parse("#/board?repo=AAAAAAAA");
-  assert.equal(sameBoard(board, parse("#/board?repo=AAAAAAAA&type=bug")), true);
-  assert.equal(sameBoard(board, parse("#/board?repo=BBBBBBBB")), true);
-  assert.equal(sameBoard(board, parse("#/w/other-team/board")), false);
-  assert.equal(sameBoard(board, parse("#/status/blocked")), false);
-  assert.equal(sameBoard(null, board), false);
+test("sameView holds only for one kind of view in one workspace", () => {
+  for (const name of ["board", "deps"]) {
+    const view = parse(`#/${name}?repo=AAAAAAAA`);
+    const to = (hash) => sameView(view, parse(hash));
+    assert.equal(to(`#/${name}?repo=AAAAAAAA&type=bug`), true, name);
+    assert.equal(to(`#/${name}?repo=BBBBBBBB`), true, name);
+    assert.equal(to(`#/w/other-team/${name}`), false, name);
+    assert.equal(to("#/status/blocked"), false, name);
+    assert.equal(sameView(null, view), false, name);
+  }
+  assert.equal(sameView(parse("#/board"), parse("#/deps")), false);
+  const blocked = parse("#/status/blocked");
+  assert.equal(sameView(blocked, blocked), false, "a status list remounts");
 });

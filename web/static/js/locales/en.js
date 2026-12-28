@@ -210,6 +210,7 @@ export default {
   "nav.overview": "Overview",
   "workspace.label": "Workspace",
   "nav.board": "Board",
+  "nav.deps": "Dependencies",
   "nav.needsRepo": "{label}: add a repository first",
   "nav.settings": "Repo setup",
   "nav.actions": "Actions",
@@ -347,6 +348,18 @@ export default {
   "board.notify.denied":
     "Notifications are blocked for this site in the browser",
 
+  // Dependency flow
+  "deps.loading": "Loading the dependencies…",
+  "deps.outside": "Outside",
+  "deps.hidden.one": "{n} linked card not shown",
+  "deps.hidden.other": "{n} linked cards not shown",
+  "deps.done": "{key} is done",
+  "deps.idle": "{key} is not done, but does not hold this card back",
+  "deps.missing": "{key} cannot be found",
+  "deps.none": "No card in this repository depends on another.",
+  "deps.none.under": "No card under {key} depends on another.",
+  "deps.finished": "Every dependency here is finished.",
+
   // No repositories yet
   "repos.empty.title": "No repositories yet",
   "repos.empty.github":
@@ -362,6 +375,7 @@ export default {
   "card.notFound": "Card not found",
   "card.notFound.text": "There is no card {key} on this server.",
   "card.backToBoard": "Back to the board",
+  "card.backToDeps": "Back to the dependencies",
   "card.closeView": "Close view",
   "card.crumbs": "Parent cards",
   "card.derived": "derived from children",

@@ -201,6 +201,7 @@ export default {
   "nav.overview": "總覽",
   "workspace.label": "工作區",
   "nav.board": "看板",
+  "nav.deps": "相依",
   "nav.needsRepo": "{label}：請先新增儲存庫",
   "nav.settings": "儲存庫設定",
   "nav.actions": "動作",
@@ -335,6 +336,18 @@ export default {
   "board.notify.on": "停止在這個分頁隱藏時通知我",
   "board.notify.denied": "瀏覽器已封鎖這個網站的通知",
 
+  // Dependency flow
+  "deps.loading": "正在載入相依…",
+  "deps.outside": "範圍外",
+  "deps.hidden.one": "有 {n} 張相關卡片未顯示",
+  "deps.hidden.other": "有 {n} 張相關卡片未顯示",
+  "deps.done": "{key} 已完成",
+  "deps.idle": "{key} 尚未完成，但不會擋住這張卡片",
+  "deps.missing": "找不到 {key}",
+  "deps.none": "這個儲存庫沒有任何卡片相依於其他卡片。",
+  "deps.none.under": "{key} 底下沒有任何卡片相依於其他卡片。",
+  "deps.finished": "這裡的相依都已完成。",
+
   // No repositories yet
   "repos.empty.title": "還沒有儲存庫",
   "repos.empty.github":
@@ -350,6 +363,7 @@ export default {
   "card.notFound": "找不到卡片",
   "card.notFound.text": "這個伺服器上沒有卡片 {key}。",
   "card.backToBoard": "回到看板",
+  "card.backToDeps": "回到相依",
   "card.closeView": "關閉檢視",
   "card.crumbs": "上層卡片",
   "card.derived": "由子卡片推得",

@@ -1464,6 +1464,8 @@ async function modalOnScreen({
   query = "",
   status = "initial",
   first = {},
+  key = "CO-3F9A1B2C-1",
+  base = "#/board",
 } = {}) {
   const { doc, uninstall } = installDom();
   const shared = doc.createElement("dialog");
@@ -1486,13 +1488,13 @@ async function modalOnScreen({
     api,
     session: null,
     route: {
-      params: { key: "CO-3F9A1B2C-1" },
+      params: { key },
       query: new URLSearchParams(query),
     },
     go() {},
     toast: (...a) => toasts.push(a),
   };
-  show(ctx, { base: "#/board" });
+  show(ctx, { base });
   await settle();
   const dialog = doc.body.querySelector("dialog.card-modal");
   const done = () => {
@@ -1501,6 +1503,30 @@ async function modalOnScreen({
   };
   return { doc, api, dialog, shared, toasts, done };
 }
+
+test("the modal's way back names the view it was opened from", async () => {
+  const flow = "#/w/acme/deps?repo=3F9A1B2C";
+  for (const [base, crumb, back] of [
+    ["#/board?repo=3F9A1B2C", "Board", "Back to the board"],
+    [flow, "Dependencies", "Back to the dependencies"],
+  ]) {
+    const m = await modalOnScreen({ base });
+    try {
+      const first = m.dialog.querySelector(".breadcrumb a");
+      assert.equal(first.textContent, crumb);
+      assert.equal(first.getAttribute("href"), base);
+    } finally {
+      m.done();
+    }
+    const lost = await modalOnScreen({ base, key: "CO-3F9A1B2C-99" });
+    try {
+      const button = lost.dialog.querySelector(".modal-missing button");
+      assert.equal(button.getAttribute("aria-label"), back);
+    } finally {
+      lost.done();
+    }
+  }
+});
 
 test("a failed refetch keeps the open card on screen and toasts why", () =>
   modalOnScreen().then(async (m) => {

@@ -58,6 +58,7 @@ import {
 } from "./create.js";
 import { formatDate, getLocale, t, tn } from "../lib/i18n.js";
 import { closedLabel, isClosed } from "../lib/review.js";
+import { parse } from "../lib/router.js";
 import { openConvert } from "./convert.js";
 import { reviewNotice } from "./repo-form.js";
 import { proposalOf } from "../lib/proposal.js";
@@ -367,6 +368,9 @@ function status(s, tipId) {
   return stageName(s, { tipId, className: `status-tag status-${s}` });
 }
 
+// Whether the modal lies over the dependency flow; its way back then names it.
+const overFlow = (base) => parse(base).name === "deps";
+
 function breadcrumb(card, ancestors, base) {
   return h(
     "nav",
@@ -374,7 +378,11 @@ function breadcrumb(card, ancestors, base) {
     h(
       "ol",
       {},
-      h("li", {}, h("a", { href: base }, t("nav.board"))),
+      h(
+        "li",
+        {},
+        h("a", { href: base }, t(overFlow(base) ? "nav.deps" : "nav.board")),
+      ),
       ancestors.map((a) =>
         h(
           "li",
@@ -907,7 +915,7 @@ export function onBackdrop(rect, x, y) {
   return x < rect.left || x > rect.right || y < rect.top || y > rect.bottom;
 }
 
-function notFound(key, close) {
+function notFound(key, base, close) {
   return h(
     "div",
     { class: "modal-missing" },
@@ -926,7 +934,7 @@ function notFound(key, close) {
       {},
       iconAction("button", {
         name: "board",
-        label: t("card.backToBoard"),
+        label: t(overFlow(base) ? "card.backToDeps" : "card.backToBoard"),
         onClick: close,
       }),
     ),
@@ -1516,7 +1524,7 @@ async function draw(m) {
     m.edit = null;
     m.shown = null;
     clear(m.crumbs);
-    m.body.replaceChildren(notFound(key, () => m.dialog.close()));
+    m.body.replaceChildren(notFound(key, m.base, () => m.dialog.close()));
     clear(m.foot);
   }
   [m.body.scrollTop, m.dialog.scrollTop] = scroll;

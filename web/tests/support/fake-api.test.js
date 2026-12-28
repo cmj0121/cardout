@@ -135,6 +135,25 @@ test("the fake API derives waitingOn from the dependencies that are not done", a
   assert.deepEqual(await waiting(9), [key(7)]);
 });
 
+test("the fake API derives closedDeps from the dependencies closed before they were done", async () => {
+  const api = related();
+  const card7 = async () =>
+    (await api.listCards({ repo: repo.hash })).find((c) => c.id === 7);
+  assert.deepEqual((await card7()).closedDeps, []);
+  await api.close(key(3), "not needed");
+  assert.deepEqual((await card7()).closedDeps, [key(3)]);
+  assert.deepEqual((await card7()).waitingOn, [key(3)], "it still waits on it");
+
+  const landed = related();
+  landed.remote.land(key(3));
+  await landed.closeMerged(repo.hash);
+  const after = (await landed.listCards({ repo: repo.hash })).find(
+    (c) => c.id === 7,
+  );
+  assert.deepEqual(after.closedDeps, [], "closed after it merged is done");
+  assert.deepEqual(after.waitingOn, []);
+});
+
 test("the fake API's remote writes tell no subscriber until the stream does", async () => {
   const api = related();
   const told = [];
