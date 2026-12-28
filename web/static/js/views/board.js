@@ -95,6 +95,12 @@ export function pickRepo(query, repos) {
   return (repos.find((r) => r.hash === want) ?? repos[0]).hash;
 }
 
+// Whether the query leaves a view on `repo`, the one it shows. A repo= missing
+// from `repos` does not: it may have been added since that list was read.
+export function keepsRepo(query, repos, repo) {
+  return (query.get("repo") || repos[0].hash) === repo;
+}
+
 // Comma list from the query, kept to `allowed` and in its order; [] means all.
 function listParam(query, name, allowed) {
   const want = (query.get(name) ?? "").split(",");
@@ -2061,9 +2067,9 @@ export function render(root, ctx) {
   // A filter-only change → true when handled in place; false asks app.js to
   // remount.
   function update(next) {
-    if (!shown) return false;
+    if (!shown || !keepsRepo(next.query, shown.repos, shown.f.repo))
+      return false;
     const f = parseBoardQuery(next.query, shown.repos);
-    if (f.repo !== shown.f.repo) return false;
     route = next;
     front = frontColumn(next.query);
     if (front) column = front;

@@ -152,3 +152,24 @@ test("the flow takes a new parent in place and remounts for another repository",
   assert.deepEqual(keys(), ["CO-BBBBBBBB-2", "CO-BBBBBBBB-3"]);
   assert.equal(outside(), 0);
 });
+
+test("a repo= that names no repository remounts once a navigation, not in a loop", async () => {
+  board.answer = false;
+  await navigate("#/board?repo=AAAAAAAA");
+  const renders = board.renders.length;
+  await navigate("#/board?repo=DEADBEEF");
+  await settleAll();
+  assert.equal(board.renders.length, renders + 1);
+  await navigate("#/board?repo=DEADBEEF");
+  assert.equal(board.renders.length, renders + 1, "the same hash is kept");
+
+  await navigate("#/deps?repo=AAAAAAAA");
+  const before = view();
+  await navigate("#/deps?repo=DEADBEEF");
+  const after = view();
+  assert.ok(after !== before);
+  await settleAll();
+  assert.ok(view() === after);
+  assert.equal(location.hash, "#/deps?repo=DEADBEEF");
+  assert.equal(after.querySelectorAll(".flow-node").length, 2);
+});

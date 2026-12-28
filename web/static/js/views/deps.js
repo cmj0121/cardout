@@ -29,6 +29,7 @@ import {
   depsHash,
   familyOf,
   filterChoices,
+  keepsRepo,
   loadOrShow,
   nestedUnder,
   parseBoardQuery,
@@ -419,12 +420,7 @@ export function render(root, { api, route: first, go, toast }) {
   // A filter-only change → true when handled in place; false asks app.js to
   // remount.
   function update(next) {
-    if (!shown) return false;
-    // A repository added since the list was read is not the first of the list.
-    const want = next.query.get("repo");
-    if (want && !shown.repos.some((r) => r.hash === want)) return false;
-    if (parseBoardQuery(next.query, shown.repos).repo !== shown.repo)
-      return false;
+    if (!shown || !keepsRepo(next.query, shown.repos, shown.repo)) return false;
     route = next;
     place();
     return true;

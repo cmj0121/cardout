@@ -3677,6 +3677,45 @@ test("update before the first draw, or for another repo, asks for a remount", as
   }
 });
 
+test("update for a repository not in the list read asks for a remount", async () => {
+  const b = await liveBoard();
+  try {
+    assert.equal(b.update("repo=A7C04E91"), false);
+    assert.equal(b.update("repo=A7C04E91&type=story"), false);
+    assert.equal(b.update(""), true, "no repo= is the first one, on screen");
+    assert.equal(b.update("repo=3F9A1B2C"), true);
+  } finally {
+    b.done();
+  }
+});
+
+test("a repo= that names no repository draws the first one and leaves the URL", async () => {
+  const { doc, uninstall } = installDom();
+  const api = createFakeApi({
+    repos: [{ hash: "3F9A1B2C", name: "cmj/cardout" }],
+    cards: [],
+  });
+  const root = doc.createElement("div");
+  doc.body.append(root);
+  const went = [];
+  const stop = render(root, {
+    api,
+    session: null,
+    route: { query: q("repo=DEADBEEF") },
+    go: (hash) => went.push(hash),
+    toast() {},
+  });
+  try {
+    await settle();
+    assert.ok(root.querySelector(".board"));
+    assert.deepEqual(went, [], "no navigation, so no further remount");
+    assert.equal(stop.update({ query: q("repo=3F9A1B2C&type=bug") }), true);
+  } finally {
+    stop();
+    uninstall();
+  }
+});
+
 test("an open filter menu and its focus survive a filter update and a live redraw", async () => {
   const b = await liveBoard();
   try {
