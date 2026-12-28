@@ -347,6 +347,11 @@ export default {
   "deps.none": "這個儲存庫沒有任何卡片相依於其他卡片。",
   "deps.none.under": "{key} 底下沒有任何卡片相依於其他卡片。",
   "deps.finished": "這裡的相依都已完成。",
+  "deps.parent": "Epic 或 Story",
+  "deps.parent.all": "全部卡片",
+  "deps.showFinished": "顯示已完成的卡片（{n}）",
+  "deps.loose.one": "{n} 張沒有相依的卡片",
+  "deps.loose.other": "{n} 張沒有相依的卡片",
 
   // No repositories yet
   "repos.empty.title": "還沒有儲存庫",

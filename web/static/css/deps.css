@@ -17,6 +17,68 @@ body:has(.flow-page) #app,
   min-height: min(22rem, 70vh);
 }
 
+/* The epic or story looked under: a funnel, solid while one is picked, and
+   its picker. */
+.flow-parent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  color: var(--muted);
+}
+
+.flow-parent > .icon {
+  flex: none;
+  width: var(--icon-size);
+  height: var(--icon-size);
+}
+
+.flow-parent > select {
+  min-width: 0;
+  max-width: 18rem;
+  text-overflow: ellipsis;
+}
+
+/* On a narrow screen the picker gives way, so the bar stays one row. */
+@media (max-width: 40rem) {
+  .flow-parent {
+    flex: 1 1 8rem;
+  }
+
+  .flow-parent > select {
+    flex: 1 1 0;
+  }
+}
+
+/* The picker's tip shows for its keyboard focus too. */
+.flow-parent:has(:focus-visible) > .tip {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+/* The finished cards' toggle: its count beside its icon, and a raised stamp
+   while pressed, as a type chip is. */
+.flow-finished {
+  grid-auto-flow: column;
+  gap: var(--space-3);
+  width: auto;
+  padding: 0 var(--space-4);
+  border: 1px solid transparent;
+}
+
+.flow-finished[aria-pressed="true"] {
+  border-color: var(--edge);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--press-shadow);
+}
+
+/* The open fold takes its share: the floor rises, so the flow keeps its own. */
+.flow-page:has(> .flow-loose[open]) {
+  min-height: min(34rem, 110vh);
+}
+
 /* The padding leaves room for a tile's shadow and focus ring, and a card
    focused from the keyboard is never flush with the edge. */
 .flow-scroll {
@@ -88,7 +150,28 @@ body:has(.flow-page) #app,
   stroke-linecap: round;
 }
 
-.flow-nodes {
+/* The chain of the card under the pointer or focus: its arrows at full
+   strength, everything off it faded for as long as the card is pointed at,
+   but never the card with the keyboard's focus. */
+.flow-arrow {
+  transition: opacity 120ms ease;
+}
+
+.flow-lit .flow-arrow.on-chain {
+  opacity: 1;
+}
+
+.flow-lit .on-chain .flow-line {
+  stroke-width: 2.5px;
+}
+
+.flow-lit .flow-arrow:not(.on-chain),
+.flow-lit .flow-node:not(.on-chain, :has(.card-subject:focus-visible)) {
+  opacity: 0.35;
+}
+
+.flow-nodes,
+.flow-loose-nodes {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -107,7 +190,9 @@ body:has(.flow-page) #app,
   border-radius: var(--radius-card);
   background: var(--card);
   box-shadow: var(--tile-shadow);
-  transition: box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition:
+    box-shadow 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 120ms ease;
 }
 
 /* The status notch of a board tile. */
@@ -217,6 +302,66 @@ body:has(.flow-page) #app,
 .flow-node:has(.tip-host:hover, .tip-host.tip-open) > .tile-tip {
   opacity: 0;
   visibility: hidden;
+}
+
+/* The cards no arrow reaches, folded under the map; a long list scrolls in
+   its own box, so the map stays in view. */
+.flow-loose {
+  flex: none;
+  padding: var(--space-4) var(--gutter) var(--space-6);
+}
+
+.flow-loose > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-left: calc(-1 * var(--space-2));
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  font-size: var(--text-3);
+  list-style: none;
+  cursor: pointer;
+}
+
+.flow-loose > summary::-webkit-details-marker {
+  display: none;
+}
+
+.flow-loose > summary:hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.flow-loose > summary:focus-visible {
+  outline: 2px solid var(--card-back);
+  outline-offset: 2px;
+}
+
+.flow-loose > summary .icon {
+  transition: rotate 160ms ease;
+}
+
+.flow-loose[open] > summary .icon {
+  rotate: 90deg;
+}
+
+/* Its padding keeps a tile's shadow and focus ring from being cut; the margin
+   gives that back, so the tiles line up with the summary. */
+.flow-loose-nodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+  max-height: 35vh;
+  margin-inline: calc(-1 * var(--space-4));
+  padding: var(--space-4) var(--space-4) var(--space-6);
+  overflow: auto;
+}
+
+.flow-loose .flow-node {
+  position: relative;
+  top: auto;
+  left: auto;
 }
 
 .flow-empty {

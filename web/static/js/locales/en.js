@@ -359,6 +359,11 @@ export default {
   "deps.none": "No card in this repository depends on another.",
   "deps.none.under": "No card under {key} depends on another.",
   "deps.finished": "Every dependency here is finished.",
+  "deps.parent": "Epic or story",
+  "deps.parent.all": "All cards",
+  "deps.showFinished": "Show finished ({n})",
+  "deps.loose.one": "{n} card with no dependencies",
+  "deps.loose.other": "{n} cards with no dependencies",
 
   // No repositories yet
   "repos.empty.title": "No repositories yet",

@@ -1,12 +1,15 @@
 // Tests for views/deps.js: the flow's nodes and arrows, what it says when
-// there is nothing to draw, and how a live change and the card modal leave its
-// scroll and focus, on the fake DOM and API.
+// there is nothing to draw, the marked chain, the folds and the parent filter,
+// and how a live change and the card modal leave its scroll and focus, on the
+// fake DOM and API.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { createFakeApi } from "../support/fake-api.js";
 import { installDom } from "../support/fake-dom.js";
 import { settle, tipOf } from "../support/helpers.js";
+import { readCss } from "../support/sources.js";
+import { parse } from "../../static/js/lib/router.js";
 import { flowNode, render } from "../../static/js/views/deps.js";
 import { show } from "../../static/js/views/card.js";
 
@@ -42,7 +45,11 @@ async function flow(cards, { query = `repo=${REPO}`, workspace, repos } = {}) {
     api,
     session: null,
     route: { query: new URLSearchParams(query) },
-    go: (hash) => went.push(hash),
+    // As app.js does: a new filter goes to the flow on screen.
+    go: (hash) => {
+      went.push(hash);
+      stop.update(parse(hash));
+    },
     toast: (...a) => toasts.push(a),
   };
   const stop = render(root, ctx);
@@ -58,7 +65,32 @@ async function flow(cards, { query = `repo=${REPO}`, workspace, repos } = {}) {
     stop,
     node: (id) => root.querySelector(`[data-key="${k(id)}"]`),
     nodes: () =>
-      [...root.querySelectorAll(".flow-node")].map((el) => el.dataset.key),
+      [...root.querySelectorAll(".flow-map .flow-node")].map(
+        (el) => el.dataset.key,
+      ),
+    // The marked chain: its cards by number, and its arrows as "from>to";
+    // null when no chain is marked and nothing is dimmed.
+    chain: () => {
+      if (!root.querySelector(".flow-lit")) return null;
+      const id = (key) => key.split("-").at(-1);
+      const on = (el) => el.classList.contains("on-chain");
+      return [
+        ...[...root.querySelectorAll(".flow-node")]
+          .filter(on)
+          .map((el) => id(el.dataset.key)),
+        ...[...root.querySelectorAll("[data-from]")]
+          .filter(on)
+          .map((el) => `${id(el.dataset.from)}>${id(el.dataset.to)}`),
+      ].sort();
+    },
+    picker: () => root.querySelector("select"),
+    pick(key) {
+      const el = root.querySelector("select");
+      el.value = key;
+      el.dispatchEvent({ type: "change" });
+    },
+    toggle: () => root.querySelector(".flow-finished"),
+    fold: () => root.querySelector(".flow-loose"),
     // Each arrow as "from>to state", by number and in no set order.
     arrows: () =>
       [...root.querySelectorAll("[data-from]")]
@@ -492,6 +524,461 @@ test("closing a card opened from the flow returns focus to its node", async () =
     f.doc.querySelector("dialog.card-modal").close();
     assert.deepEqual(f.went, [base]);
     assert.ok(f.doc.activeElement === f.node(3).querySelector(".card-subject"));
+  } finally {
+    f.done();
+  }
+});
+
+// Two chains: 1 ← 2 ← 3 and 2 ← 4, with 1 ← 3 passing 2 by; and 5 ← 6.
+const TWO = () => [
+  card(1),
+  card(2, { dependsOn: [1] }),
+  card(3, { dependsOn: [2, 1] }),
+  card(4, { dependsOn: [2] }),
+  card(5),
+  card(6, { dependsOn: [5] }),
+];
+
+// The card under the pointer changes; with no move() it did so by itself, as
+// when a redraw or a scroll puts another card there.
+const over = (el) => el.dispatchEvent({ type: "pointerover" });
+let steps = 0;
+// Moves the pointer onto a node, or `still` reports the place it was at.
+const move = (f, target, { still = false } = {}) => {
+  over(target);
+  const e = { target, clientX: still ? steps : ++steps, clientY: 0 };
+  for (const fn of f.doc.listeners.pointermove) fn(e);
+};
+// Focuses a node's link as the keyboard does (shown), or the mouse.
+const focusLink = (el, shown = true) => {
+  const link = el.querySelector(".card-subject");
+  link.matches = (s) => s === ":focus-visible" && shown;
+  link.focus();
+  link.dispatchEvent({ type: "focusin" });
+  return link;
+};
+
+test("pointing at a card marks its whole chain, and leaving it marks none", async () => {
+  const f = await flow(TWO());
+  try {
+    assert.equal(f.chain(), null);
+    over(f.node(2).querySelector(".tile-key"));
+    assert.deepEqual(
+      f.chain(),
+      ["1", "1>2", "2", "2>3", "2>4", "3", "4"],
+      "not 1>3, which passes card 2 by",
+    );
+    over(f.node(3));
+    assert.deepEqual(f.chain(), ["1", "1>2", "1>3", "2", "2>3", "3"]);
+    over(f.root.querySelector(".flow-map"));
+    assert.equal(f.chain(), null, "between the cards");
+    over(f.node(5));
+    f.root.dispatchEvent({ type: "pointerleave" });
+    assert.equal(f.chain(), null, "off the view");
+  } finally {
+    f.done();
+  }
+});
+
+test("keyboard focus marks the chain, a mouse click's focus does not", async () => {
+  const f = await flow(TWO());
+  try {
+    const link = focusLink(f.node(6));
+    assert.deepEqual(f.chain(), ["5", "5>6", "6"]);
+    move(f, f.node(4));
+    assert.deepEqual(
+      f.chain(),
+      ["1", "1>2", "2", "2>4", "4"],
+      "the pointer moved last",
+    );
+    f.root.dispatchEvent({ type: "pointerleave" });
+    assert.deepEqual(f.chain(), ["5", "5>6", "6"]);
+    link.dispatchEvent({ type: "focusout" });
+    assert.equal(f.chain(), null);
+    focusLink(f.node(6), false);
+    assert.equal(f.chain(), null);
+  } finally {
+    f.done();
+  }
+});
+
+test("a live redraw marks the chain again from the new arrows", async () => {
+  for (const hold of [over, focusLink]) {
+    const f = await flow(TWO());
+    try {
+      hold(f.node(6));
+      const list = f.api.listCards;
+      f.api.listCards = async () => [card(5, { dependsOn: [4] })];
+      await f.live([k(5)]);
+      assert.deepEqual(f.chain(), [
+        "1",
+        "1>2",
+        "2",
+        "2>4",
+        "4",
+        "4>5",
+        "5",
+        "5>6",
+        "6",
+      ]);
+      // The card gone, nothing is dimmed for it.
+      f.api.listCards = async () => [];
+      await f.live([k(6)]);
+      assert.equal(f.chain(), null);
+      f.api.listCards = list;
+      await f.live();
+      assert.ok(f.node(6), "it is back");
+      assert.equal(f.chain(), null, "and no longer pointed at");
+    } finally {
+      f.done();
+    }
+  }
+});
+
+test("the finished toggle shows its count and keeps its choice and focus", async () => {
+  const f = await flow([
+    card(1, { status: "merged" }),
+    card(2, { status: "merged", dependsOn: [1] }),
+    card(3, { dependsOn: [2], parent: k(7) }),
+    card(7, { type: "epic" }),
+  ]);
+  try {
+    const toggle = f.toggle();
+    assert.equal(toggle.tag, "button");
+    assert.equal(toggle.getAttribute("aria-label"), "Show finished (1)");
+    assert.equal(tipOf(toggle), "Show finished (1)");
+    assert.equal(toggle.querySelector(".count").textContent, "1");
+    assert.equal(toggle.getAttribute("aria-pressed"), "false");
+    toggle.focus();
+    toggle.click();
+    assert.deepEqual(f.nodes(), [1, 2, 3].map(k));
+    await f.live([k(3)]);
+    assert.ok(f.toggle() === toggle, "the bar stays");
+    assert.ok(f.doc.activeElement === toggle);
+    assert.equal(toggle.getAttribute("aria-pressed"), "true");
+    assert.equal(toggle.getAttribute("aria-label"), "Show finished (1)");
+    f.pick(k(7));
+    assert.equal(toggle.getAttribute("aria-pressed"), "true");
+    assert.deepEqual(f.nodes(), [2, 3].map(k));
+    f.pick("");
+    toggle.click();
+    assert.deepEqual(f.nodes(), [2, 3].map(k));
+  } finally {
+    f.done();
+  }
+});
+
+test("with no finished card left out the toggle is off", async () => {
+  const f = await flow(TWO());
+  try {
+    assert.equal(f.toggle().getAttribute("aria-disabled"), "true");
+    f.toggle().click();
+    assert.equal(f.toggle().getAttribute("aria-pressed"), "false");
+  } finally {
+    f.done();
+  }
+});
+
+test("cards with no dependencies sit in a fold that stays as it was left", async () => {
+  const f = await flow(
+    [...TWO(), card(7), card(8, { parent: k(9) })].concat(
+      card(9, { type: "epic" }),
+    ),
+  );
+  try {
+    const fold = f.fold();
+    const summary = fold.querySelector("summary");
+    assert.equal(summary.textContent, "2 cards with no dependencies");
+    assert.equal(fold.getAttribute("open"), null, "folded at first");
+    const loose = [...fold.querySelectorAll(".flow-node")];
+    assert.deepEqual(
+      loose.map((el) => el.dataset.key),
+      [7, 8].map(k),
+    );
+    assert.equal(loose[0].style["--x"], undefined);
+    over(loose[0]);
+    assert.equal(f.chain(), null, "it has no chain");
+    fold.open = true;
+    fold.querySelector(".flow-loose-nodes").scrollTop = 30;
+    summary.focus();
+    await f.live([k(7)]);
+    assert.ok(f.fold() !== fold, "it was redrawn");
+    assert.equal(f.fold().getAttribute("open"), "");
+    assert.equal(f.fold().querySelector(".flow-loose-nodes").scrollTop, 30);
+    assert.ok(f.doc.activeElement === f.fold().querySelector("summary"));
+    f.fold().open = true;
+    f.pick(k(9));
+    assert.equal(
+      f.fold().querySelector("summary").textContent,
+      "1 card with no dependencies",
+    );
+    assert.equal(f.fold().getAttribute("open"), "");
+  } finally {
+    f.done();
+  }
+});
+
+test("picking an epic or story narrows the flow in place", async () => {
+  const f = await flow(
+    [
+      ...TWO().map((c) => (c.id === 2 ? { ...c, parent: k(8) } : c)),
+      card(7, { type: "epic" }),
+      card(8, { type: "story", parent: k(7) }),
+      card(9, { type: "epic", status: "closed" }),
+    ],
+    { query: `repo=${REPO}&type=bug`, workspace: "acme" },
+  );
+  try {
+    const picker = f.picker();
+    assert.deepEqual(
+      [...picker.querySelectorAll("option")].map((o) => o.textContent),
+      ["All cards", "CO-7 · card 7", "CO-8 · card 8"],
+    );
+    f.root.querySelector(".flow-scroll").scrollLeft = 90;
+    picker.focus();
+    f.since();
+    f.pick(k(7));
+    assert.deepEqual(f.went, [
+      `#/w/acme/deps?repo=${REPO}&type=bug&parent=${k(7)}`,
+    ]);
+    assert.deepEqual(f.since(), [], "drawn from the cards held");
+    assert.deepEqual(f.nodes(), [1, 2, 3, 4].map(k));
+    const outside = [1, 2, 3, 4].filter((id) =>
+      f.node(id).classList.contains("flow-outside"),
+    );
+    assert.deepEqual(outside, [1, 3, 4]);
+    assert.equal(f.root.querySelector(".flow-scroll").scrollLeft, 90);
+    const options = [...picker.children];
+    await f.live([k(2)]);
+    assert.ok(f.picker() === picker && f.doc.activeElement === picker);
+    assert.equal(picker.value, k(7));
+    assert.ok(
+      options.every((o, i) => o === picker.children[i]),
+      "an open list is left alone",
+    );
+    f.pick("");
+    assert.equal(f.went.at(-1), `#/w/acme/deps?repo=${REPO}&type=bug`);
+    assert.equal(f.nodes().length, 6);
+  } finally {
+    f.done();
+  }
+});
+
+test("a closed epic in the URL still shows as picked", async () => {
+  const f = await flow(
+    [...TWO(), card(9, { type: "epic", status: "closed" })],
+    { query: `repo=${REPO}&parent=${k(9)}` },
+  );
+  try {
+    assert.equal(f.picker().value, k(9));
+    assert.equal(f.picker().children.at(-1).textContent, "CO-9");
+  } finally {
+    f.done();
+  }
+});
+
+test("another repository asks for a remount, and its flow ignores the old parent", async () => {
+  const OTHER = "A7C04E91";
+  const repos = [
+    { hash: REPO, name: "cmj/cardout" },
+    { hash: OTHER, name: "cmj/other" },
+  ];
+  const f = await flow([...TWO(), card(7, { type: "epic" })], { repos });
+  try {
+    const { update } = f.stop;
+    assert.equal(update(parse(`#/deps?repo=${OTHER}&parent=${k(7)}`)), false);
+    assert.equal(update(parse(`#/deps?repo=${REPO}&parent=${k(7)}`)), true);
+  } finally {
+    f.done();
+  }
+  const g = await flow(TWO(), {
+    repos,
+    query: `repo=${REPO}&parent=CO-${OTHER}-7`,
+  });
+  try {
+    assert.equal(g.picker().value, "");
+    assert.equal(g.nodes().length, 6);
+  } finally {
+    g.done();
+  }
+});
+
+test("before the first draw a new filter asks for a remount", async () => {
+  const { doc, uninstall } = installDom();
+  try {
+    const api = createFakeApi({
+      repos: [{ hash: REPO, name: "cmj/cardout" }],
+      cards: [],
+    });
+    const stop = render(doc.createElement("div"), {
+      api,
+      route: parse(`#/deps?repo=${REPO}`),
+      go() {},
+      toast() {},
+    });
+    assert.equal(stop.update(parse(`#/deps?repo=${REPO}`)), false);
+    stop();
+    await settle();
+  } finally {
+    uninstall();
+  }
+});
+
+test("an empty scope offers Clear filter, which hands focus to the picker", async () => {
+  const f = await flow([...TWO(), card(7, { type: "epic" })], {
+    query: `repo=${REPO}&parent=${k(7)}`,
+  });
+  const action = () => f.root.querySelector(".flow-empty button");
+  try {
+    assert.equal(action().getAttribute("aria-label"), "Clear filter");
+    action().focus();
+    await f.live([k(2)]);
+    assert.ok(f.doc.activeElement === action(), "a live redraw keeps it");
+    action().click();
+    assert.deepEqual(f.went, [`#/deps?repo=${REPO}`]);
+    assert.equal(f.nodes().length, 6);
+    assert.ok(f.doc.activeElement === f.picker());
+  } finally {
+    f.done();
+  }
+});
+
+test("all finished offers Show finished, for a repository and a scope", async () => {
+  const cards = [
+    card(1, { status: "merged", parent: k(7) }),
+    card(2, { status: "closed", dependsOn: [1], parent: k(7) }),
+    card(7, { type: "epic" }),
+  ];
+  for (const parent of ["", k(7)]) {
+    const f = await flow(cards, { query: `repo=${REPO}&parent=${parent}` });
+    try {
+      const action = f.root.querySelector(".flow-empty button");
+      assert.equal(action.getAttribute("aria-label"), "Show finished (2)");
+      action.click();
+      assert.deepEqual(f.nodes(), [1, 2].map(k));
+      assert.equal(f.toggle().getAttribute("aria-pressed"), "true");
+      assert.ok(f.doc.activeElement === f.toggle());
+      f.toggle().click();
+      assert.ok(f.root.querySelector(".flow-empty"));
+    } finally {
+      f.done();
+    }
+  }
+  const f = await flow([card(1)]);
+  try {
+    assert.equal(f.root.querySelector(".flow-empty button"), null);
+  } finally {
+    f.done();
+  }
+});
+
+test("the latest input marks the chain, over a pointer that rests on a card", async () => {
+  const f = await flow(TWO());
+  const five = ["5", "5>6", "6"];
+  try {
+    move(f, f.node(4));
+    focusLink(f.node(6));
+    assert.deepEqual(f.chain(), five, "focus came last");
+    await f.live([k(4)]);
+    over(f.node(4));
+    move(f, f.node(4), { still: true });
+    assert.deepEqual(f.chain(), five, "a redraw under a still pointer");
+    over(f.node(1));
+    assert.deepEqual(f.chain(), five, "a scroll under a still pointer");
+    move(f, f.root.querySelector(".flow-map"));
+    over(f.node(1));
+    assert.deepEqual(f.chain(), five, "a move between the cards");
+    move(f, f.node(4));
+    assert.deepEqual(f.chain(), ["1", "1>2", "2", "2>4", "4"]);
+    await f.live([k(4)]);
+    assert.deepEqual(
+      f.chain(),
+      ["1", "1>2", "2", "2>4", "4"],
+      "focus put back by a redraw is no input",
+    );
+  } finally {
+    f.done();
+  }
+  assert.deepEqual(f.doc.listeners.pointermove, [], "the listener goes too");
+});
+
+test("the card with the keyboard's focus is never dimmed", () => {
+  const dimmed = readCss().match(/\.flow-node:not\((.*)\) \{\s*opacity/)[1];
+  assert.equal(dimmed, ".on-chain, :has(.card-subject:focus-visible)");
+});
+
+test("a live change that takes the focused element away leaves focus in the view", async () => {
+  // `cards` with focus on `on`, once a live change made them `next`.
+  const after = async (cards, on, next, query) => {
+    const f = await flow(cards, query && { query });
+    on(f).focus();
+    f.api.listCards = async () => next;
+    await f.live();
+    return f;
+  };
+  const link = (id) => (f) => f.node(id).querySelector(".card-subject");
+  const cards = TWO();
+  const summary = (f) => f.fold().querySelector("summary");
+  const noLink = cards.map((c) => (c.id === 6 ? card(6) : c));
+
+  let f = await after(cards, link(6), cards.slice(0, 5));
+  assert.ok(f.doc.activeElement === f.picker(), "the card is gone");
+  f.done();
+
+  f = await after(cards, link(6), noLink);
+  assert.ok(f.doc.activeElement === summary(f), "the card is in the fold");
+  f.done();
+
+  f = await flow([...cards, card(7)]);
+  f.fold().open = true;
+  link(6)(f).focus();
+  f.api.listCards = async () => noLink;
+  await f.live();
+  assert.ok(f.doc.activeElement === link(6)(f), "in the open fold");
+  f.done();
+
+  f = await after([...cards, card(7)], summary, cards);
+  assert.ok(f.doc.activeElement === f.picker(), "the fold is gone");
+  f.done();
+
+  const done = [
+    card(1, { status: "merged" }),
+    card(2, { status: "merged", dependsOn: [1] }),
+  ];
+  f = await after(
+    done,
+    (f) => f.root.querySelector(".flow-empty button"),
+    cards,
+  );
+  assert.ok(f.doc.activeElement === f.picker(), "the message is gone");
+  f.done();
+
+  f = await after(cards, (f) => f.doc.body, noLink);
+  assert.ok(f.doc.activeElement === f.doc.body, "focus elsewhere stays there");
+  f.done();
+});
+
+test("a live redraw gives a focused scroll box its focus back", async () => {
+  const f = await flow([...TWO(), card(7)]);
+  try {
+    for (const box of [".flow-scroll", ".flow-loose-nodes"]) {
+      const was = f.root.querySelector(box);
+      was.focus();
+      await f.live([k(4)]);
+      const now = f.root.querySelector(box);
+      assert.ok(now !== was, "it was redrawn");
+      assert.ok(f.doc.activeElement === now, box);
+    }
+  } finally {
+    f.done();
+  }
+});
+
+test("a repository added since the list was read asks for a remount", async () => {
+  const f = await flow(TWO());
+  try {
+    assert.equal(f.stop.update(parse("#/deps?repo=A7C04E91")), false);
+    assert.equal(f.stop.update(parse("#/deps")), true);
   } finally {
     f.done();
   }
