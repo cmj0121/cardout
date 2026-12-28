@@ -304,14 +304,18 @@ func (s *SQL) insertImportedCard(ctx context.Context, tx *sql.Tx, hash string, c
 	if err != nil {
 		return err
 	}
+	steps, err := stepsJSON(c.Steps)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, s.q(`
 		INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank,
 			pick_at, pick_agent, lease_at, branch, pr, created_at, updated_at, passed_at,
-			verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, stacked_on, depends_on, block_cause, routine, round)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, stacked_on, depends_on, block_cause, routine, round, steps)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		c.Key, hash, c.ID, c.Type, c.Status, c.Subject, c.Summary, string(ac), c.Parent, c.Rank,
 		pickAt, pickAgent, leaseAt, c.Branch, c.PR, c.CreatedAt, c.UpdatedAt, c.PassedAt,
-		c.VerifyFailures, c.ReviewRounds, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model, issueNumber, issueURL, c.StackedOn, deps, c.BlockCause, c.Routine, c.Round); err != nil {
+		c.VerifyFailures, c.ReviewRounds, c.MergeChecks, c.MergeDueAt, c.VerifyBase, c.Agent, c.Model, issueNumber, issueURL, c.StackedOn, deps, c.BlockCause, c.Routine, c.Round, steps); err != nil {
 		return err
 	}
 	for _, e := range c.Activity {

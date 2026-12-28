@@ -101,6 +101,7 @@ type BoardCard struct {
 	DependsOn      []string   `json:"dependsOn,omitempty"`
 	Agent          *string    `json:"agent,omitempty"`
 	Model          *string    `json:"model,omitempty"`
+	Steps          *Steps     `json:"steps,omitempty"`
 	Issue          *Issue     `json:"issue,omitempty"`
 	BlockCause     *string    `json:"blockCause"` // null unless blocked; a file without it gives a blocked card BlockUnknown
 	Activity       []Event    `json:"activity"`

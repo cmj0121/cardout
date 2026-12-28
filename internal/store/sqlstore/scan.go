@@ -17,7 +17,7 @@ import (
 const cardCols = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
 	"lease_at, passed_at, verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, " +
 	"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on, block_cause, pick_model, routine, round, " +
-	"queue_at, queue_actor_kind, queue_actor_name, block_at, block_actor_kind, block_actor_name, block_text"
+	"queue_at, queue_actor_kind, queue_actor_name, block_at, block_actor_kind, block_actor_name, block_text, steps"
 
 func (s *SQL) mustFind(ctx context.Context, q querier, key string) (core.Card, error) {
 	cards, err := s.loadCards(ctx, q, "key = ?", key)
@@ -45,10 +45,11 @@ func (s *SQL) ranked(ctx context.Context, q querier, repo string) ([]core.Card, 
 }
 
 // loadCards returns the cards matching where in rank order, each with an epic's or story's
-// derived status and without its activity (see fullCard).
+// derived status and the step it is in, and without its activity (see fullCard).
 func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...any) ([]core.Card, error) {
 	where = "(" + where + ")" + hashScope(ctx, "repo")
-	cards, err := s.scanCards(ctx, q, "SELECT "+cardCols+", (SELECT p.type FROM cards AS p WHERE p.key = cards.parent) FROM cards WHERE "+where+" ORDER BY rank, id", args...)
+	rules := s.rulesOnce(ctx, q)
+	cards, err := s.scanCards(ctx, q, rules, "SELECT "+cardCols+", (SELECT p.type FROM cards AS p WHERE p.key = cards.parent) FROM cards WHERE "+where+" ORDER BY rank, id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -72,11 +73,35 @@ func (s *SQL) loadCards(ctx context.Context, q querier, where string, args ...an
 		if cards[i].Status != "blocked" {
 			cards[i].BlockCause, cards[i].LastBlock = nil, nil
 		}
+		if core.StepOf(cards[i]) == "" {
+			continue
+		}
+		r, err := rules(cards[i].Repo)
+		if err != nil {
+			return nil, err
+		}
+		cards[i].Step = core.ResolveStep(cards[i], r)
 	}
 	return cards, nil
 }
 
-func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...any) ([]core.Card, error) {
+// rulesOnce returns s.rules reading each repository's rules at most once.
+func (s *SQL) rulesOnce(ctx context.Context, q querier) func(repo string) (core.Rules, error) {
+	read := map[string]core.Rules{}
+	return func(repo string) (core.Rules, error) {
+		r, ok := read[repo]
+		if ok {
+			return r, nil
+		}
+		r, err := s.rules(ctx, q, repo)
+		if err == nil {
+			read[repo] = r
+		}
+		return r, err
+	}
+}
+
+func (s *SQL) scanCards(ctx context.Context, q querier, rules func(repo string) (core.Rules, error), query string, args ...any) ([]core.Card, error) {
 	rows, err := q.QueryContext(ctx, s.q(query), args...)
 	if err != nil {
 		return nil, err
@@ -93,12 +118,12 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		var syncError, syncAt sql.NullString
 		var syncAttempts int
 		var deps, parentType sql.NullString
-		var queueAt, queueKind, queueName, blockAt, blockKind, blockName, blockText sql.NullString
+		var queueAt, queueKind, queueName, blockAt, blockKind, blockName, blockText, steps sql.NullString
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
 			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
 			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps, &c.BlockCause, &pickModel, &c.Routine, &c.Round,
-			&queueAt, &queueKind, &queueName, &blockAt, &blockKind, &blockName, &blockText, &parentType); err != nil {
+			&queueAt, &queueKind, &queueName, &blockAt, &blockKind, &blockName, &blockText, &steps, &parentType); err != nil {
 			return nil, err
 		}
 		if parentType.Valid {
@@ -109,6 +134,11 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 		if deps.Valid {
 			if err := json.Unmarshal([]byte(deps.String), &c.DependsOn); err != nil {
 				return nil, fmt.Errorf("card %s depends_on: %w", c.Key, err)
+			}
+		}
+		if steps.Valid {
+			if err := json.Unmarshal([]byte(steps.String), &c.Steps); err != nil {
+				return nil, fmt.Errorf("card %s steps: %w", c.Key, err)
 			}
 		}
 		if issueNumber.Valid {
@@ -144,7 +174,7 @@ func (s *SQL) scanCards(ctx context.Context, q querier, query string, args ...an
 	if err := s.waiting(ctx, q, cards); err != nil {
 		return nil, err
 	}
-	return cards, s.expire(ctx, q, cards, leases)
+	return cards, s.expire(rules, cards, leases)
 }
 
 // waiting sets the WaitingOn of each initial or queued card, its dependencies that have
@@ -206,23 +236,18 @@ func (s *SQL) waiting(ctx context.Context, q querier, cards []core.Card) error {
 
 // expire sets each pick's lease end from its repo's handle time and drops the
 // picks whose lease has run out.
-func (s *SQL) expire(ctx context.Context, q querier, cards []core.Card, leases []sql.NullString) error {
+func (s *SQL) expire(rules func(repo string) (core.Rules, error), cards []core.Card, leases []sql.NullString) error {
 	now := s.now().UTC()
-	handle := map[string]time.Duration{}
 	for i := range cards {
 		c := &cards[i]
 		if c.Pick == nil {
 			continue
 		}
-		d, ok := handle[c.Repo]
-		if !ok {
-			r, err := s.rules(ctx, q, c.Repo)
-			if err != nil {
-				return err
-			}
-			d = time.Duration(r.HandleTime) * time.Minute
-			handle[c.Repo] = d
+		r, err := rules(c.Repo)
+		if err != nil {
+			return err
 		}
+		d := time.Duration(r.HandleTime) * time.Minute
 		lease, err := time.Parse(core.TimeLayout, leases[i].String)
 		if err != nil || !now.Before(lease.Add(d)) {
 			c.Pick = nil

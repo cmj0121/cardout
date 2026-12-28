@@ -111,6 +111,7 @@ type NewCard struct {
 	AC                           []string
 	Parent                       *string
 	Agent, Model                 *string  // nil or blank = none
+	Steps                        *Steps   // its own agent, model and skills per step; nil = none
 	DependsOn                    []string // keys of the cards it waits on; a task or bug only
 	Routine                      bool     // a routine task; a task only
 	Place                        string   // "top" | "bottom"; "" -> "bottom"
@@ -131,6 +132,8 @@ type CardPatch struct {
 	Agent                  *string
 	SetModel               bool // true -> Model applies (nil or blank clears it)
 	Model                  *string
+	SetSteps               bool // true -> Steps replaces all of the card's steps (nil clears them)
+	Steps                  *Steps
 	SetStackedOn           bool // true -> StackedOn applies (nil or blank clears it)
 	StackedOn              *string
 	DependsOn              *[]string // non-nil -> replaces the dependencies (empty clears them)
