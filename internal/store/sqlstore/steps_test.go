@@ -136,6 +136,54 @@ func TestCreateTreeSteps(t *testing.T) {
 	wantSteps(t, node.Children[1].Card, nil)
 }
 
+// TestFiledStepsLogged: a card filed with steps, alone or in a tree, logs them after its created event;
+// one filed without, or with steps that set nothing, logs only created.
+func TestFiledStepsLogged(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	set := "edit Steps set to " + ownStepsText
+	want := func(key string, texts ...string) {
+		t.Helper()
+		var got []string
+		for _, e := range getCard(t, s, key).Activity {
+			got = append(got, e.Kind+" "+e.Text)
+			if e.Actor != agentA {
+				t.Errorf("%s %s by %+v, want the filer", key, e.Kind, e.Actor)
+			}
+		}
+		if !slices.Equal(got, texts) {
+			t.Errorf("%s activity = %q, want %q", key, got, texts)
+		}
+	}
+	file := func(in core.NewCard) string {
+		t.Helper()
+		in.Repo, in.Type, in.Subject = repoA, "task", "filed"
+		c, err := s.CreateCard(ctx, in, agentA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Key
+	}
+	want(file(core.NewCard{Steps: ownSteps(), DependsOn: []string{ka(3)}}), "created Created task", set, "link Depends on "+ka(3))
+	want(file(core.NewCard{Steps: &core.Steps{Plan: &core.StepSetting{}}}), "created Created task")
+
+	tree := core.NewTree{Type: "story", Subject: "s", Steps: ownSteps(),
+		Children: []core.NewTree{{Type: "task", Subject: "t", Steps: ownSteps()}, {Type: "task", Subject: "plain"}}}
+	node, err := s.CreateTree(ctx, repoA, nil, tree, agentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := s.FileTrees(ctx, repoA, nil, []core.NewTree{tree}, false, agentA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range append(nodes, node) {
+		want(n.Card.Key, "created Created story", set)
+		want(n.Children[0].Card.Key, "created Created task", set)
+		want(n.Children[1].Card.Key, "created Created task")
+	}
+}
+
 // TestCardStepsKept: neither a conversion nor the end of a routine round touches a card's steps.
 func TestCardStepsKept(t *testing.T) {
 	s := fixture(t)

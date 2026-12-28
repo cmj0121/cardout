@@ -92,7 +92,7 @@ func (s *SQL) checkNewParent(ctx context.Context, tx *sql.Tx, repo, typ string, 
 	return core.CheckPlacement(typ, &p.Type)
 }
 
-// insertRow inserts in's row at rank and its created event; the repo, fields and parent are
+// insertRow inserts in's row at rank and its created event, then one each for its steps and dependencies; the repo, fields and parent are
 // already checked.
 func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in core.NewCard, rank int64, by core.Actor) (string, error) {
 	subject := strings.TrimSpace(in.Subject)
@@ -141,6 +141,11 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in core.NewCard, rank i
 	}
 	if err := s.logEvent(ctx, tx, key, at, by, "created", text, "", ""); err != nil {
 		return "", err
+	}
+	if checked != nil {
+		if err := s.logEvent(ctx, tx, key, at, by, "edit", linkText("Steps", new(checked.Text())), "", ""); err != nil {
+			return "", err
+		}
 	}
 	if len(in.DependsOn) > 0 {
 		return key, s.logEvent(ctx, tx, key, at, by, "link", dependsText(in.DependsOn), "", "")
