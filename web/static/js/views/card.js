@@ -933,7 +933,7 @@ function notFound(key, base, close) {
       "p",
       {},
       iconAction("button", {
-        name: "board",
+        name: overFlow(base) ? "deps" : "board",
         label: t(overFlow(base) ? "card.backToDeps" : "card.backToBoard"),
         onClick: close,
       }),

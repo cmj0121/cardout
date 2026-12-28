@@ -237,6 +237,13 @@ const ICONS = {
       },
     ]),
   ],
+  // The dependency flow: a card on the left, joined to the two that wait on it.
+  deps: [
+    ["rect", { x: 1.25, y: 5.75, width: 4.5, height: 4.5, rx: 1 }],
+    ["rect", { x: 10.25, y: 1.75, width: 4.5, height: 4.5, rx: 1 }],
+    ["rect", { x: 10.25, y: 9.75, width: 4.5, height: 4.5, rx: 1 }],
+    ["path", { d: "M5.75 8H8M10.25 4H9a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1.25" }],
+  ],
   // A no-entry sign: stuck until someone clears the way.
   blocked: [
     ["circle", { cx: 8, cy: 8, r: 6.25 }],
@@ -525,6 +532,7 @@ const SOLID = {
   // The frame filled, its column rules and cards cut out.
   board: { fill: [0], cut: [1, 2, 3, 4, 5, 6] },
   overview: { fill: [0], cut: [1, 2] },
+  deps: { fill: [0, 1, 2] },
   // The bar cut wider, as on a road sign.
   blocked: {
     fill: [0],

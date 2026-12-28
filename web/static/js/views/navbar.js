@@ -3,10 +3,10 @@
 // the live badge carry on; a view switch only updates links and marks.
 import { h, iconAction, setIcon } from "../lib/dom.js";
 import {
-  NARROW,
   afterCreate,
   attentionAction,
   boardHash,
+  depsHash,
   mediaQuery,
   moreActions,
   notifyToggle,
@@ -26,13 +26,16 @@ import { closedLabel, isClosed, reviewOption } from "../lib/review.js";
 export const NAV_VIEWS = [
   ["overview", "overview", "nav.overview"],
   ["board", "board", "nav.board"],
+  ["deps", "deps", "nav.deps"],
   ["blocked", "blocked", "label.blocked"],
   ["closed", "closed", "label.closed"],
   ["settings", "gear", "nav.settings"],
 ];
 
-// On a narrow screen (a phone held upright included), the earlier actions fold
-// into More actions; the last two stay.
+// Up to this width the earlier actions fold into More actions; the last two
+// (PHONE_KEEP) stay. It is wider than the board's NARROW: every action on the row
+// would leave the repo picker no room beside a word such as "Reconnecting…".
+export const FOLD = "(max-width: 45rem)";
 export const PHONE_KEEP = 2;
 
 const NAV_LABELS = Object.fromEntries(
@@ -45,7 +48,7 @@ const NAV_ICONS = Object.fromEntries(
 
 // The views that read one repository's cards: with no repository yet they
 // are off, and the board, which adds the first one, is the way in.
-export const REPO_VIEWS = ["blocked", "closed", "settings"];
+export const REPO_VIEWS = ["deps", "blocked", "closed", "settings"];
 
 // Turns a navbar control on or off: off, it is dimmed and its tip and label say
 // why, by default that it needs a repository; it keeps its focus (so the tip
@@ -80,6 +83,7 @@ export const currentView = (route) =>
 // The hash of `view` for filter f; without a repo, the view's bare path.
 export function viewHash(view, f) {
   if (view === "overview") return OVERVIEW;
+  if (view === "deps") return depsHash(f);
   if (!f.repo)
     return view === "board"
       ? "#/board"
@@ -112,7 +116,7 @@ export function createNavbar({
   badge,
   switcher = null,
   win = globalThis.window,
-  media = mediaQuery(NARROW),
+  media = mediaQuery(FOLD),
   open = openCreate,
   onHelp = null,
 }) {

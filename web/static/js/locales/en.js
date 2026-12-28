@@ -197,6 +197,7 @@ export default {
   "keys.search": "Search cards",
   "keys.create": "New card",
   "keys.goBoard": "Go to the board",
+  "keys.goDeps": "Go to the dependencies",
   "keys.goOverview": "Go to the overview",
   "keys.goSettings": "Go to repo setup",
   "keys.goBlocked": "Go to blocked cards",

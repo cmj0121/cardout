@@ -1506,9 +1506,9 @@ async function modalOnScreen({
 
 test("the modal's way back names the view it was opened from", async () => {
   const flow = "#/w/acme/deps?repo=3F9A1B2C";
-  for (const [base, crumb, back] of [
-    ["#/board?repo=3F9A1B2C", "Board", "Back to the board"],
-    [flow, "Dependencies", "Back to the dependencies"],
+  for (const [base, crumb, back, mark] of [
+    ["#/board?repo=3F9A1B2C", "Board", "Back to the board", "board"],
+    [flow, "Dependencies", "Back to the dependencies", "deps"],
   ]) {
     const m = await modalOnScreen({ base });
     try {
@@ -1522,6 +1522,7 @@ test("the modal's way back names the view it was opened from", async () => {
     try {
       const button = lost.dialog.querySelector(".modal-missing button");
       assert.equal(button.getAttribute("aria-label"), back);
+      assert.equal(button.children[0].attrs.class, `icon icon-${mark}`);
     } finally {
       lost.done();
     }

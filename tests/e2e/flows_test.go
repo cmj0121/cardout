@@ -1,6 +1,7 @@
 //go:build e2e
 
-// The board's card actions in a browser: reorder, queue, unblock and close.
+// The board's card actions in a browser: reorder, queue, unblock and close, and the
+// dependency flow.
 
 package e2e
 
@@ -10,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"testing"
 	"time"
@@ -215,4 +217,55 @@ func TestBoardClose(t *testing.T) {
 	}
 	do(t, tab, "wait for the tile to leave the board",
 		chromedp.WaitNotPresent(chromedp.CSS(`.stack .board-card[data-key="`+c.Key+`"]`)))
+}
+
+// The dependency flow, opened from the navbar, shows a card, the one waiting on it and their
+// arrow; a card filed there with n joins it live, without leaving the flow.
+func TestDependencyFlow(t *testing.T) {
+	repo := newRepo(t, "deps")
+	first := newCard(t, repo, "Goes first")
+	var second card
+	api(t, http.MethodPost, "/repos/"+repo+"/cards", map[string]any{
+		"type": "task", "subject": "Waits on it", "ac": []string{"done"}, "dependsOn": []string{first.Key},
+	}, &second)
+	tab := newBrowser(t)
+	openBoard(t, tab, repo)
+	waitCard(t, tab, "initial", second.Key)
+
+	node := func(key string) string { return fmt.Sprintf(`.flow-map .flow-node[data-key=%q]`, key) }
+	link := `.navbar .nav-view[data-view="deps"]`
+	do(t, tab, "open the dependency flow from the navbar",
+		// The link names the repository once the navbar has loaded its own list.
+		chromedp.Click(chromedp.CSS(link+`[href*="repo=`+repo+`"]`)),
+		chromedp.WaitVisible(chromedp.CSS(link+`[aria-current="page"]`)),
+		chromedp.WaitVisible(chromedp.CSS(node(first.Key))),
+		chromedp.WaitVisible(chromedp.CSS(node(second.Key))),
+		chromedp.WaitVisible(chromedp.CSS(fmt.Sprintf(
+			`.flow-arrow.flow-waiting[data-from=%q][data-to=%q] .flow-line`, first.Key, second.Key))),
+	)
+
+	subject := "Filed from the flow"
+	do(t, tab, "open the New card dialog with n",
+		chromedp.WaitVisible(chromedp.CSS(`.navbar .nav-new:not([aria-disabled])`)),
+		chromedp.KeyEvent("n"),
+		chromedp.WaitVisible(chromedp.CSS(`#dialog .create-form [name=subject]`)),
+		chromedp.WaitReady(chromedp.CSS(`#dialog .create-form [name=repo] option[value="`+repo+`"]`)),
+	)
+	do(t, tab, "fill and file the card",
+		chromedp.SendKeys(chromedp.CSS(`#dialog .create-form [name=subject]`), subject),
+		chromedp.SendKeys(chromedp.CSS(`#dialog .create-form [name=ac]`), "it shows on the flow"),
+		chromedp.Click(chromedp.CSS(`#dialog .create-form [type=submit]`)),
+		chromedp.WaitNotVisible(chromedp.CSS(`#dialog .create-form`)),
+	)
+	var found []card
+	api(t, http.MethodGet, "/repos/"+repo+"/cards?q="+url.QueryEscape(subject), nil, &found)
+	if len(found) != 1 {
+		t.Fatalf("the card API lists %d cards with subject %q, want 1", len(found), subject)
+	}
+	do(t, tab, "wait for the card on the flow",
+		// It has no dependencies, so it lands in the fold under the map, which stays closed.
+		chromedp.WaitReady(chromedp.CSS(fmt.Sprintf(`.flow-loose .flow-node[data-key=%q] .card-subject`, found[0].Key))),
+		chromedp.WaitVisible(chromedp.CSS(link+`[aria-current="page"]`)),
+	)
+	stillLoaded(t, tab)
 }

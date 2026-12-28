@@ -188,6 +188,7 @@ export default {
   "keys.search": "搜尋卡片",
   "keys.create": "新增卡片",
   "keys.goBoard": "前往看板",
+  "keys.goDeps": "前往相依",
   "keys.goOverview": "前往總覽",
   "keys.goSettings": "前往儲存庫設定",
   "keys.goBlocked": "前往已阻擋的卡片",

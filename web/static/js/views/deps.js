@@ -249,11 +249,11 @@ function flowEmpty({ state, finished }, { parent, onClear, onFinished }) {
         ]
       : parent
         ? [
-            "tray",
+            "deps",
             t("deps.none.under", { key: shortKey(parent) }),
             action("unfilter", t("board.clearFilter"), onClear),
           ]
-        : ["tray", t("deps.none"), null];
+        : ["deps", t("deps.none"), null];
   return h(
     "div",
     { class: "flow-empty" },

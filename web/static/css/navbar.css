@@ -77,6 +77,11 @@
   box-shadow: inset 0 -2px 0 var(--card-back);
 }
 
+/* The stream's word stays on one line, so the row keeps its height. */
+.navbar .live {
+  white-space: nowrap;
+}
+
 /* The views and New card stay icons at every width, their names in their
    tips: one compact row. New card, a plain icon, keeps a little room. */
 .navbar .nav-new {
@@ -88,14 +93,11 @@
   display: none;
 }
 
-@media (max-width: 40rem) {
-  .navbar .repo-picker {
-    min-width: 6.5rem;
-  }
-
+/* The words around the actions give way before the actions fold (FOLD in
+   navbar.js), so the pickers stay wide enough to read. */
+@media (max-width: 56rem) {
   .shell-header {
     gap: var(--space-3);
-    padding: 0 var(--space-6);
   }
 
   .brand-name,
@@ -108,12 +110,27 @@
     white-space: nowrap;
   }
 
-  .navbar .live {
+  /* Live is the resting state; the others keep their word. */
+  .navbar .live-live {
     font-size: 0;
   }
 
   .navbar .menu-toggle {
     padding-inline: var(--space-2);
+  }
+}
+
+@media (max-width: 40rem) {
+  .navbar .repo-picker {
+    min-width: 6.5rem;
+  }
+
+  .shell-header {
+    padding: 0 var(--space-6);
+  }
+
+  .navbar .live {
+    font-size: 0;
   }
 }
 
