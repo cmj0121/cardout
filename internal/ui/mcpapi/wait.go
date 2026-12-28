@@ -56,8 +56,8 @@ type cardWaitIn struct {
 	Exclude        []string `json:"exclude,omitempty" jsonschema:"card keys to ignore (at most 500)"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty" jsonschema:"how long to wait, 1..120 seconds; default 60"`
 	QueuedBy       string   `json:"queued_by,omitempty" jsonschema:"human (default): only cards last queued by a person; any: also cards an agent queued"`
-	Agent          string   `json:"agent,omitempty" jsonschema:"your agent name; when set, only cards with no agent or whose agent your name starts with"`
-	Model          string   `json:"model,omitempty" jsonschema:"the model you run on; when set, only cards with no model or whose model it matches, as card_pick checks it"`
+	Agent          string   `json:"agent,omitempty" jsonschema:"your agent name; when set, only cards whose step is for any agent or for one your name starts with"`
+	Model          string   `json:"model,omitempty" jsonschema:"the model you run on; when set, only cards whose step is for any model or for one it matches, as card_pick checks it"`
 	Goals          bool     `json:"goals,omitempty" jsonschema:"true: also unpicked verifying epics and stories, whose own acceptance criteria wait for a goal verification; queued_by then looks at the tasks and bugs beneath each"`
 	Plan           bool     `json:"plan,omitempty" jsonschema:"true: also unpicked empty epics and stories, with no cards beneath them, queued or planning to be planned into tasks; queued_by looks at each one's own queue event, as for a task"`
 }
@@ -289,8 +289,9 @@ func (m *mcpTools) ready(ctx context.Context, repos []string, excluded map[strin
 		}
 		var queue []readyCard
 		for _, c := range cards {
-			if c.Pick != nil || excluded[c.Key] || agent != "" && !core.AgentMatches(c.Agent, agent) ||
-				model != "" && !core.ModelMatches(c.Model, model) {
+			forAgent, forModel := c.PickPair()
+			if c.Pick != nil || excluded[c.Key] || agent != "" && !core.AgentMatches(forAgent, agent) ||
+				model != "" && !core.ModelMatches(forModel, model) {
 				continue
 			}
 			var queued core.EventRef

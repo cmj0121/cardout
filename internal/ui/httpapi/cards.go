@@ -44,16 +44,17 @@ func (a *api) listCards(c *gin.Context) {
 
 func (a *api) createCard(c *gin.Context) {
 	var in struct {
-		Type      string   `json:"type"`
-		Subject   string   `json:"subject"`
-		Summary   string   `json:"summary"`
-		AC        []string `json:"ac"`
-		Parent    *string  `json:"parent"`
-		Agent     *string  `json:"agent"`
-		Model     *string  `json:"model"`
-		DependsOn []string `json:"dependsOn"`
-		Routine   bool     `json:"routine"`
-		Place     string   `json:"place"`
+		Type      string          `json:"type"`
+		Subject   string          `json:"subject"`
+		Summary   string          `json:"summary"`
+		AC        []string        `json:"ac"`
+		Parent    *string         `json:"parent"`
+		Agent     *string         `json:"agent"`
+		Model     *string         `json:"model"`
+		Steps     *mcpapi.StepsIn `json:"steps"`
+		DependsOn []string        `json:"dependsOn"`
+		Routine   bool            `json:"routine"`
+		Place     string          `json:"place"`
 	}
 	if err := reqctx.Bind(c, &in); err != nil {
 		a.fail(c, err)
@@ -68,6 +69,7 @@ func (a *api) createCard(c *gin.Context) {
 		Parent:    in.Parent,
 		Agent:     in.Agent,
 		Model:     in.Model,
+		Steps:     in.Steps.Store(),
 		DependsOn: in.DependsOn,
 		Routine:   in.Routine,
 		Place:     in.Place,
@@ -123,8 +125,8 @@ func clearable(p *core.CardPatch, name string) (**string, *bool) {
 	return nil, nil
 }
 
-// bindPatch decodes a PATCH body; only "parent", "branch", "pr", "agent", "model" and "stackedOn" may be null
-// (null clears them).
+// bindPatch decodes a PATCH body; only "parent", "branch", "pr", "agent", "model", "steps" and "stackedOn" may
+// be null (null clears them).
 func bindPatch(c *gin.Context) (core.CardPatch, error) {
 	var p core.CardPatch
 	fields, err := reqctx.DecodeObject(c)
@@ -137,6 +139,14 @@ func bindPatch(c *gin.Context) (core.CardPatch, error) {
 			if err := json.Unmarshal(raw, nullable); err != nil {
 				return p, reqctx.Invalid("invalid " + name + ": " + err.Error())
 			}
+			continue
+		}
+		if name == "steps" {
+			var steps *mcpapi.StepsIn
+			if err := json.Unmarshal(raw, &steps); err != nil {
+				return p, reqctx.Invalid("invalid steps: " + err.Error())
+			}
+			p.SetSteps, p.Steps = true, steps.Store()
 			continue
 		}
 		if string(bytes.TrimSpace(raw)) == "null" {

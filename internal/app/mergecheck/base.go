@@ -18,8 +18,8 @@ const headTimeout = 10 * time.Second
 // to verifying: the remote head, else the repo's scan cursor, else none. A card that already has
 // a verify base keeps it, so a trailer that landed after its first move to verifying still counts
 // once it comes back to verifying (a routine round clears it). It returns the card as stored
-// afterwards; a failure is logged and card returned unchanged, unlogged when its repository is closed or
-// was replaced meanwhile.
+// afterwards, with card's HandedOver, which is not stored; a failure is logged and card returned
+// unchanged, unlogged when its repository is closed or was replaced meanwhile.
 func (m *Checker) RecordBase(ctx context.Context, card core.Card) core.Card {
 	if card.Status != "verifying" || card.VerifyBase != nil {
 		return card
@@ -34,9 +34,13 @@ func (m *Checker) RecordBase(ctx context.Context, card core.Card) core.Card {
 		}
 	}
 	if err == nil {
-		card, err = m.st.GetCard(ctx, card.Key)
+		var stored core.Card
+		if stored, err = m.st.GetCard(ctx, card.Key); err == nil {
+			stored.HandedOver = card.HandedOver
+			return stored
+		}
 	}
-	if err != nil && !moot(err) {
+	if !moot(err) {
 		m.log.Of(ctx, &m.logger).Error().Err(err).Str("card", card.Key).Msg("verify base not recorded")
 	}
 	return card

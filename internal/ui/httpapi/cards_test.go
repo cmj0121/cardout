@@ -179,6 +179,51 @@ func TestCreateCardAPI(t *testing.T) {
 	e.Fail(t, "POST", url, `{"type":"task","subject":"x","model":"-opus"}`, "invalid")
 }
 
+// TestCardStepsAPI: filing a card, filing a tree and PATCH take a card's steps, PATCH clears them with null, and
+// each refuses an unknown key at any depth.
+func TestCardStepsAPI(t *testing.T) {
+	e := uitest.NewAPI(t)
+	e.Seed(t)
+	file, card, tree := "/api/v1/repos/"+apptest.RepoA+"/cards", "/api/v1/cards/"+apptest.KeyA(2), "/api/v1/cards/"+apptest.KeyA(1)+"/tree"
+	const steps = `{"plan":{"model":"opus"},"verify":{"agent":"Codex","skills":[]}}`
+	want := func(c core.Card, text string) {
+		t.Helper()
+		if got := c.Steps.Text(); got != text {
+			t.Errorf("%s steps = %s, want %s", c.Key, got, text)
+		}
+	}
+	want(uitest.OK[core.Card](t, e, "POST", file, `{"type":"task","subject":"x","steps":`+steps+`}`, 201), "plan (opus), verify (codex; no skills)")
+	want(uitest.OK[core.Card](t, e, "POST", file, `{"type":"task","subject":"x","steps":null}`, 201), "none")
+	filed := uitest.OK[struct {
+		Roots []core.Node `json:"roots"`
+	}](t, e, "POST", tree, `{"roots":[{"type":"task","subject":"x","steps":`+steps+`}]}`, 201)
+	want(filed.Roots[0].Card, "plan (opus), verify (codex; no skills)")
+
+	want(uitest.OK[core.Card](t, e, "PATCH", card, `{"steps":`+steps+`}`, 200), "plan (opus), verify (codex; no skills)")
+	want(uitest.OK[core.Card](t, e, "PATCH", card, `{"steps":{"process":{"skills":["wisdom:code"]}}}`, 200), "process (wisdom:code)")
+	want(uitest.OK[core.Card](t, e, "PATCH", card, `{"subject":"kept"}`, 200), "process (wisdom:code)")
+	want(uitest.OK[core.Card](t, e, "PATCH", card, `{"steps":null}`, 200), "none")
+
+	for bad, msg := range map[string]string{
+		`{"land":{"agent":"codex"}}`:    "unknown field land",
+		`{"Plan":{"agent":"codex"}}`:    "unknown field Plan",
+		`{"plan":{"skill":["a"]}}`:      "invalid plan: unknown field skill",
+		`{"plan":{"agent":"1x"}}`:       "steps.plan.agent must start with a letter",
+		`{"plan":{"skills":["a","a"]}}`: "steps.plan.skills",
+		`["plan"]`:                      "cannot unmarshal array",
+	} {
+		for _, r := range []struct{ method, path, body string }{
+			{"POST", file, `{"type":"task","subject":"x","steps":` + bad + `}`},
+			{"PATCH", card, `{"steps":` + bad + `}`},
+			{"POST", tree, `{"roots":[{"type":"task","subject":"x","steps":` + bad + `}]}`},
+		} {
+			if got := uitest.AssertError(t, e.Do(t, r.method, r.path, r.body), "invalid"); !strings.Contains(got, msg) {
+				t.Errorf("%s %s %s = %q, want %q", r.method, r.path, bad, got, msg)
+			}
+		}
+	}
+}
+
 func TestCardReadAPI(t *testing.T) {
 	e := uitest.NewAPI(t)
 	e.Seed(t)

@@ -212,3 +212,42 @@ func TestCounterAndRequestLog(t *testing.T) {
 		t.Fatalf("counted = %s", got)
 	}
 }
+
+// TestRecordBaseHandedOver: the card RecordBase returns still says its move handed it over, also when the next
+// agent has picked it by then.
+func TestRecordBaseHandedOver(t *testing.T) {
+	e := newMCEnv(t, "")
+	e.rd.Push(apptest.RepoURL, e.commit(1))
+	c, err := e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "task", AC: []string{"done"},
+		Steps: &core.Steps{Verify: &core.StepSetting{Agent: new("codex")}}}, apptest.Worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.QueueCard(e.ctx, c.Key, "", apptest.Worker); err != nil {
+		t.Fatal(err)
+	}
+	by := core.Actor{Kind: "agent", Name: "claude"}
+	picked, err := e.st.PickCard(e.ctx, c.Key, nil, by)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by.Token = picked.PickToken
+	if _, err := e.st.LinkCard(e.ctx, c.Key, new("feat/x"), nil, by); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{"planning", "processing", "verifying"} {
+		if c, err = e.st.SetStatus(e.ctx, c.Key, to, to, by); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.st.PickCard(e.ctx, c.Key, nil, core.Actor{Kind: "agent", Name: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+	c = e.mc.RecordBase(e.ctx, c)
+	if !c.HandedOver || c.Pick == nil || c.Pick.Agent != "codex" || c.VerifyBase == nil {
+		t.Fatalf("handedOver %v, pick %+v, base %v; want it handed over, held by codex, with a base", c.HandedOver, c.Pick, c.VerifyBase)
+	}
+	if e.card(t, c.Key).HandedOver {
+		t.Fatal("handedOver was stored")
+	}
+}

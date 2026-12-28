@@ -83,7 +83,8 @@ repository's `.cardout.yaml` only writes what differs:
 | **Repository** (`.cardout.yaml`, or the local copy) | Both                  |
 
 - **Key by key.** Maps such as `agents` or `merge_check` merge level by level; a list such as `verify` or
-  `agents.skills` replaces the whole list, it is never appended to.
+  `agents.skills` replaces the whole list, it is never appended to. Each step of [`agents.steps`](#steps) is one unit
+  too: a step the repository's file sets replaces the home file's whole step.
 - **Opting out.** A repository's file with the top-level `inherit: false` takes no home defaults: only the built-in
   defaults and that file apply.
 - **Format.** The home file is a `.cardout.yaml` v1 without `repo` and `inherit`. An invalid one is refused as
@@ -116,6 +117,7 @@ the server's MCP endpoint can send them, and only a repository with `inherit: fa
 | **Auto queue**           | Which queued cards `auto` takes: a person's only (`human`), or an agent's too (`any`).    |
 | **Card language**        | The language agents write card text and comments in, such as `zh-TW`. Unset by default.   |
 | **Required skills**      | The skills every sub-agent invokes, in order, to work a card. None by default.            |
+| **Steps**                | Which agent and model plans, builds and verifies a card, and the skills each must run.    |
 
 The server generates the repository hash when the repository is registered, and it never changes. A card that
 lacks required acceptance criteria is blocked before any work starts. When the handle time runs out, the card keeps
@@ -155,28 +157,32 @@ agents:
   auto_queued_by: human
 ```
 
-| Key                         | Default   | Accepted values                                                          |
-| --------------------------- | --------- | ------------------------------------------------------------------------ |
-| `version`                   | required  | `1`.                                                                     |
-| `inherit`                   | `true`    | `false`: the [home defaults](#home-defaults) never apply.                |
-| `repo.hash`                 | none      | Legacy and ignored: the board generates the hash from the git URL.       |
-| `repo.name`                 | unchanged | 1..200 characters. When present, it renames the repository on the board. |
-| `git.default_branch`        | `main`    | A git branch name: 1..200 of `A-Za-z0-9._/-`, no `..`.                   |
-| `git.trailer`               | `Cardout` | 1..64 of `A-Z`, `a-z`, `0-9` and `-`.                                    |
-| `verify`                    | none      | Up to 20 commands, each 1..1000 characters.                              |
-| `blocked.max_retries`       | `3`       | 1..20 failed verifications before the card is `blocked`.                 |
-| `blocked.max_review_rounds` | `3`       | 1..20 pull request "Request changes" handbacks before it is `blocked`.   |
-| `blocked.on_missing_ac`     | `true`    | `true` or `false`.                                                       |
-| `handle_time`               | `30m`     | A duration in whole minutes, from `5m` to `24h`.                         |
-| `merge_check.interval`      | `15m`     | A duration in whole minutes, from `1m` to `24h`.                         |
-| `merge_check.limit`         | `5`       | 1..100 merge checks.                                                     |
-| `seo.visibility`            | `private` | `public` or `private`.                                                   |
-| `agents.parallel`           | `3`       | 1..8 sub-agents working cards at the same time.                          |
-| `agents.auto_merge`         | `false`   | `true` or `false`.                                                       |
-| `agents.merge_method`       | `merge`   | `merge`, `rebase` or `squash`.                                           |
-| `agents.auto_queued_by`     | `human`   | `human` or `any`.                                                        |
-| `agents.language`           | none      | A BCP 47 language tag, such as `en`, `ja` or `zh-TW`.                    |
-| `agents.skills`             | none      | Up to 20 skill names, such as `wisdom:code`.                             |
+| Key                          | Default   | Accepted values                                                          |
+| ---------------------------- | --------- | ------------------------------------------------------------------------ |
+| `version`                    | required  | `1`.                                                                     |
+| `inherit`                    | `true`    | `false`: the [home defaults](#home-defaults) never apply.                |
+| `repo.hash`                  | none      | Legacy and ignored: the board generates the hash from the git URL.       |
+| `repo.name`                  | unchanged | 1..200 characters. When present, it renames the repository on the board. |
+| `git.default_branch`         | `main`    | A git branch name: 1..200 of `A-Za-z0-9._/-`, no `..`.                   |
+| `git.trailer`                | `Cardout` | 1..64 of `A-Z`, `a-z`, `0-9` and `-`.                                    |
+| `verify`                     | none      | Up to 20 commands, each 1..1000 characters.                              |
+| `blocked.max_retries`        | `3`       | 1..20 failed verifications before the card is `blocked`.                 |
+| `blocked.max_review_rounds`  | `3`       | 1..20 pull request "Request changes" handbacks before it is `blocked`.   |
+| `blocked.on_missing_ac`      | `true`    | `true` or `false`.                                                       |
+| `handle_time`                | `30m`     | A duration in whole minutes, from `5m` to `24h`.                         |
+| `merge_check.interval`       | `15m`     | A duration in whole minutes, from `1m` to `24h`.                         |
+| `merge_check.limit`          | `5`       | 1..100 merge checks.                                                     |
+| `seo.visibility`             | `private` | `public` or `private`.                                                   |
+| `agents.parallel`            | `3`       | 1..8 sub-agents working cards at the same time.                          |
+| `agents.auto_merge`          | `false`   | `true` or `false`.                                                       |
+| `agents.merge_method`        | `merge`   | `merge`, `rebase` or `squash`.                                           |
+| `agents.auto_queued_by`      | `human`   | `human` or `any`.                                                        |
+| `agents.language`            | none      | A BCP 47 language tag, such as `en`, `ja` or `zh-TW`.                    |
+| `agents.skills`              | none      | Up to 20 skill names, such as `wisdom:code`.                             |
+| `agents.steps.<step>`        | none      | `<step>` is `plan`, `process` or `verify`; see [Steps](#steps).          |
+| `agents.steps.<step>.agent`  | any       | The agent's name prefix: a letter, then letters, digits, `-`; up to 40.  |
+| `agents.steps.<step>.model`  | any       | A letter or digit, then letters, digits, `. _ : / @ [ ] -`; up to 100.   |
+| `agents.steps.<step>.skills` | none      | As `agents.skills`; `[]` means no skills.                                |
 
 A commit delivering a card carries the trailer `<trailer>: <key>`, such as `Cardout: CO-3F9A1B2C-42`. Durations are
 written like `45m` or `1h30m`.
@@ -301,7 +307,72 @@ The coordinator passes the list in every sub-agent brief, and each sub-agent inv
 while it works its card, letting each one do the part it fits, such as building, reviewing or committing. It
 records in a card comment which skills it ran. A sub-agent that cannot find a listed skill does not skip it: it
 blocks the card, naming the missing skill. **Repo setup** on the board shows the list under **Required skills**.
-Without the key, agents work cards as before.
+Without the key, agents work cards as before. To name different skills for planning, building and verifying, or to
+have the server insist on them, use [steps](#steps).
+
+## Steps
+
+A card goes through three steps, and each can name the agent, the model and the skills that work it. The three can
+be three different agents, on different machines:
+
+| Step      | While the card is                                                                              |
+| --------- | ---------------------------------------------------------------------------------------------- |
+| `plan`    | `queued` or `planning`, an [empty goal](cards.md#planning-an-empty-goal) included.             |
+| `process` | `processing`.                                                                                  |
+| `verify`  | `verifying`, until it passes; an epic's or story's goal verification too. Landing has no step. |
+
+```yaml
+agents:
+  steps:
+    plan:
+      model: opus
+      skills: [wisdom:architecture]
+    process:
+      model: sonnet
+      skills: [wisdom:code, wisdom:commit]
+    verify:
+      agent: codex
+      skills: [wisdom:review, wisdom:test]
+```
+
+**Before you set it.** The server enforces steps, but the CardOut skill does not work with them yet: that part ships
+next. Until then an agent does not report its skills, so its card cannot leave a step that lists some, and it does not
+expect to lose a card to another agent. Set steps only once every agent's CardOut skill supports them, and every server
+that reads the file runs a release that knows the key (see
+[going back to a release before version 42](modes.md#storage)).
+
+Every key is optional. In its step, a card is offered to and picked by only an agent whose name starts with `agent`,
+ignoring case, on a `model` that matches (see [the match](mcp.md#inputs)). When a card moves into a step for somebody
+else, its holder's pick ends and the next agent finds the card through `card_wait`. `skills` lists what the agent runs,
+in order, before the card leaves the step; the server refuses the move until the agent reports every one of them. The
+report is the agent's word, not proof that a skill ran. See [MCP](mcp.md#steps) for the calls and their errors.
+
+A card can carry steps of its own (`steps` in [MCP](mcp.md#filing-cards) and the [API](api.md#cards)). For each step,
+who may pick the card comes from the first of these that names an agent or a model, and that one gives both: what it
+leaves out is open to any.
+
+1. The card's own setting for the step.
+2. The card's own [agent and model](cards.md#agent-and-model), which cover every step.
+3. The repository's setting for the step.
+
+The skills are looked up on their own:
+
+1. The list of the card's own setting for the step, `[]` included.
+2. The repository's list for the step, `[]` included. It does not apply to an epic or story, as it is chosen for code,
+   nor when the card itself says who works the step and its agent is not the one the repository names, as it is chosen
+   for that agent's machine.
+3. `agents.skills`, which the server does not enforce.
+
+A few things about the file:
+
+- **Write the steps as blocks**, as above. Inside braces an unquoted name with a colon is read as a map and refused:
+  `verify: {skills: [wisdom:review]}` is `invalid`, `verify: {skills: ["wisdom:review"]}` is fine.
+- **The [home file](#home-defaults)** may set steps too. An empty step in the repository's file, `verify: {}`, counts as
+  set: it drops the home file's step and puts nothing in its place. A bare `verify:` sets nothing.
+- **A bad value** is refused as `invalid`, naming the key, such as
+  `agents.steps.plan.skills lists wisdom:code twice`.
+
+A repository without `agents.steps`, and a card without `steps`, work as before.
 
 ## Search engines
 

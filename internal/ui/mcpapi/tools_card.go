@@ -67,6 +67,34 @@ type keyIn struct {
 	Repo string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
 }
 
+// StepIn is who works one step of a card and the skills it must run, as core.StepSetting.
+type StepIn struct {
+	Agent  *string   `json:"agent,omitempty" jsonschema:"agent name prefix that may pick the card in this step"`
+	Model  *string   `json:"model,omitempty" jsonschema:"model an agent must run on to pick the card in this step"`
+	Skills *[]string `json:"skills,omitempty" jsonschema:"skills to run before the card leaves this step, at most 20; an empty list = none; left out = the repository's"`
+}
+
+// StepsIn are a card's own steps, as core.Steps; the board's API takes the same shape.
+type StepsIn struct {
+	Plan    *StepIn `json:"plan,omitempty" jsonschema:"while the card is queued or planning; a step that sets an agent or a model replaces for_agent and model both"`
+	Process *StepIn `json:"process,omitempty" jsonschema:"while the card is processing"`
+	Verify  *StepIn `json:"verify,omitempty" jsonschema:"while the card is verifying and has not passed"`
+}
+
+// UnmarshalJSON refuses unknown keys: the board's API has no schema to do it.
+func (s *StepIn) UnmarshalJSON(b []byte) error { return reqctx.BindJSON(b, s) }
+
+// UnmarshalJSON refuses unknown keys, as StepIn's does.
+func (s *StepsIn) UnmarshalJSON(b []byte) error { return reqctx.BindJSON(b, s) }
+
+// Store is s as the store takes it.
+func (s *StepsIn) Store() *core.Steps {
+	if s == nil {
+		return nil
+	}
+	return &core.Steps{Plan: (*core.StepSetting)(s.Plan), Process: (*core.StepSetting)(s.Process), Verify: (*core.StepSetting)(s.Verify)}
+}
+
 type cardFileIn struct {
 	Agent     string   `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
 	Repo      string   `json:"repo" jsonschema:"repository hash"`
@@ -77,6 +105,7 @@ type cardFileIn struct {
 	Parent    string   `json:"parent,omitempty" jsonschema:"parent card key"`
 	ForAgent  string   `json:"for_agent,omitempty" jsonschema:"agent name prefix that may pick the card (e.g. claude, codex); empty = any agent"`
 	Model     string   `json:"model,omitempty" jsonschema:"model the sub-agent working the card should use (e.g. opus, sonnet or a full model ID); empty = no preference"`
+	Steps     *StepsIn `json:"steps,omitempty" jsonschema:"who works each step of this card and the skills it must run, over the repository's agents.steps; set it only when the user wants this card worked differently"`
 	DependsOn []string `json:"depends_on,omitempty" jsonschema:"keys of existing tasks or bugs this task or bug waits on: it is not dispatched until each has passed or merged"`
 	Routine   bool     `json:"routine,omitempty" jsonschema:"true: a routine task that starts over from initial each time a round of it ends; a task only, and no card may depend on or stack on it"`
 }
@@ -99,6 +128,7 @@ type TreeIn struct {
 	AC        []string `json:"ac,omitempty" jsonschema:"acceptance criteria, one per item"`
 	ForAgent  string   `json:"for_agent,omitempty" jsonschema:"agent name prefix that may pick the card (e.g. claude, codex); empty = any agent"`
 	Model     string   `json:"model,omitempty" jsonschema:"model the sub-agent working the card should use (e.g. opus, sonnet or a full model ID); empty = no preference"`
+	Steps     *StepsIn `json:"steps,omitempty" jsonschema:"who works each step of this card and the skills it must run, over the repository's agents.steps; set it only when the user wants this card worked differently"`
 	DependsOn []string `json:"depends_on,omitempty" jsonschema:"keys of existing tasks or bugs, or the ref of a card filed earlier in this same call, this task or bug waits on: it is not dispatched until each has passed or merged"`
 	Routine   bool     `json:"routine,omitempty" jsonschema:"true: a routine task that starts over from initial each time a round of it ends; a task only, and no card may depend on or stack on it"`
 	Ref       string   `json:"ref,omitempty" jsonschema:"batch-local label other cards of this same call name in depends_on; not stored"`
@@ -107,7 +137,7 @@ type TreeIn struct {
 
 // Store is t as the store files it.
 func (t TreeIn) Store() core.NewTree {
-	n := core.NewTree{Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Agent: core.NonEmpty(t.ForAgent), Model: core.NonEmpty(t.Model), DependsOn: t.DependsOn, Routine: t.Routine, Ref: t.Ref}
+	n := core.NewTree{Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Agent: core.NonEmpty(t.ForAgent), Model: core.NonEmpty(t.Model), Steps: t.Steps.Store(), DependsOn: t.DependsOn, Routine: t.Routine, Ref: t.Ref}
 	for _, c := range t.Children {
 		n.Children = append(n.Children, c.Store())
 	}
@@ -206,7 +236,7 @@ func (m *mcpTools) cardTools(s *mcp.Server) {
 			}
 			return st.CreateCard(ctx, core.NewCard{
 				Repo: in.Repo, Type: in.Type, Subject: in.Subject, Summary: in.Summary,
-				AC: in.AC, Parent: core.NonEmpty(in.Parent), Agent: core.NonEmpty(in.ForAgent), Model: core.NonEmpty(in.Model), DependsOn: in.DependsOn, Routine: in.Routine, Place: "bottom",
+				AC: in.AC, Parent: core.NonEmpty(in.Parent), Agent: core.NonEmpty(in.ForAgent), Model: core.NonEmpty(in.Model), Steps: in.Steps.Store(), DependsOn: in.DependsOn, Routine: in.Routine, Place: "bottom",
 			}, by)
 		})
 	addSchemaTool(s, m, &mcp.Tool{
