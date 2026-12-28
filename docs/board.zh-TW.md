@@ -69,7 +69,9 @@
   選擇接收的分頁在隱藏時會保留即時連線。瀏覽器封鎖通知時鈴鐺會呈灰色停用，瀏覽器不支援通知時則不顯示。
 - 卡片顯示類型、簡寫 key 與標題；agent 認領中的 card 會顯示 pick 標記（agent 的 logo），
   滑過可看到「picked at … by …」，並有 `⋯` 動作選單。指定給某個 agent 或 model 的 card 會顯示 agent 的 logo
-  （只指定 model 時是晶片圖示），兩者的名稱都在 tooltip 中；位於其他 card 之下的 card 會在 key 旁顯示上層 card 的
+  （只指定 model 時是晶片圖示），兩者的名稱都在 tooltip 中。card 目前的
+  [步驟](repo-rules.zh-TW.md#步驟)有指定而還沒有人持有時，這個標記改為顯示步驟指定的對象，tooltip 說明 card 在等誰；
+  位於其他 card 之下的 card 會在 key 旁顯示上層 card 的
   類型圖示（以上層的顏色），tooltip 列出上層的類型、key 與標題，點擊即開啟上層 card；
   依賴其他 card 的 card 會顯示沙漏圖示（依賴多張時附上數量），直到該 card 通過或 merged：
   tooltip 逐一列出「Waiting on `CO-<ID>`」；其中一張既沒通過也沒 merged 就被關閉時，圖示轉為紅色並顯示「… was closed」，
@@ -91,6 +93,15 @@
   其後是 acceptance criteria、巢狀 card 與活動紀錄。Epic 與 story 的狀態會標示為取自其巢狀 card；它自己的目標等待驗收時
   顯示 `verifying`，agent 驗收時顯示持有者，驗收發現缺口時顯示 `blocked`。底下還沒有任何 card 的 epic 或 story，
   即[空目標](cards.zh-TW.md#規劃空目標)，則顯示它自己的狀態，不加標示。
+- 自己設定了[步驟](repo-rules.zh-TW.md#步驟)的 card，或處於儲存庫所設步驟的 card，還會顯示**目前步驟**：指定給誰、
+  設定來自哪裡（card 對這個步驟的設定、card 自己的 agent 與 model，或儲存庫規則），以及要執行的 skill；離開步驟前必須回報的會
+  註明。沒有人持有時，**持有者**會說明 card 在等誰；**這張卡片設定的步驟**則列出 card 自己的設定。已通過驗證的 card 不在任何步驟中。
+  沒有自己設定步驟的 card，即使處於儲存庫所設的步驟，只要沒有必須回報的 skill，而且以 card 自己的 agent 或 model 為準，
+  或該步驟沒有指定 agent 與 model（例如只設定空的 skill 清單），就不顯示**目前步驟**。
+- 編輯表單與新增 card 的 **More options** 中都有收合的**各步驟的 agent、模型與 skill**，用來設定 card 自己的步驟。skill 依執行順序
+  填寫，以逗號分隔；**這個步驟不執行 skill** 會設定空清單，欄位留空則不會。清空所有欄位，並取消勾選每個步驟的
+  **這個步驟不執行 skill**，就會清除 card 的步驟設定。儲存時只會更改你編輯過的設定，其他人同時對其餘設定所做的修改會保留。
+  被拒絕的值會在欄位旁說明原因，已輸入的內容會保留。
 - modal 底部是 **Comment**，以及一列 toolbar 的 icon 按鈕，對應 card 其他適用的操作，名稱都在 tooltip 中。
   編輯、queue 或 unqueue、建立提議的 card、unblock 與關閉並排顯示；較少用的轉換類型、新增子 card、上移與下移收進
   **More actions** `⋯` menu，在 menu 中寫出名稱。card 的下一步：**File proposed cards**、否則 **Unblock**、否則
@@ -111,8 +122,8 @@
   解析器為 [marked](https://github.com/markedjs/marked)（MIT），vendored 於 `web/static/vendor/marked/`。
 - navbar 的 **New card**，或 `initial` 欄底部的 **Add card**，會開啟表單填寫儲存庫、類型、subject、summary、
   acceptance criteria（每行一項）、上層、agent、model，以及在清單中的位置（頂端或底端，預設底端）。類型、subject、summary
-  與 acceptance criteria 先顯示；儲存庫、上層、agent、model、routine 與位置收在 **More options** 裡，預先指定上層時，
-  或 agent、model 需要修正時會自動展開。在任何欄位按 `Ctrl+Enter`（Mac 為 `⌘+Enter`）即可建立。新 card 從 `initial` 開始。
+  與 acceptance criteria 先顯示；儲存庫、上層、agent、model、步驟、routine 與位置收在 **More options** 裡，預先指定上層時，
+  或 agent、model、步驟需要修正時會自動展開。在任何欄位按 `Ctrl+Enter`（Mac 為 `⌘+Enter`）即可建立。新 card 從 `initial` 開始。
 - 卡片的 `⋯` 選單與 card 詳細頁中的 **Queue** 與 **Unqueue**，會將 task、bug 或空的 epic 或 story 在 `initial` 與
   `queued` 之間移動，或移動已有 card 的 epic 或 story 底下所有這樣的 card；詳細頁的說明會指出每個動作將移動幾張 card。
   在這兩欄之間拖放這些 card 效果相同。排入佇列的空目標會等待 agent 將它規劃成 story 或 task。
@@ -173,7 +184,8 @@
   各自連到它的 **Connection** tab（見 [API](api.zh-TW.md#匯入)）。
 - **Repo setup**（navbar 中的齒輪）顯示該 repo 各狀態的 card 數量、它的 **Source**（URL、預設分支、
   讀取狀態與最近一次的錯誤，以及可新增、替換或移除的 access token）、生效中的規則（唯讀：請在預設分支的
-  `.cardout.yaml` 中修改）與 **Refresh rules**；**Export CSV** 依看板順序下載該 repo 的 card；
+  `.cardout.yaml` 中修改；設定了[步驟](repo-rules.zh-TW.md#步驟)時，每個步驟各有一列並標示來源）與 **Refresh rules**；
+  **Export CSV** 依看板順序下載該 repo 的 card；
   **Add repository** 會開啟有兩個分頁的對話框：**From GitHub** 可挑選並匯入你的帳號能存取的儲存庫
   （未啟用 GitHub sign-in 時顯示但無法使用），**Manual** 則以 git URL 註冊儲存庫，可選填 GitHub access token
   （在審核新儲存庫的伺服器上，兩個分頁都會先說明它需要等待，見[等待核准](#等待核准)）；

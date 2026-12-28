@@ -1,5 +1,5 @@
 // The New card dialog and the form fields it shares with the card's edit form
-// (parent, AC, agent, model, routine).
+// (parent, AC, agent, model, routine, steps).
 import {
   clear,
   errorLine,
@@ -8,8 +8,9 @@ import {
   modalFocus,
   setBusy,
 } from "../lib/dom.js";
-import { byRank, TYPES } from "../lib/model.js";
+import { byRank, STEPS, TYPES } from "../lib/model.js";
 import { LABELS } from "./board.js";
+import { stepName } from "./steps.js";
 import { t } from "../lib/i18n.js";
 import { reviewOption } from "../lib/review.js";
 
@@ -127,9 +128,128 @@ export function routineToggle(typeSelect, type, checked = false) {
   return { input, field };
 }
 
-// The agent or model field a server error message is about, or null.
+// What each step sets.
+export const STEP_KEYS = ["agent", "model", "skills"];
+
+// The step fields' names, as the server's messages call them: steps.plan.agent.
+export const STEP_FIELDS = STEPS.flatMap((step) =>
+  STEP_KEYS.map((key) => `steps.${step}.${key}`),
+);
+
+// A card's steps from what the fields hold, or null when they set nothing:
+// value(name) is a field's text and off(step) whether the step runs no skills.
+export function parseSteps(value, off) {
+  const steps = {};
+  for (const step of STEPS) {
+    const [agent, model, skills] = STEP_KEYS.map((key) =>
+      value(`steps.${step}.${key}`).trim(),
+    );
+    const set = {};
+    if (agent) set.agent = agent.toLowerCase();
+    if (model) set.model = model;
+    const names = skills.split(/[\s,，、]+/).filter(Boolean);
+    if (off(step)) set.skills = [];
+    else if (names.length > 0) set.skills = names;
+    if (Object.keys(set).length > 0) steps[step] = set;
+  }
+  return Object.keys(steps).length > 0 ? steps : null;
+}
+
+// checkAssign for each step; the skills are the server's to check.
+export function checkSteps(steps) {
+  return Object.fromEntries(
+    STEPS.flatMap((step) =>
+      Object.entries(checkAssign(steps?.[step] ?? {})).map(([key, message]) => [
+        `steps.${step}.${key}`,
+        message,
+      ]),
+    ),
+  );
+}
+
+// The step fields both forms share, folded until `steps` (the card's) or an
+// error needs them. `id` starts their error ids. → { field, controls, errors,
+// value }: the inputs and error lines by STEP_FIELDS name, and value() the
+// steps typed.
+export function stepFields(steps, id) {
+  const controls = {};
+  const errors = {};
+  const none = {};
+  const input = (step, key, hint) => {
+    const name = `steps.${step}.${key}`;
+    const value = steps?.[step]?.[key] ?? "";
+    errors[name] = h("p", { class: "field-error", id: `${id}-${name}-error` });
+    controls[name] = h("input", {
+      name,
+      type: "text",
+      autocomplete: "off",
+      spellcheck: "false",
+      "aria-describedby": `${id}-${name}-error`,
+    });
+    controls[name].value = Array.isArray(value) ? value.join(", ") : value;
+    return h(
+      "div",
+      { class: `edit-field step-${key}` },
+      field(t(`field.${key}`), controls[name], hint),
+      errors[name],
+    );
+  };
+  const group = (step) => {
+    const skills = input(step, "skills", t("create.stepSkillsHint"));
+    const box = h("input", { type: "checkbox", name: `steps.${step}.none` });
+    box.checked = steps?.[step]?.skills?.length === 0;
+    const sync = () => {
+      controls[`steps.${step}.skills`].disabled = box.checked;
+    };
+    box.addEventListener("change", sync);
+    sync();
+    none[step] = box;
+    return h(
+      "fieldset",
+      { class: "step-set" },
+      h("legend", { class: "field-label" }, stepName(step)),
+      h(
+        "div",
+        { class: "edit-row" },
+        input(step, "agent"),
+        input(step, "model"),
+      ),
+      skills,
+      h(
+        "label",
+        { class: "routine-field" },
+        box,
+        h("span", {}, t("create.stepNoSkills")),
+      ),
+    );
+  };
+  return {
+    controls,
+    errors,
+    value: () =>
+      parseSteps(
+        (name) => controls[name].value,
+        (step) => none[step].checked,
+      ),
+    field: h(
+      "details",
+      { class: "step-fields", open: steps ? true : null },
+      h("summary", { class: "create-more-summary" }, t("create.steps")),
+      h("p", { class: "field-hint" }, t("create.stepsHint")),
+      STEPS.map(group),
+    ),
+  };
+}
+
+// The agent, model or step field a server error message is about, or null.
 export const assignField = (message) =>
-  /^(agent|model)\b/.exec(String(message))?.[1] ?? null;
+  /^(agent|model|steps\.(?:plan|process|verify)\.(?:agent|model|skills))\b/.exec(
+    String(message),
+  )?.[1] ?? null;
+
+// A server message as shown beside its field: a step's field needs no key.
+export const fieldMessage = (message) =>
+  sentence(String(message).replace(/^steps\.\w+\./, ""));
 
 const formState = (form) =>
   JSON.stringify([...new FormData(form)].map(([k, v]) => [k, String(v)]));
@@ -191,8 +311,10 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
   );
   const routine = routineToggle(typeSelect, "task");
 
-  const assign = {};
-  const assignErrors = {};
+  const steps = stepFields(null, "create");
+  const assign = { ...steps.controls };
+  const assignErrors = { ...steps.errors };
+  const assignNames = ["agent", "model", ...STEP_FIELDS];
   for (const name of ["agent", "model"]) {
     assignErrors[name] = h("p", {
       class: "field-error",
@@ -208,14 +330,15 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
   }
 
   function showAssignErrors(found) {
-    for (const name of ["agent", "model"]) {
+    for (const name of assignNames) {
       assignErrors[name].textContent = found[name] ?? "";
       if (found[name]) assign[name].setAttribute("aria-invalid", "true");
       else assign[name].removeAttribute("aria-invalid");
     }
-    const first = ["agent", "model"].find((name) => found[name]);
+    const first = assignNames.find((name) => found[name]);
     if (first) {
       more.open = true;
+      if (STEP_FIELDS.includes(first)) steps.field.open = true;
       assign[first].focus();
     }
     return first;
@@ -223,7 +346,7 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
 
   function showError(err) {
     const name = assignField(err.message);
-    if (name) showAssignErrors({ [name]: sentence(err.message) });
+    if (name) showAssignErrors({ [name]: fieldMessage(err.message) });
     else error.textContent = sentence(err.message);
     toast(sentence(err.message), "error");
   }
@@ -244,7 +367,9 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
     if (button?.disabled) return;
     error.textContent = "";
     const values = { agent: data.get("agent"), model: data.get("model") };
-    if (showAssignErrors(checkAssign(values))) return;
+    const stepsSet = steps.value();
+    if (showAssignErrors({ ...checkAssign(values), ...checkSteps(stepsSet) }))
+      return;
     if (button) setBusy(button, true);
     dirty.clear();
     try {
@@ -257,6 +382,7 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
         parent: data.get("parent") || null,
         agent: values.agent.trim() || null,
         model: values.model.trim() || null,
+        ...(stepsSet && { steps: stepsSet }),
         routine: routine.input.checked,
         place: data.get("place"),
       });
@@ -296,6 +422,7 @@ export function render(root, { api, toast, preset = {}, onCreated }) {
         ),
       ),
     ),
+    steps.field,
     routine.field,
     h(
       "fieldset",

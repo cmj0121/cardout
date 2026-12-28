@@ -52,6 +52,7 @@ import { addRepoButton } from "./add-repo.js";
 import { openCreate, sentence } from "./create.js";
 import { NOTICE_MS, notice } from "../lib/toast.js";
 import { authNotice, linkSignIn, readState } from "./repo-form.js";
+import { waitsFor } from "./steps.js";
 
 export const LABELS = labelTable("label", [
   "initial",
@@ -862,20 +863,25 @@ function pickBadge(card, pick) {
 
 // The card's agent and model, when set: who may pick it and what it runs on.
 // One quiet glyph, the agent's logo (a chip for a model alone), with both
-// named in full in its tip.
+// named in full in its tip. While its step decides and nobody holds the card,
+// they are the step's: who it waits for.
 export function assignMark(card) {
-  if (!card.agent && !card.model) return null;
-  const tip = [
-    card.agent && t("board.assign.agent", { agent: card.agent }),
-    card.model && t("board.assign.model", { model: card.model }),
-  ]
-    .filter(Boolean)
-    .join(t("list.sep"));
+  const waits = waitsFor(card);
+  const { agent, model } = waits ? card.step : card;
+  if (!agent && !model) return null;
+  const tip =
+    waits ??
+    [
+      agent && t("board.assign.agent", { agent }),
+      model && t("board.assign.model", { model }),
+    ]
+      .filter(Boolean)
+      .join(t("list.sep"));
   return withTip(
     h(
       "span",
       { class: "assign-mark", role: "img", "aria-label": tip },
-      card.agent ? agentLogo(card.agent) : icon("model"),
+      agent ? agentLogo(agent) : icon("model"),
     ),
     tip,
     { named: true, fixed: true },

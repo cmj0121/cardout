@@ -4,7 +4,7 @@
 // another client did is played with `fake.remote`.
 // Kept outside web/static so it is never embedded in the binary.
 import { ApiError } from "../../static/js/lib/api.js";
-import { STATUSES, TYPES } from "../../static/js/lib/model.js";
+import { STATUSES, STEPS, TYPES } from "../../static/js/lib/model.js";
 import { parseRepoURL } from "../../static/js/lib/repourl.js";
 
 const LOCAL = { kind: "human", name: "local" };
@@ -40,6 +40,7 @@ const PATCHABLE = [
   "branch",
   "pr",
   "routine",
+  "steps",
 ];
 
 const fail = (code, message) => {
@@ -139,7 +140,94 @@ const badJSON = (name, v, goType) =>
     `invalid ${name}: json: cannot unmarshal ${jsonKind(v)} into Go value of type ${goType}`,
   );
 
-// The server's bindPatch: known fields only; only parent, branch and pr take null.
+// The server's CheckSteps, with its messages: values are trimmed and an agent lower-cased, a step
+// that sets nothing goes, and steps with none are null.
+const checkSteps = (steps) => {
+  const out = {};
+  for (const name of Object.keys(steps ?? {}))
+    if (!STEPS.includes(name))
+      fail("invalid", `invalid steps: json: unknown field "${name}"`);
+  for (const name of STEPS) {
+    const { agent, model, skills } = steps?.[name] ?? {};
+    const where = `steps.${name}`;
+    const set = {};
+    const a = (agent ?? "").trim().toLowerCase();
+    if (a) {
+      maxRunes(a, `${where}.agent`, 40);
+      if (!/^[a-z][a-z0-9-]*$/.test(a))
+        fail(
+          "invalid",
+          `${where}.agent must start with a letter and hold only letters, digits and -`,
+        );
+      set.agent = a;
+    }
+    const m = (model ?? "").trim();
+    if (m) {
+      maxRunes(m, `${where}.model`, 100);
+      if (!/^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]*$/.test(m))
+        fail(
+          "invalid",
+          `${where}.model must start with a letter or digit and hold only letters, digits and . _ : / @ [ ] -`,
+        );
+      set.model = m;
+    }
+    if (skills != null) {
+      if (skills.length > 20)
+        fail(
+          "invalid",
+          `${where}.skills has ${skills.length} items, the limit is 20`,
+        );
+      skills.forEach((skill, i) => {
+        if (!/^[A-Za-z0-9_:/-]{1,100}$/.test(skill))
+          fail(
+            "invalid",
+            `${where}.skills must list skill names of 1..100 [A-Za-z0-9_:/-], such as wisdom:code`,
+          );
+        if (skills.indexOf(skill) !== i)
+          fail("invalid", `${where}.skills lists ${skill} twice`);
+      });
+      set.skills = [...skills];
+    }
+    if (Object.keys(set).length > 0) out[name] = set;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+};
+
+// The server's ResolveStep: the step a card is in with who may pick it and what it runs.
+const resolveStep = (card, rules) => {
+  const name = card.passedAt
+    ? null
+    : {
+        queued: card.derived ? null : "plan",
+        planning: card.derived ? null : "plan",
+        processing: "process",
+        verifying: "verify",
+      }[card.status];
+  if (!name) return null;
+  const own = card.steps?.[name] ?? {};
+  const repo = rules?.steps?.[name] ?? {};
+  const [source, pair] = [
+    ["step", own],
+    ["card", card],
+    ["rules", repo],
+  ].find(([, s]) => s.agent || s.model) ?? ["", {}];
+  const agent = pair.agent ?? null;
+  const goal = card.type === "epic" || card.type === "story";
+  const fits =
+    !goal &&
+    (!["step", "card"].includes(source) || agent === (repo.agent ?? null));
+  const listed = own.skills ?? (fits ? repo.skills : null);
+  return {
+    name,
+    agent,
+    model: pair.model ?? null,
+    source,
+    skills: [...(listed ?? rules?.skills ?? [])],
+    enforced: (listed ?? []).length > 0,
+  };
+};
+
+// The server's bindPatch: known fields only; only parent, branch, pr and steps take null.
 const NULLABLE = ["parent", "branch", "pr"];
 const bindPatch = (patch) => {
   for (const [name, v] of Object.entries(patch)) {
@@ -148,6 +236,7 @@ const bindPatch = (patch) => {
       if (v !== null && typeof v !== "string") badJSON(name, v, "string");
       continue;
     }
+    if (name === "steps") continue;
     if (v === null) fail("invalid", `${name} cannot be null`);
     if (name === "ac") {
       if (!Array.isArray(v)) badJSON(name, v, "[]string");
@@ -172,7 +261,9 @@ const editText = (name, value) =>
       : "Unmarked routine"
     : LINKS[name]
       ? `${LINKS[name]} ${value === null ? "cleared" : `set to ${value}`}`
-      : `Changed ${name}`;
+      : name === "steps" && value === null
+        ? "Steps cleared"
+        : `Changed ${name}`;
 
 // The Repo JSON fields a repo given without them takes: no URL means legacy.
 const repoDefaults = (r) => ({
@@ -425,6 +516,8 @@ export function createFakeApi({
     out.closedDeps = out.waitingOn.filter(
       (key) => find(key)?.status === "closed",
     );
+    if (!out.steps) delete out.steps;
+    out.step = resolveStep(out, data.rules[card.repo]);
     if (queue) out.lastQueue = clone({ at: queue.at, actor: queue.actor });
     if (block && out.status === "blocked")
       out.lastBlock = clone({
@@ -1093,6 +1186,7 @@ export function createFakeApi({
       ac = [],
       parent = null,
       routine = false,
+      steps = null,
       place = "bottom",
     } = {}) {
       const repo = repoOf(hash);
@@ -1102,6 +1196,7 @@ export function createFakeApi({
       if (!["top", "bottom"].includes(place))
         fail("invalid", `bad place ${place}`);
       const title = requireText(subject, "subject");
+      const set = checkSteps(steps);
       if (parent !== null) checkParent(parent, repo.hash);
       const at = now();
       const id = repo.nextId++;
@@ -1124,6 +1219,7 @@ export function createFakeApi({
         blockCause: null,
         routine,
         round: 0,
+        steps: set,
         createdAt: at,
         updatedAt: at,
         activity: [],
@@ -1161,6 +1257,7 @@ export function createFakeApi({
       if (patch.pr !== undefined)
         next.pr = patch.pr === null ? null : checkPR(patch.pr);
       if (patch.routine !== undefined) next.routine = patch.routine;
+      if (patch.steps !== undefined) next.steps = checkSteps(patch.steps);
       checkRoutine(next.type ?? card.type, next.routine ?? card.routine);
       for (const [name, value] of Object.entries(next)) {
         if (JSON.stringify(value) === JSON.stringify(card[name])) continue;

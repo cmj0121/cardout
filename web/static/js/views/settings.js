@@ -15,7 +15,7 @@ import {
 import { SETUP_TABS } from "../lib/router.js";
 
 export { SETUP_TABS, copyText };
-import { BOARD_STATUSES, SIDE_STATUSES, TYPES } from "../lib/model.js";
+import { BOARD_STATUSES, SIDE_STATUSES, STEPS, TYPES } from "../lib/model.js";
 import {
   LABELS,
   chips,
@@ -42,6 +42,7 @@ import {
 } from "./repo-form.js";
 import { languageField } from "./language.js";
 import { planSection } from "./plan.js";
+import { stepFor, stepName } from "./steps.js";
 import { tokensSection } from "./tokens.js";
 import { appSection } from "./github-app.js";
 import { accessSection, canManage, membersSection } from "./members.js";
@@ -250,6 +251,7 @@ export function rulesRows(rules, hash) {
       key: "agents.skills",
       value: skillList(rules.skills),
     },
+    ...stepRows(rules.steps),
     {
       label: t("rules.autoMerge"),
       key: "agents.auto_merge",
@@ -303,14 +305,32 @@ function verifyList(commands) {
 const mergeMethod = (m) => (m === "rebase" || m === "squash" ? m : "merge");
 
 // The skills every agent invokes, in order, to work a card.
-function skillList(skills) {
+function skillList(skills, none = t("rules.skills.none")) {
   if (!skills || skills.length === 0)
-    return h("span", { class: "rules-none" }, t("rules.skills.none"));
+    return h("span", { class: "rules-none" }, none);
   return h(
     "ol",
     { class: "rules-verify rules-skills" },
     skills.map((name) => h("li", {}, h("code", {}, name))),
   );
+}
+
+// A row per step once the repository sets one; a step it leaves out says so.
+function stepRows(steps) {
+  if (!steps) return [];
+  return STEPS.map((name) => ({
+    label: t("rules.step", { step: stepName(name) }),
+    key: `agents.steps.${name}`,
+    value: steps[name]
+      ? h(
+          "div",
+          { class: "rules-step" },
+          stepFor(steps[name]),
+          steps[name].skills &&
+            skillList(steps[name].skills, t("step.noSkills")),
+        )
+      : h("span", { class: "rules-none" }, t("rules.step.none")),
+  }));
 }
 
 const YAML = () => h("code", {}, ".cardout.yaml");

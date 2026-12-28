@@ -238,6 +238,22 @@
   overflow-wrap: anywhere;
 }
 
+/* A step on its own lines: who works it, then its skills. */
+.fields div:has(> dd > .step-line) {
+  flex-basis: 100%;
+}
+
+.step-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+}
+
+.step-line + .step-line {
+  margin-top: var(--space-3);
+}
+
 .fields code {
   font-family: var(--sans);
   font-variant-numeric: tabular-nums;

@@ -83,13 +83,14 @@ repository first.
   blocks notifications and absent when it has none.
 - A tile shows the card's type, short key and subject, a pick mark (the agent's logo) while an agent has picked it —
   hover for "picked at … by …" — and a `⋯` action menu. A card for one agent or model shows the agent's logo, or a
-  chip for a model alone, with both named in its tip; a card nested under another shows its parent's type icon,
-  in the parent's colour, right after the key: its tip names the parent's type, key and subject, and a click opens
-  it. A card that depends on another shows an hourglass (with the count when it waits on more than one) until that
-  card passes or merges: its tip lists "Waiting on `CO-<ID>`" for each, and it turns red with "… was closed" once one
-  was closed having neither passed nor merged, as the card will not be dispatched. An epic or story with blocked
-  cards beneath it, at any depth, shows their count in red: its tip lists each one's key, cause and reason, as the
-  Blocked link's does, and a click opens the Blocked view.
+  chip for a model alone, with both named in its tip. While nobody holds a card whose [step](repo-rules.md#steps) is
+  for one, the same mark is the step's and its tip says who the card waits for; a card nested under another shows its
+  parent's type icon, in the parent's colour, right after the key: its tip names the parent's type, key and subject,
+  and a click opens it. A card that depends on another shows an hourglass (with the count when it waits on more than
+  one) until that card passes or merges: its tip lists "Waiting on `CO-<ID>`" for each, and it turns red with "… was
+  closed" once one was closed having neither passed nor merged, as the card will not be dispatched. An epic or story
+  with blocked cards beneath it, at any depth, shows their count in red: its tip lists each one's key, cause and
+  reason, as the Blocked link's does, and a click opens the Blocked view.
 - The board, the card modal, its activity and its dialogs show a card by its short key `CO-<ID>` (`CO-86` for
   `CO-3F9A1B2C-86`); the full key stays in the URL, and the modal shows it beside a button that copies it.
   `#/card/CO-<ID>` opens the card in the repository of its `?repo=`, else of the board you came from, else the only
@@ -110,6 +111,18 @@ repository first.
   status is marked as taken from its nested cards; it shows `verifying` while its own goal waits to be verified,
   with its holder while an agent verifies it, and `blocked` when that check found gaps. An epic or story with no
   cards beneath it yet, an [empty goal](cards.md#planning-an-empty-goal), shows its own status instead, unmarked.
+- A card with [steps](repo-rules.md#steps) of its own, or in a step its repository sets, also shows its **Current
+  step**: who it is for, where that comes from (the card's setting for the step, the card's own agent and model, or the
+  repository's rules) and the skills to run, marked when they must be reported before the card leaves the step. While
+  nobody holds it, **Holder** says who it waits for, and **Steps set on this card** lists what the card itself sets. A
+  card that has passed is in no step. A card with no steps of its own shows no **Current step** in a repository's step
+  when no skills must be reported and either its own agent or model wins or the step names neither, such as one that
+  sets only an empty skills list.
+- **Agent, model and skills per step**, folded in the edit form and under **More options** of a new card, sets a card's
+  own steps. Skills are separated by commas, in the order they run; **Run no skills in this step** sets an empty list,
+  which an empty field does not. Emptying every field, with **Run no skills in this step** unticked in each step, clears
+  the card's steps. Saving changes only the settings you edited, so another person's edit to the others meanwhile stays.
+  A refused value is said beside its field and what you typed stays.
 - The modal's foot holds **Comment** and one toolbar of icon buttons, each named in its tooltip, for the card's other
   actions that apply. Edit, queue or unqueue, file proposed cards, unblock and close sit side by side; the rarer ones,
   convert type, add a child card and move up or down, fold into one **More actions** `⋯` menu, where their names are
@@ -135,9 +148,9 @@ repository first.
 - **New card** in the navbar, or **Add card** at the foot of the `initial` column, opens a form for the repository,
   type, subject, summary, acceptance criteria (one per line), parent, agent, model and place in the list (top or
   bottom, bottom by default). Type, subject, summary and acceptance criteria show first; the repository, parent,
-  agent, model, routine and place wait behind **More options**, open from the start when a parent is preset and
-  whenever an agent or model needs fixing. `Ctrl+Enter` (`⌘+Enter` on a Mac) files the card from any field. A new
-  card starts in `initial`.
+  agent, model, steps, routine and place wait behind **More options**, open from the start when a parent is preset and
+  whenever an agent, a model or a step needs fixing. `Ctrl+Enter` (`⌘+Enter` on a Mac) files the card from any field.
+  A new card starts in `initial`.
 - **Queue** and **Unqueue**, in a tile's `⋯` menu and in the card detail, move a task, a bug or an empty epic or
   story between `initial` and `queued`, or every such card under an epic or story that has cards; the detail's tip
   says how many cards each would move. Dragging one of those cards between the two columns does the same. A queued
@@ -214,7 +227,8 @@ repository first.
   [API](api.md#import)).
 - **Repo setup** (the gear in the navbar) shows the repo's card counts, its **Source** (URL, default
   branch, read status with the last error, and its access token, which you can add, replace or remove), its rules
-  in force (read-only: change them in `.cardout.yaml` on the default branch) with **Refresh rules**, **Export
+  in force (read-only: change them in `.cardout.yaml` on the default branch; each of its [steps](repo-rules.md#steps)
+  has a row with its source once one is set) with **Refresh rules**, **Export
   CSV**, which downloads the repo's cards in board order, **Add repository**, a dialog with two tabs: **From
   GitHub** picks and imports repositories your account can reach (shown but disabled until GitHub sign-in is on),
   and **Manual** registers one by its git URL with an optional GitHub access token (on a server that reviews new
