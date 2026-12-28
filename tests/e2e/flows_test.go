@@ -93,7 +93,7 @@ func openMenu(t *testing.T, tab context.Context, status, key string) string {
 	t.Helper()
 	panel := fmt.Sprintf(`[id=%q]`, "menu-"+key)
 	do(t, tab, "open the menu of "+key,
-		chromedp.Click(chromedp.CSS(cardIn(status, key)+" .tile-menu-button")),
+		clickAt(cardIn(status, key)+" .tile-menu-button"),
 		chromedp.WaitVisible(chromedp.CSS(panel)),
 	)
 	return panel

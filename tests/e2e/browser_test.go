@@ -122,6 +122,22 @@ func cardIn(status, key string) string {
 	return fmt.Sprintf(`.stack[data-status=%q] .board-card[data-key=%q]`, status, key)
 }
 
+// clickAt clicks where the element of selector is, as a person does. chromedp.Click looks the
+// node up first, and fails when a live redraw of the board replaces it before the click.
+func clickAt(selector string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		at, err := chromedp.Evaluate[[]float64](fmt.Sprintf(`(() => {
+			const box = document.querySelector(%q).getBoundingClientRect();
+			return [box.x + box.width / 2, box.y + box.height / 2];
+		})()`, selector))(ctx, tg)
+		if err != nil {
+			return err
+		}
+		_, err = chromedp.MouseClickXY(at[0], at[1])(ctx, tg)
+		return err
+	})
+}
+
 // waitCard waits until tab shows the tile of key in the column of status.
 func waitCard(t *testing.T, tab context.Context, status, key string) {
 	t.Helper()

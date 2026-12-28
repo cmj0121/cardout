@@ -2980,6 +2980,135 @@ test("a patch that supersedes another asks for the cards of both", async () => {
   }
 });
 
+// A listener of the document by event type, as the browser calls it.
+const fire = (doc, type, event = {}) => {
+  for (const fn of [...(doc.listeners[type] ?? [])]) fn(event);
+};
+
+test("a redraw waits for a pressed pointer, so the press still gets its click", async () => {
+  const b = await liveBoard();
+  try {
+    const reads = heldReads(b.api);
+    await b.remote(() => b.api.unqueueCard(k(4)));
+    await b.live([k(4)]);
+    const pressed = tileOf(b.root, 1);
+    fire(b.doc, "pointerdown");
+    await reads.answer(0);
+    assert.ok(tileOf(b.root, 1) === pressed, "the pressed tile stays");
+    fire(b.doc, "pointerup", { pointerType: "mouse" });
+    assert.ok(tileOf(b.root, 1) === pressed, "and gets the click");
+    await settle();
+    assert.deepEqual(keysIn(b.shown().queued), [k(5)], "then it is drawn");
+  } finally {
+    b.done();
+  }
+});
+
+test("a redraw does not wait for the open menu of a tile fading out", async () => {
+  const b = await liveBoard();
+  const proto = globalThis.Element.prototype;
+  const box = proto.getBoundingClientRect;
+  // Enough of a layout and of Element.animate for flip.js to leave a ghost.
+  proto.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    right: 10,
+    bottom: 10,
+    width: 10,
+    height: 10,
+  });
+  proto.animate = () => ({ addEventListener() {}, cancel() {} });
+  proto.cloneNode = function () {
+    const copy = b.doc.createElement(this.tag);
+    copy.className = this.className;
+    Object.assign(copy.attrs, this.attrs);
+    Object.assign(copy.dataset, this.dataset);
+    for (const c of this.children)
+      copy.append(c.cloneNode?.() ?? b.doc.createTextNode(c.textContent));
+    return copy;
+  };
+  try {
+    tileOf(b.root, 1).querySelector(".tile-menu-button").click();
+    await b.remote(() => b.api.unqueueCard(k(4)));
+    await b.live([k(4)]);
+    assert.deepEqual(keysIn(b.shown().queued), [k(4), k(5)], "held");
+    b.update("repo=3F9A1B2C&type=task");
+    assert.ok(
+      b.root.querySelector('.flip-ghost [aria-expanded="true"]'),
+      "the story fades out, its menu button as it was",
+    );
+    await settle();
+    assert.deepEqual(keysIn(b.shown().queued), [k(5)], "drawn");
+  } finally {
+    proto.getBoundingClientRect = box;
+    delete proto.animate;
+    delete proto.cloneNode;
+    b.done();
+  }
+});
+
+test("a redraw held by a press that became a drag reads again once the drag ends", async () => {
+  const b = await liveBoard();
+  const raf = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = () => {};
+  try {
+    const reads = heldReads(b.api);
+    await b.remote(() => b.api.unqueueCard(k(4)));
+    await b.live([k(4)]);
+    const dragged = tileOf(b.root, 5);
+    fire(b.doc, "pointerdown");
+    await reads.answer(0);
+    dragged.dispatchEvent({
+      type: "dragstart",
+      dataTransfer: { setData() {} },
+    });
+    fire(b.doc, "pointercancel");
+    await settle();
+    assert.ok(tileOf(b.root, 5) === dragged, "the dragged tile stays");
+    assert.equal(reads.count(), 1);
+    dragged.dispatchEvent({ type: "dragend" });
+    await settle();
+    assert.equal(reads.count(), 2, "the drag ended");
+    await reads.answer(1);
+    assert.deepEqual(keysIn(b.shown().queued), [k(5)]);
+  } finally {
+    globalThis.requestAnimationFrame = raf;
+    b.done();
+  }
+});
+
+test("a redraw waits for an open tile menu, until it closes or a filter redraws", async () => {
+  const b = await liveBoard();
+  try {
+    const open = async (id) => {
+      const button = tileOf(b.root, id).querySelector(".tile-menu-button");
+      button.click();
+      assert.equal(button.getAttribute("aria-expanded"), "true");
+      return button;
+    };
+    let button = await open(1);
+    await b.remote(() => b.api.unqueueCard(k(4)));
+    await b.live([k(4)]);
+    assert.ok(b.root.contains(button), "the open menu stays");
+    assert.deepEqual(keysIn(b.shown().queued), [k(4), k(5)]);
+    button.click();
+    b.root.dispatchEvent({ type: "toggle" });
+    await settle();
+    assert.deepEqual(keysIn(b.shown().queued), [k(5)], "closed: drawn");
+
+    button = await open(1);
+    await b.remote(() => b.api.unqueueCard(k(5)));
+    await b.live([k(5)]);
+    assert.deepEqual(keysIn(b.shown().queued), [k(5)]);
+    // The menu goes with its board, so no toggle is heard.
+    b.update("repo=3F9A1B2C&type=task");
+    await settle();
+    assert.deepEqual(keysIn(b.shown().queued), [], "refiltered: drawn");
+  } finally {
+    b.done();
+  }
+});
+
 test("changes told while the tab is hidden are read together on return", async () => {
   const b = await liveBoard();
   try {
@@ -3011,7 +3140,7 @@ test("changes told while the tab is hidden are read together on return", async (
   }
 });
 
-test("a live redraw gives focus held in a tile's menu back to its button", async () => {
+test("a live redraw leaves an open tile menu its focus, then keeps it on the button", async () => {
   const b = await boardOnScreen();
   try {
     const button = tileOf(b.root, 1).querySelector(".tile-menu-button");
@@ -3020,6 +3149,10 @@ test("a live redraw gives focus held in a tile's menu back to its button", async
     const menu = tileOf(b.root, 1).querySelector(".tile-menu");
     assert.ok(menu.contains(b.doc.activeElement), "the menu has focus");
     await b.api.comment(k(2), "a change elsewhere");
+    await settle();
+    assert.ok(menu.contains(b.doc.activeElement), "and keeps it");
+    button.click();
+    b.root.dispatchEvent({ type: "toggle" });
     await settle();
     const fresh = tileOf(b.root, 1).querySelector(".tile-menu-button");
     assert.notEqual(fresh, button, "the board was redrawn");
@@ -3670,6 +3803,45 @@ test("update before the first draw, or for another repo, asks for a remount", as
     assert.equal(stop.update({ query: q("repo=3F9A1B2C&type=bug") }), false);
     await settle();
     assert.equal(stop.update({ query: q("repo=A7C04E91") }), false);
+    assert.equal(stop.update({ query: q("repo=3F9A1B2C&type=bug") }), true);
+  } finally {
+    stop();
+    uninstall();
+  }
+});
+
+test("update for a repository not in the list read asks for a remount", async () => {
+  const b = await liveBoard();
+  try {
+    assert.equal(b.update("repo=A7C04E91"), false);
+    assert.equal(b.update("repo=A7C04E91&type=story"), false);
+    assert.equal(b.update(""), true, "no repo= is the first one, on screen");
+    assert.equal(b.update("repo=3F9A1B2C"), true);
+  } finally {
+    b.done();
+  }
+});
+
+test("a repo= that names no repository draws the first one and leaves the URL", async () => {
+  const { doc, uninstall } = installDom();
+  const api = createFakeApi({
+    repos: [{ hash: "3F9A1B2C", name: "cmj/cardout" }],
+    cards: [],
+  });
+  const root = doc.createElement("div");
+  doc.body.append(root);
+  const went = [];
+  const stop = render(root, {
+    api,
+    session: null,
+    route: { query: q("repo=DEADBEEF") },
+    go: (hash) => went.push(hash),
+    toast() {},
+  });
+  try {
+    await settle();
+    assert.ok(root.querySelector(".board"));
+    assert.deepEqual(went, [], "no navigation, so no further remount");
     assert.equal(stop.update({ query: q("repo=3F9A1B2C&type=bug") }), true);
   } finally {
     stop();

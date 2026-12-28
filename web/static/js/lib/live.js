@@ -203,6 +203,50 @@ export function trackDrag(
   return () => timer != null;
 }
 
+// A press of the pointer, until its click has run: a redraw meanwhile would take
+// the pressed element out of the page, and the browser then sends no click.
+// → { pressed(), stop() }; onEnd() runs as each press ends: its click, a cancel,
+// a drag that takes over, a pointer back with no button down (let go outside the
+// window), or timeoutMs in case the browser never reports the end. A mouse's click
+// runs with its release; a tap's comes in a later task, awaited for clickMs.
+export function trackPress(
+  onEnd,
+  doc = globalThis.document,
+  { timeoutMs = 10000, clickMs = 300 } = {},
+) {
+  let timer = null;
+  const done = () => {
+    timer = null;
+    onEnd();
+  };
+  const endIn = (ms) => {
+    clearTimeout(timer);
+    timer = setTimeout(done, ms);
+  };
+  const end = (ms = 0) => {
+    if (timer != null) endIn(ms);
+  };
+  const on = {
+    pointerdown: () => endIn(timeoutMs),
+    pointermove: (e) => e.buttons === 0 && end(),
+    pointerup: (e) => end(e.pointerType === "mouse" ? 0 : clickMs),
+    click: () => end(),
+    pointercancel: () => end(),
+    dragstart: () => end(),
+  };
+  for (const [name, fn] of Object.entries(on))
+    doc.addEventListener(name, fn, true);
+  return {
+    pressed: () => timer != null,
+    stop() {
+      clearTimeout(timer);
+      timer = null;
+      for (const [name, fn] of Object.entries(on))
+        doc.removeEventListener(name, fn, true);
+    },
+  };
+}
+
 // Keeps one api.watch stream on the repo a route shows: ?repo= when it names a
 // known repo, else the one pickRepo(query, repos) falls back to. Routes not in
 // `routes`, or a server without repos, close the stream and report status null.

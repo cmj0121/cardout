@@ -721,8 +721,12 @@ export function icon(name, { active = false } = {}) {
 }
 
 // Redraws host's leading icon: its solid form when active, else the outline.
+// The icon it already shows stays, so a press on it keeps its click.
 export function setIcon(host, name, active) {
-  host.replaceChild(icon(name, { active }), host.children[0]);
+  const next = icon(name, { active });
+  const was = host.children[0];
+  if (was.getAttribute("class") !== next.getAttribute("class"))
+    host.replaceChild(next, was);
 }
 
 // The one tooltip. Its host shows it on hover and keyboard focus, as long as
