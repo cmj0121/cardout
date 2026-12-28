@@ -3,6 +3,7 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -337,5 +338,63 @@ func TestParseRulesLibraryPanic(t *testing.T) {
 				t.Errorf("%s(%q) = %v, want invalid saying what to look for", entry, text, err)
 			}
 		}
+	}
+}
+
+func TestParseRulesSteps(t *testing.T) {
+	base := "version: 1\nagents:\n"
+	_, _, r, err := ParseRules([]byte(base + `  steps:
+    plan:
+      model: opus
+      skills: [wisdom:architecture]
+    process: {model: " sonnet ", skills: []}
+    verify: {agent: Codex, skills: ["wisdom:review", "wisdom:test"]}
+`))
+	want := &Steps{
+		Plan:    &StepSetting{Model: new("opus"), Skills: &[]string{"wisdom:architecture"}},
+		Process: &StepSetting{Model: new("sonnet"), Skills: &[]string{}},
+		Verify:  &StepSetting{Agent: new("codex"), Skills: &[]string{"wisdom:review", "wisdom:test"}},
+	}
+	if err != nil || !reflect.DeepEqual(r.Steps, want) {
+		t.Fatalf("steps = %s, %v; want %s", r.Steps.Text(), err, want.Text())
+	}
+	for _, text := range []string{"  steps:\n", "  steps: {}\n", "  steps:\n    plan:\n", "  steps: {plan: {}, verify: {agent: \"\"}}\n"} {
+		if _, _, r, err := ParseRules([]byte(base + text)); err != nil || !reflect.DeepEqual(r, DefaultRules()) {
+			t.Errorf("%q: rules = %+v, %v; want the defaults", text, r, err)
+		}
+	}
+	for text, msg := range map[string]string{
+		"plan: {agent: 1claude}":                             "agents.steps.plan.agent must start with a letter and hold only letters, digits and -",
+		"plan: {agent: " + strings.Repeat("a", 41) + "}":     "agents.steps.plan.agent is 41 characters, the limit is 40",
+		"process: {model: gpt 5}":                            "agents.steps.process.model must start with a letter or digit and hold only letters, digits and . _ : / @ [ ] -",
+		"process: {model: " + strings.Repeat("m", 101) + "}": "agents.steps.process.model is 101 characters, the limit is 100",
+		"verify: {skills: [wisdom code]}":                    "agents.steps.verify.skills must list skill names of 1..100 [A-Za-z0-9_:/-], such as wisdom:code",
+		"verify: {skills: " + skillList(21) + "}":            "agents.steps.verify.skills has 21 items, the limit is 20",
+		"verify: {skills: [a, a]}":                           "agents.steps.verify.skills lists a twice",
+	} {
+		_, _, _, err := ParseRules([]byte(base + "  steps:\n    " + text + "\n"))
+		if CodeOf(err) != Invalid || err.Error() != msg {
+			t.Errorf("%q: err = %v, want %q", text, err, msg)
+		}
+	}
+	for _, text := range []string{"land: {agent: codex}", "plan: {agents: codex}", "plan: codex", "plan: {skills: a}"} {
+		_, _, _, err := ParseRules([]byte(base + "  steps:\n    " + text + "\n"))
+		if CodeOf(err) != Invalid || !strings.HasPrefix(err.Error(), "bad rules: ") {
+			t.Errorf("%q: err = %v, want bad rules", text, err)
+		}
+	}
+}
+
+// Rules without steps are stored as before there were any, and rules stored then still read.
+func TestRulesJSONWithoutSteps(t *testing.T) {
+	const stored = `{"defaultBranch":"main","trailer":"Cardout","verify":[],"maxRetries":3,"maxReviewRounds":3,"onMissingAc":true,` +
+		`"handleTimeMinutes":30,"mergeIntervalMinutes":15,"mergeLimit":5,"visibility":"private","parallel":3,"autoMerge":false,` +
+		`"mergeMethod":"merge","autoQueuedBy":"human","language":"","skills":[]}`
+	if got, err := json.Marshal(DefaultRules()); err != nil || string(got) != stored {
+		t.Errorf("rules = %s, %v; want %s", got, err, stored)
+	}
+	var r Rules
+	if err := json.Unmarshal([]byte(stored), &r); err != nil || !reflect.DeepEqual(r, DefaultRules()) {
+		t.Errorf("stored rules = %+v, %v", r, err)
 	}
 }

@@ -133,3 +133,38 @@ func TestParseRulesUTF8Only(t *testing.T) {
 		t.Errorf("UTF-8 text: verify = %q, %v", r.Verify, err)
 	}
 }
+
+// A file that sets every key, with every list full, stays within the limits.
+func TestParseRulesCostAllowsEveryKey(t *testing.T) {
+	text := `version: 1
+inherit: true
+repo: {hash: 3F9A1B2C, name: cardout}
+git: {default_branch: trunk, trailer: Card-Out}
+blocked: {max_retries: 5, max_review_rounds: 7, on_missing_ac: false}
+handle_time: 2h
+merge_check: {interval: 1m, limit: 100}
+seo: {visibility: public}
+verify:
+` + strings.Repeat("  - make test\n", 20) + `agents:
+  parallel: 8
+  auto_merge: true
+  merge_method: squash
+  auto_queued_by: any
+  language: zh-TW
+  skills: ` + skillList(MaxSkills) + "\n  steps:\n"
+	for _, step := range []string{StepPlan, StepProcess, StepVerify} {
+		text += "    " + step + ": {agent: claude, model: opus, skills: " + skillList(MaxSkills) + "}\n"
+	}
+	_, _, r, sources, err := MergeRules(nil, []byte(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range RuleKeys {
+		if sources[k] != FromRepo {
+			t.Errorf("source of %s = %q, want %q", k, sources[k], FromRepo)
+		}
+	}
+	if len(*r.Steps.Verify.Skills) != MaxSkills {
+		t.Errorf("steps = %s", r.Steps.Text())
+	}
+}

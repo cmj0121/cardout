@@ -18,9 +18,11 @@ type Card struct {
 	Pick      *Pick    `json:"pick"`
 	Branch    *string  `json:"branch"`
 	PR        *string  `json:"pr"`
-	Agent     *string  `json:"agent"` // agent name prefix that may pick it; null = any agent
-	Model     *string  `json:"model"` // model the working sub-agent should use; null = the coordinator's choice
-	Issue     *Issue   `json:"issue"` // the GitHub issue it was imported from; null = none
+	Agent     *string  `json:"agent"`           // agent name prefix that may pick it; null = any agent
+	Model     *string  `json:"model"`           // model the working sub-agent should use; null = the coordinator's choice
+	Steps     *Steps   `json:"steps,omitempty"` // its own agent, model and skills per step; nil when it sets none
+	Step      *Step    `json:"step"`            // the step it is in, derived; null when in none
+	Issue     *Issue   `json:"issue"`           // the GitHub issue it was imported from; null = none
 	CreatedAt string   `json:"createdAt"`
 	UpdatedAt string   `json:"updatedAt"`
 	// Activity is the card's log, ordered by insertion (seq), on a read or write of one card: never
