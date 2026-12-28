@@ -323,8 +323,6 @@ func (f FakeStore) SetRepoRead(context.Context, string, core.RepoRead) error { r
 
 func (f FakeStore) ListReadable(context.Context) ([]core.Repo, error) { return nil, f.Err }
 
-func (f FakeStore) SetVerifyBase(context.Context, string, *string) error { return f.Err }
-
 func (f FakeStore) SyncDefaults(context.Context, string, []byte, core.Actor) (core.Repo, core.Rules, error) {
 	return core.Repo{Hash: RepoA}, core.Rules{}, f.Err
 }
@@ -366,7 +364,7 @@ func (f FakeStore) RenewCard(context.Context, string, core.Actor) (core.Card, er
 	return f.card()
 }
 
-func (f FakeStore) SetStatus(context.Context, string, string, string, core.Actor) (core.Card, error) {
+func (f FakeStore) SetStatus(context.Context, string, string, string, core.Actor, ...string) (core.Card, error) {
 	return f.card()
 }
 
@@ -378,7 +376,7 @@ func (f FakeStore) RequestChanges(context.Context, string, string, core.Actor) (
 	return f.card()
 }
 
-func (f FakeStore) PassCard(context.Context, string, string, core.Actor) (core.Card, error) {
+func (f FakeStore) PassCard(context.Context, string, string, core.Actor, ...string) (core.Card, error) {
 	return f.card()
 }
 
@@ -439,5 +437,9 @@ func CallStore(st store.Store, m reflect.Method) []reflect.Value {
 			args[i] = reflect.Zero(in)
 		}
 	}
-	return reflect.ValueOf(st).MethodByName(m.Name).Call(args)
+	fn := reflect.ValueOf(st).MethodByName(m.Name)
+	if m.Type.IsVariadic() {
+		return fn.CallSlice(args)
+	}
+	return fn.Call(args)
 }

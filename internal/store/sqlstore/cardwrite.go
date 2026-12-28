@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -41,6 +42,9 @@ func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in core.NewCard, by co
 		return "", err
 	}
 	if _, _, err := core.CheckAssign(in.Agent, in.Model); err != nil {
+		return "", err
+	}
+	if _, err := core.CheckSteps(in.Steps, "steps"); err != nil {
 		return "", err
 	}
 	place := in.Place
@@ -88,7 +92,7 @@ func (s *SQL) checkNewParent(ctx context.Context, tx *sql.Tx, repo, typ string, 
 	return core.CheckPlacement(typ, &p.Type)
 }
 
-// insertRow inserts in's row at rank and its created event; the repo, fields and parent are
+// insertRow inserts in's row at rank and its created event, then one each for its steps and dependencies; the repo, fields and parent are
 // already checked.
 func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in core.NewCard, rank int64, by core.Actor) (string, error) {
 	subject := strings.TrimSpace(in.Subject)
@@ -101,6 +105,14 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in core.NewCard, rank i
 		return "", err
 	}
 	agent, model, err := core.CheckAssign(in.Agent, in.Model)
+	if err != nil {
+		return "", err
+	}
+	checked, err := core.CheckSteps(in.Steps, "steps")
+	if err != nil {
+		return "", err
+	}
+	steps, err := stepsJSON(checked)
 	if err != nil {
 		return "", err
 	}
@@ -121,14 +133,19 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in core.NewCard, rank i
 		return "", err
 	}
 	_, err = tx.ExecContext(ctx,
-		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model, issue_number, issue_url, depends_on, routine) "+
-			"VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-		key, in.Repo, nextID, in.Type, subject, strings.TrimSpace(in.Summary), string(acJSON), in.Parent, rank, at, at, agent, model, issueNumber, issueURL, deps, in.Routine)
+		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model, issue_number, issue_url, depends_on, routine, steps) "+
+			"VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		key, in.Repo, nextID, in.Type, subject, strings.TrimSpace(in.Summary), string(acJSON), in.Parent, rank, at, at, agent, model, issueNumber, issueURL, deps, in.Routine, steps)
 	if err != nil {
 		return "", err
 	}
 	if err := s.logEvent(ctx, tx, key, at, by, "created", text, "", ""); err != nil {
 		return "", err
+	}
+	if checked != nil {
+		if err := s.logEvent(ctx, tx, key, at, by, "edit", linkText("Steps", new(checked.Text())), "", ""); err != nil {
+			return "", err
+		}
 	}
 	if len(in.DependsOn) > 0 {
 		return key, s.logEvent(ctx, tx, key, at, by, "link", dependsText(in.DependsOn), "", "")
@@ -236,6 +253,20 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p core.CardPatch, by c
 				changed = append(changed, linkText("Model", model))
 			}
 		}
+		if p.SetSteps {
+			steps, err := core.CheckSteps(p.Steps, "steps")
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(steps, c.Steps) {
+				next.Steps = steps
+				var text *string
+				if steps != nil {
+					text = new(steps.Text())
+				}
+				changed = append(changed, linkText("Steps", text))
+			}
+		}
 		if p.DependsOn != nil {
 			deps, err := s.checkDeps(ctx, tx, next, *p.DependsOn)
 			if err != nil {
@@ -308,10 +339,14 @@ func (s *SQL) UpdateCard(ctx context.Context, key string, p core.CardPatch, by c
 		if err != nil {
 			return err
 		}
+		steps, err := stepsJSON(next.Steps)
+		if err != nil {
+			return err
+		}
 		at := s.stamp()
 		_, err = tx.ExecContext(ctx,
-			s.q("UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, agent = ?, model = ?, depends_on = ?, routine = ?, stacked_on = ?, updated_at = ? WHERE key = ?"),
-			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, next.Branch, next.PR, next.Agent, next.Model, deps, next.Routine, next.StackedOn, at, key)
+			s.q("UPDATE cards SET subject = ?, summary = ?, ac = ?, type = ?, parent = ?, branch = ?, pr = ?, agent = ?, model = ?, steps = ?, depends_on = ?, routine = ?, stacked_on = ?, updated_at = ? WHERE key = ?"),
+			next.Subject, next.Summary, string(acJSON), next.Type, next.Parent, next.Branch, next.PR, next.Agent, next.Model, steps, deps, next.Routine, next.StackedOn, at, key)
 		if err != nil {
 			return err
 		}
@@ -373,12 +408,24 @@ func (s *SQL) checkParent(ctx context.Context, q querier, c core.Card, parent st
 	return nil
 }
 
-// linkText describes setting or clearing a card field such as a branch, pull request, agent or model.
+// linkText describes setting or clearing a card field such as a branch, pull request, agent, model or steps.
 func linkText(what string, v *string) string {
 	if v == nil {
 		return what + " cleared"
 	}
 	return what + " set to " + *v
+}
+
+// stepsJSON is the stored form of a card's checked steps: NULL when it sets none.
+func stepsJSON(steps *core.Steps) (*string, error) {
+	if steps == nil {
+		return nil, nil
+	}
+	b, err := json.Marshal(steps)
+	if err != nil {
+		return nil, err
+	}
+	return new(string(b)), nil
 }
 
 func (s *SQL) Comment(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {

@@ -28,13 +28,14 @@ type Rules struct {
 	HandleTime      int      `json:"handleTimeMinutes"`
 	MergeInterval   int      `json:"mergeIntervalMinutes"`
 	MergeLimit      int      `json:"mergeLimit"`
-	Visibility      string   `json:"visibility"`   // "public" or "private"
-	Parallel        int      `json:"parallel"`     // sub-agents working cards at the same time, 1..8
-	AutoMerge       bool     `json:"autoMerge"`    // the agent merges a passed card's pull request itself
-	MergeMethod     string   `json:"mergeMethod"`  // merge, rebase or squash: how a pull request lands on the default branch
-	AutoQueuedBy    string   `json:"autoQueuedBy"` // human or any: queued_by that auto passes to card_wait
-	Language        string   `json:"language"`     // BCP 47 tag agents write card text in; "" leaves it to them
-	Skills          []string `json:"skills"`       // skills every agent invokes, in order, to work a card; never nil
+	Visibility      string   `json:"visibility"`      // "public" or "private"
+	Parallel        int      `json:"parallel"`        // sub-agents working cards at the same time, 1..8
+	AutoMerge       bool     `json:"autoMerge"`       // the agent merges a passed card's pull request itself
+	MergeMethod     string   `json:"mergeMethod"`     // merge, rebase or squash: how a pull request lands on the default branch
+	AutoQueuedBy    string   `json:"autoQueuedBy"`    // human or any: queued_by that auto passes to card_wait
+	Language        string   `json:"language"`        // BCP 47 tag agents write card text in; "" leaves it to them
+	Skills          []string `json:"skills"`          // skills every agent invokes, in order, to work a card; never nil
+	Steps           *Steps   `json:"steps,omitempty"` // who works each step of a card and its skills; nil when none is set
 }
 
 // MaxRulesText is the largest .cardout.yaml accepted, in bytes.
@@ -119,6 +120,7 @@ type rulesAgents struct {
 	AutoQueuedBy *string   `yaml:"auto_queued_by"`
 	Language     *string   `yaml:"language"`
 	Skills       *[]string `yaml:"skills"`
+	Steps        *Steps    `yaml:"steps"` // its keys are the json tags
 }
 
 var trailerPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
@@ -141,21 +143,29 @@ func parseLanguage(text string) (string, error) {
 // skillPattern is the shape of a skill name such as wisdom:code or plugin/skill.
 var skillPattern = regexp.MustCompile(`^[A-Za-z0-9_:/-]{1,100}$`)
 
-// MaxSkills is the most skills agents.skills may list.
+// checkSkill checks one skill name; key names the list it is in.
+func checkSkill(name, key string) error {
+	if !skillPattern.MatchString(name) {
+		return Errorf(Invalid, "%s must list skill names of 1..100 [A-Za-z0-9_:/-], such as wisdom:code", key)
+	}
+	return nil
+}
+
+// MaxSkills is the most skills agents.skills, or a step's skills, may list.
 const MaxSkills = 20
 
-// parseSkills checks the agents.skills names, keeping their order.
-func parseSkills(names []string) ([]string, error) {
+// parseSkills checks the skill names listed under key, keeping their order.
+func parseSkills(names []string, key string) ([]string, error) {
 	if len(names) > MaxSkills {
-		return nil, Errorf(Invalid, "agents.skills has %d items, the limit is %d", len(names), MaxSkills)
+		return nil, Errorf(Invalid, "%s has %d items, the limit is %d", key, len(names), MaxSkills)
 	}
 	skills := make([]string, 0, len(names))
 	for _, name := range names {
-		if !skillPattern.MatchString(name) {
-			return nil, Errorf(Invalid, "agents.skills must list skill names of 1..100 [A-Za-z0-9_:/-], such as wisdom:code")
+		if err := checkSkill(name, key); err != nil {
+			return nil, err
 		}
 		if slices.Contains(skills, name) {
-			return nil, Errorf(Invalid, "agents.skills lists %s twice", name)
+			return nil, Errorf(Invalid, "%s lists %s twice", key, name)
 		}
 		skills = append(skills, name)
 	}
@@ -399,7 +409,12 @@ func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 		}
 	}
 	if f.Agents != nil && f.Agents.Skills != nil {
-		if r.Skills, err = parseSkills(*f.Agents.Skills); err != nil {
+		if r.Skills, err = parseSkills(*f.Agents.Skills, "agents.skills"); err != nil {
+			return "", "", Rules{}, err
+		}
+	}
+	if f.Agents != nil {
+		if r.Steps, err = CheckSteps(f.Agents.Steps, "agents.steps"); err != nil {
 			return "", "", Rules{}, err
 		}
 	}
@@ -427,6 +442,7 @@ var RuleKeys = []string{
 	"git.default_branch", "git.trailer", "verify", "blocked.max_retries", "blocked.max_review_rounds",
 	"blocked.on_missing_ac", "handle_time", "merge_check.interval", "merge_check.limit", "seo.visibility", "agents.parallel",
 	"agents.auto_merge", "agents.merge_method", "agents.auto_queued_by", "agents.language", "agents.skills",
+	"agents.steps.plan", "agents.steps.process", "agents.steps.verify",
 }
 
 // sets reports which RuleKeys the file sets.
@@ -449,6 +465,9 @@ func (f rulesFile) sets() map[string]bool {
 		m["agents.parallel"], m["agents.auto_merge"] = a.Parallel != nil, a.AutoMerge != nil
 		m["agents.auto_queued_by"], m["agents.language"] = a.AutoQueuedBy != nil, a.Language != nil
 		m["agents.skills"], m["agents.merge_method"] = a.Skills != nil, a.MergeMethod != nil
+		for _, step := range []string{StepPlan, StepProcess, StepVerify} {
+			m["agents.steps."+step] = a.Steps.of(step) != nil
+		}
 	}
 	return m
 }
@@ -495,6 +514,10 @@ func overlay(home, repo rulesFile) rulesFile {
 			Parallel: over(h.Parallel, r.Parallel), AutoMerge: over(h.AutoMerge, r.AutoMerge),
 			AutoQueuedBy: over(h.AutoQueuedBy, r.AutoQueuedBy), Language: over(h.Language, r.Language),
 			Skills: over(h.Skills, r.Skills), MergeMethod: over(h.MergeMethod, r.MergeMethod),
+			// A step is one unit, as a list is: the repository's replaces the home file's whole.
+			Steps: both(h.Steps, r.Steps, func(h, r Steps) Steps {
+				return Steps{Plan: over(h.Plan, r.Plan), Process: over(h.Process, r.Process), Verify: over(h.Verify, r.Verify)}
+			}),
 		}
 	})
 	return out

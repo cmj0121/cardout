@@ -32,7 +32,8 @@ func TestValidateBoard(t *testing.T) {
 	b := validBoard()
 	r := &b.Repositories[0]
 	// what a file from before these fields leaves out is filled in
-	*r.Rules = Rules{DefaultBranch: "main", MaxRetries: 3, HandleTime: 30, MergeInterval: 15, MergeLimit: 5}
+	*r.Rules = Rules{DefaultBranch: "main", MaxRetries: 3, HandleTime: 30, MergeInterval: 15, MergeLimit: 5,
+		Steps: &Steps{Plan: &StepSetting{Agent: new(" Codex ")}, Verify: &StepSetting{}}}
 	r.Cards[1].Activity = nil
 	r.Cards[1].Summary, r.Cards[1].AC = "  why  ", []string{" done "}
 	if err := ValidateBoard(b); err != nil {
@@ -42,6 +43,9 @@ func TestValidateBoard(t *testing.T) {
 	if got := *r.Rules; got.Verify == nil || got.Skills == nil || got.Visibility != "private" || got.Parallel != want.Parallel ||
 		got.MaxReviewRounds != want.MaxReviewRounds {
 		t.Errorf("rules = %+v", got)
+	}
+	if got := r.Rules.Steps; got == nil || got.Text() != "plan (codex)" {
+		t.Errorf("rules steps = %s", got.Text())
 	}
 	if c := r.Cards[1]; c.Activity == nil || c.Summary != "why" || c.AC[0] != "done" {
 		t.Errorf("card = %+v", c)
@@ -100,6 +104,9 @@ func TestValidateBoardRejects(t *testing.T) {
 		{"rules defaultBranch", func(b *BoardFile) { repo(b).Rules.DefaultBranch = "a b" }},
 		{"rules maxRetries is 0", func(b *BoardFile) { repo(b).Rules.MaxRetries = 0 }},
 		{"rules parallel is 9", func(b *BoardFile) { repo(b).Rules.Parallel = 9 }},
+		{"repository " + boardHash + " rules steps.verify.agent must start with", func(b *BoardFile) {
+			repo(b).Rules.Steps = &Steps{Verify: &StepSetting{Agent: new("no good")}}
+		}},
 		{"rules sync fields but no rules", func(b *BoardFile) { repo(b).Rules = nil }},
 		{"nextId must be at least 1", func(b *BoardFile) { repo(b).NextID = 0 }},
 		{"bad card id 0", func(b *BoardFile) { task(b).ID = 0 }},
@@ -135,6 +142,9 @@ func TestValidateBoardRejects(t *testing.T) {
 		{"is not above card id", func(b *BoardFile) { repo(b).NextID = 2 }},
 		{"agent must start with a letter", func(b *BoardFile) { task(b).Agent = new("no good") }},
 		{"model must start with", func(b *BoardFile) { task(b).Model = new("no good") }},
+		{"steps.plan.model must start with", func(b *BoardFile) {
+			task(b).Steps = &Steps{Plan: &StepSetting{Model: new("no good")}}
+		}},
 		{"issue number must be positive", func(b *BoardFile) { task(b).Issue = &Issue{URL: "https://github.com/o/r/issues/1"} }},
 		{"is linked to another card", func(b *BoardFile) {
 			issue := Issue{Number: 1, URL: "https://github.com/o/r/issues/1"}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -51,11 +52,25 @@ func Bind(c *gin.Context, v any) error {
 	if err != nil {
 		return err
 	}
+	return bindFields(fields, v)
+}
+
+// BindJSON is Bind for an object inside a body.
+func BindJSON(raw []byte, v any) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	return bindFields(fields, v)
+}
+
+func bindFields(fields map[string]json.RawMessage, v any) error {
 	allowed := map[string]reflect.StructField{}
 	t := reflect.TypeOf(v).Elem()
 	for i := range t.NumField() {
 		f := t.Field(i)
-		allowed[f.Tag.Get("json")] = f
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		allowed[name] = f
 	}
 	rv := reflect.ValueOf(v).Elem()
 	for name, raw := range fields {

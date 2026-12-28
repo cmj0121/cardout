@@ -78,7 +78,10 @@ card。指不到該儲存庫任何 card 的 key 會被略過；同時給了多�
 在 `PATCH` 中傳入 `"parent": null` 即清除上層，
 傳入 `"branch": null` 或 `"pr": null` 則清除 branch 或 pull request；`pr` 必須是 `http` 或 `https` URL。
 建立 card 與 `PATCH` 也接受 `agent` 與 `model`，即 card 的 [agent 與 model](cards.zh-TW.md#agent-與-model)；
-傳入 `null` 或空字串則清除。兩者也接受 `dependsOn`，即 card [相依](lifecycle.zh-TW.md#相依)的 card 鍵值清單；
+傳入 `null` 或空字串則清除。兩者也接受 `steps`，即 card 自己在各[步驟](repo-rules.zh-TW.md#步驟)的 agent、model 與
+skill，例如 `{"plan": {"model": "opus"}, "verify": {"agent": "codex", "skills": ["wisdom:review"]}}`。`PATCH` 會取代
+card 的所有步驟設定，所以要保留的也得一併送出；傳入 `null` 則全部清除，每次變更記一筆 `edit` event。其中有未知的鍵或
+不合格的值時回應 `invalid`。兩者也接受 `dependsOn`，即 card [相依](lifecycle.zh-TW.md#相依)的 card 鍵值清單；
 傳入 `[]` 則清除。`PATCH` 也接受 `stackedOn`，即 task 或 bug [疊著的](lifecycle.zh-TW.md#疊著的-card) card；
 傳入 `null` 或空字串則清除，每次變更記一筆 `link` event（`Stack cleared` 或 `Stacked on <key>`）。
 建卡與 `PATCH` 也接受 `routine`（`true` 或 `false`），把 task 標成或取消
@@ -120,7 +123,7 @@ epic 與 story 不計入。`blocked` 依排序列出該 repo 被 blocked 的 tas
 
 `POST /cards/:key/tree` 以送出請求的人為 actor，在 goal 底下建立 card，例如被 block 的 goal 所提議的 card。
 `roots` 是 card 樹的清單，每棵的欄位與 `card_file_tree` 的 `root` 相同（`type`、`subject`、`summary`、`ac`、
-`ref`、`depends_on`、`for_agent`、`model`、`routine`、`children`），提議的 JSON 可原樣送入。`depends_on` 接受既有
+`ref`、`depends_on`、`for_agent`、`model`、`steps`、`routine`、`children`），提議的 JSON 可原樣送入。`depends_on` 接受既有
 card 的鍵值，或同一個請求中（任一棵 root）列在前面的 card 的 `ref`：card 一棵 root 接一棵建立，每張都在它的子 card
 之前，所以被依賴的 card 要列在依賴它的 card 之前。指向較晚 card 的 `ref`，或 `<T1>` 這類自創的佔位符，都不會建立任何
 card。所有 root 在同一個 transaction 裡建立在
@@ -166,6 +169,8 @@ type、上層或（看板上顯示的）status 有變的每張 card，含 `key`�
 | `hierarchyViolation`                   | 違反[層級](cards.zh-TW.md#類型與階層)的原因，否則為 `null`。             |
 | `pick`                                 | agent 持有 card 時為 `{at, agent, model, leaseUntil}`，否則為 `null`。   |
 | `branch`、`pr`、`agent`、`model`       | 工作成果的位置與由誰處理；未設定時為 `null`。                            |
+| `steps`                                | 它自己在各步驟的 agent、model 與 skill；沒有設定時不帶。                 |
+| `step`                                 | 它所處的步驟與由誰處理（見下方）；不在任何步驟時為 `null`。              |
 | `issue`                                | 連結的 [GitHub issue](#github-issue)，否則為 `null`。                    |
 | `dependsOn`、`waitingOn`、`closedDeps` | 它的[相依](lifecycle.zh-TW.md#相依)：全部、尚未完成的、未完成就關閉的。  |
 | `stackedOn`                            | [疊著的](lifecycle.zh-TW.md#疊著的-card) base card，否則為 `null`。      |
@@ -184,6 +189,11 @@ type、上層或（看板上顯示的）status 有變的每張 card，含 `key`�
 負數，也不連續，所以既不是位置也不是數量；只能拿同一個儲存庫的兩個 `rank` 比大小。移動 card 只會改那張 card 的
 `rank`，偶爾才會把整個儲存庫的 card 全部重新給值。
 
+`step` 為 `{name, agent, model, source, skills, enforced}`：`name` 是 `plan`、`process` 或 `verify`；`agent` 與 `model`
+是現在誰能認領 card（`null` 表示不限）；`source` 是這兩項的來源（`step`、`card`、`rules` 或 `""`）；`skills` 是這個步驟要
+執行的 skill；`enforced` 為 `true` 表示 `skills` 全部回報之後，card 才能離開這個步驟。它在每次讀取時由 card 與生效中的規則算出，不會儲存
+（見 [MCP](mcp.zh-TW.md#步驟)）。
+
 `blockCause` 說明 card 怎麼進入 `blocked`：`retry_limit`（驗證失敗達 `maxRetries` 次）、`merge_limit`（`mergeLimit`
 次 merge 檢查後仍未落地）、`review_limit`（Request changes 達 `maxReviewRounds` 次）、`missing_ac`（pick 時沒有
 acceptance criteria）、`base_closed`（疊著的 base card 在 merge 檢查看到它落地前就關閉）、agent 給 `card_block` 的 `cause`
@@ -201,7 +211,7 @@ acceptance criteria）、`base_closed`（疊著的 base card 在 merge 檢查看
 `merge` 或 `reinit`（routine task 的一輪結束，從 `initial` 重新開始）；狀態移動還帶有 `from` 與 `to`。
 
 `model` 是 card 要求的 model，`pick.model` 是持有者向 MCP 的 `card_pick` 回報的 model，沒回報時為 `null`；有回報時
-`pick` 事件的文字為 `Picked (model <model>)`。REST API 沒有認領或等待的路由：它設定與清除 card 的 `model` 並顯示
+`pick` 事件的文字為 `Picked (model <model>)`。REST API 沒有認領或等待的路由：它設定與清除 card 的 `model` 與 `steps`，並顯示
 `pick.model`，決定哪個 agent 能認領的 [token 比對](mcp.zh-TW.md#輸入)只由 MCP 的 `card_pick` 與 `card_wait` 檢查。
 回報的 model 是 agent 對自己的說法，不是安全邊界。
 

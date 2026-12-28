@@ -909,10 +909,10 @@ bin/cardout migrate down-to 3
 降到 3 會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
 請在 **Repo setup** 為每個私有儲存庫重新加上 token。
 
-目前的資料表版本為 41。版本 8 起各自加入欄位、資料表或 policy，或改寫已儲存的值；降到它之前，會連同其值刪除它加入的
-內容。要退回版本 N 之前的版本，請降到 N − 1。下表列出到 25 為止的版本（另見 [Workspace](#workspace)），以及 40 與 41；
+目前的資料表版本為 42。版本 8 起各自加入欄位、資料表或 policy，或改寫已儲存的值；降到它之前，會連同其值刪除它加入的
+內容。要退回版本 N 之前的版本，請降到 N − 1。下表列出到 25 為止的版本（另見 [Workspace](#workspace)），以及 40 到 42；
 降到 40 之前會一併刪除停用紀錄：`down-to 39` 之後，已停用的使用者可以再次登入；`down-to 40` 則會刪除每個儲存庫的審核狀態，
-請先依照[審核新的儲存庫](#審核新的儲存庫)中的順序處理。使用的 PostgreSQL 不是內附的那一個時，每次升級前請先備份
+請先依照[審核新的儲存庫](#審核新的儲存庫)中的順序處理；版本 42 的順序見下方。使用的 PostgreSQL 不是內附的那一個時，每次升級前請先備份
 資料庫（`pg_dump`，見[備份與還原](#備份與還原)），因為 `make up` 不會 dump 它。
 
 | 版本 | 加入的內容                                             |
@@ -937,10 +937,22 @@ bin/cardout migrate down-to 3
 | 25   | 每個 workspace 連結的 GitHub App installation。        |
 | 40   | 所有登入過的人、他們是否停用，以及管理員的 user id。   |
 | 41   | CardOut 管理員是否核准了每個儲存庫；既有的都是已核准。 |
+| 42   | Card 自己在各步驟的 agent、model 與 skill。            |
 
 ```sh
 bin/cardout migrate down-to 7
 ```
+
+**升級到版本 42，以及退回。** 版本 42 加入了[步驟](repo-rules.zh-TW.md#步驟)。舊版本不認得 `agents.steps`，會拒絕含有它的
+檔案，所以請先升級每一台會讀這個檔案的伺服器，再到儲存庫的 `.cardout.yaml` 或 home 檔案設定步驟。要退回版本 42 之前的
+版本時：
+
+1. 這個版本仍在運作時，把 `agents.steps` 從每個儲存庫的 `.cardout.yaml` 與每個 home 檔案中移除。只要其中一處還留著，
+   舊版本的每次 `repo_sync` 都會失敗。
+2. 對每個儲存庫執行一次 `repo_sync`，讓伺服器存下不含它的規則與 home 全域預設。
+3. 停止伺服器，用這個版本的執行檔執行 `cardout migrate down-to 41`。這會刪除 card 自己的步驟設定。
+4. 啟動舊版本。這個版本匯出的 board 檔案，只要其中的 card 或儲存庫規則帶有步驟設定，舊版本就會拒絕匯入；請改用
+   舊版本重新匯出。
 
 ### 非 superuser 的 role
 

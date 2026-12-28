@@ -162,6 +162,14 @@ func setStatus(t *testing.T, s *SQL, key, status string) {
 	}
 }
 
+// setVerifyBase gives key the verify base sha whatever state it is in.
+func setVerifyBase(t *testing.T, s *SQL, key, sha string) {
+	t.Helper()
+	if _, err := s.db.Exec(s.q("UPDATE cards SET verify_base = ? WHERE key = ?"), sha, key); err != nil {
+		t.Fatalf("setVerifyBase: %v", err)
+	}
+}
+
 func setPick(t *testing.T, s *SQL, key string) {
 	t.Helper()
 	if _, err := s.db.Exec(s.q("UPDATE cards SET pick_at = 'x', pick_agent = 'claude', lease_at = '2026-12-01T00:00:00.000Z' WHERE key = ?"), key); err != nil {
@@ -313,11 +321,40 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// openStore opens a fresh store on the current backend.
+// openStore opens a fresh store on the current backend. A SQLite one starts from a copy of
+// migratedSQLite: running every migration for each test takes most of the suite's time under -race.
 func openStore(t *testing.T, opts ...Option) *SQL {
 	t.Helper()
-	return openConfig(t, testDB(t), opts...)
+	cfg := testDB(t)
+	if cfg.Driver == "sqlite" {
+		db, err := migratedSQLite()
+		if err == nil {
+			err = os.WriteFile(cfg.DSN, db, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return openConfig(t, cfg, opts...)
 }
+
+// migratedSQLite returns the bytes of an empty SQLite database at the latest schema.
+var migratedSQLite = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "cardout-sqlstore")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "cardout.db")
+	s, err := Open(context.Background(), Config{Driver: "sqlite", DSN: path})
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Close(); err != nil { // a closed database has no -wal file left to copy
+		return nil, err
+	}
+	return os.ReadFile(path)
+})
 
 // testDB names a fresh database on the current backend: a temp SQLite file, or a
 // PostgreSQL schema of its own, dropped when the test ends. Opening it twice opens

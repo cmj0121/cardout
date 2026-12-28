@@ -345,9 +345,6 @@ var writes = []write{
 	{name: "QueueCard an epic, one change for each card it queued", want: stale, run: func(e *seeded, by core.Actor) error {
 		return many(e.st.QueueCard(e.ctx, k(epic), "", by))
 	}},
-	{name: "SetVerifyBase", want: unflagged, run: func(e *seeded, by core.Actor) error {
-		return e.st.SetVerifyBase(e.ctx, k(task), new(apptest.SHA(1)))
-	}},
 	{name: "MoveCard into a gap with no rank left", want: resync,
 		prep: func(e *seeded) core.Actor {
 			// each move between the same two cards halves the gap: the next one finds it used up

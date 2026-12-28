@@ -115,7 +115,7 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]core.B
 	rows, err := q.QueryContext(ctx, s.q(`
 		SELECT key, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, lease_at,
 			branch, pr, created_at, updated_at, passed_at, verify_failures, review_rounds, merge_checks, merge_due_at, verify_base,
-			agent, model, issue_number, issue_url, stacked_on, depends_on, block_cause, routine, round
+			agent, model, issue_number, issue_url, stacked_on, depends_on, block_cause, routine, round, steps
 		FROM cards WHERE repo = ? ORDER BY rank, id`), hash)
 	if err != nil {
 		return nil, err
@@ -125,16 +125,21 @@ func (s *SQL) exportCards(ctx context.Context, q querier, hash string) ([]core.B
 	for rows.Next() {
 		var c core.BoardCard
 		var ac string
-		var parent, pickAt, pickAgent, leaseAt, branch, pr, passed, due, base, agent, model, issueURL, stacked, deps, cause sql.NullString
+		var parent, pickAt, pickAgent, leaseAt, branch, pr, passed, due, base, agent, model, issueURL, stacked, deps, cause, steps sql.NullString
 		var issueNumber sql.NullInt64
 		if err := rows.Scan(&c.Key, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac, &parent, &c.Rank,
 			&pickAt, &pickAgent, &leaseAt, &branch, &pr, &c.CreatedAt, &c.UpdatedAt, &passed,
-			&c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &due, &base, &agent, &model, &issueNumber, &issueURL, &stacked, &deps, &cause, &c.Routine, &c.Round); err != nil {
+			&c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &due, &base, &agent, &model, &issueNumber, &issueURL, &stacked, &deps, &cause, &c.Routine, &c.Round, &steps); err != nil {
 			return nil, err
 		}
 		if deps.Valid {
 			if err := json.Unmarshal([]byte(deps.String), &c.DependsOn); err != nil {
 				return nil, fmt.Errorf("card %s depends_on: %w", c.Key, err)
+			}
+		}
+		if steps.Valid {
+			if err := json.Unmarshal([]byte(steps.String), &c.Steps); err != nil {
+				return nil, fmt.Errorf("card %s steps: %w", c.Key, err)
 			}
 		}
 		if issueNumber.Valid {

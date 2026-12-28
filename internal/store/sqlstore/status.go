@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/cmj0121/cardout/internal/core"
@@ -50,7 +51,15 @@ func (s *SQL) moveStatus(ctx context.Context, tx *sql.Tx, c core.Card, to, cause
 	} else {
 		extra += ", " + clearCause
 	}
-	_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET status = ?1, updated_at = ?2"+extra+" WHERE key = ?3"), args...)
+	base, err := s.newVerifyBase(ctx, tx, c, to)
+	if err != nil {
+		return core.Card{}, nil, err
+	}
+	if base != nil {
+		extra += ", verify_base = ?4"
+		args = append(args, *base)
+	}
+	_, err = tx.ExecContext(ctx, s.q("UPDATE cards SET status = ?1, updated_at = ?2"+extra+" WHERE key = ?3"), args...)
 	if err != nil {
 		return core.Card{}, nil, err
 	}
@@ -65,6 +74,24 @@ func (s *SQL) moveStatus(ctx context.Context, tx *sql.Tx, c core.Card, to, cause
 	}
 	card, err := s.mustFind(ctx, tx, c.Key)
 	return card, blocked, err
+}
+
+// newVerifyBase returns the default-branch head ctx carries (store.WithVerifyBase) for c to take as
+// its verify base on its move to status to; nil when it takes none: to is not verifying, c has one
+// already, or its repository was closed or replaced since the head was read.
+func (s *SQL) newVerifyBase(ctx context.Context, tx *sql.Tx, c core.Card, to string) (*string, error) {
+	sha, url, ok := store.VerifyBase(ctx, c.Repo)
+	if !ok || to != "verifying" || c.VerifyBase != nil {
+		return nil, nil
+	}
+	err := s.unchanged(ctx, tx, c.Repo, url)
+	if core.CodeOf(err) == core.NotApproved || errors.Is(err, store.ErrReplaced) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sha, nil
 }
 
 // blockStacked blocks the open cards stacked on base, which was closed before the board saw its

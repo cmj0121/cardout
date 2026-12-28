@@ -79,7 +79,12 @@ is `invalid`. The board follows every page and shows the whole list.
 `place` is `top` or `bottom` (the default).
 `"parent": null` in a `PATCH` clears the parent, and `"branch": null` or `"pr": null` clears the branch or pull
 request; `pr` must be an `http` or `https` URL. Filing and `PATCH` also take `agent` and `model`, the card's
-[agent and model](cards.md#agent-and-model); `null` or an empty string clears them. They also take `dependsOn`, a
+[agent and model](cards.md#agent-and-model); `null` or an empty string clears them.
+Filing and `PATCH` also take `steps`, the card's own agent, model and skills per [step](repo-rules.md#steps), such as
+`{"plan": {"model": "opus"}, "verify": {"agent": "codex", "skills": ["wisdom:review"]}}`. A `PATCH` replaces all of the
+card's steps, so send the ones to keep too, and `null` clears them; each change is logged as an `edit` event. An
+unknown key inside, or a bad value, is `invalid`.
+They also take `dependsOn`, a
 list of card keys the card [depends on](lifecycle.md#dependencies); `[]` clears it. `PATCH` takes `stackedOn`, the
 card a task or bug is [stacked on](lifecycle.md#stacked-cards); `null` or an empty string clears it, each change
 logged as a `link` event (`Stack cleared` or `Stacked on <key>`). Filing and `PATCH` also take `routine`, `true`
@@ -125,7 +130,7 @@ are [reviewed](#repositories), a `created` one comes back with `review` `pending
 
 `POST /cards/:key/tree` files cards beneath a goal as the person who sends it, such as the cards a blocked goal
 proposes. `roots` lists card trees, each with the fields of `card_file_tree`'s `root` (`type`, `subject`, `summary`,
-`ac`, `ref`, `depends_on`, `for_agent`, `model`, `routine`, `children`), so a proposal's JSON goes in as it is.
+`ac`, `ref`, `depends_on`, `for_agent`, `model`, `steps`, `routine`, `children`), so a proposal's JSON goes in as it is.
 `depends_on` takes an existing card's key or the `ref` of a card listed earlier in the same request, in any root: the
 cards are filed root by root, each card before its children, so list a card before any card that depends on it. A
 `ref` of a later card, or an invented placeholder such as `<T1>`, files nothing. Every root is filed
@@ -175,6 +180,8 @@ Every endpoint that returns a card returns the same fields:
 | `hierarchyViolation`                   | Why it breaks the [hierarchy](cards.md#types-and-hierarchy), else `null`.   |
 | `pick`                                 | `{at, agent, model, leaseUntil}` while an agent holds it, else `null`.      |
 | `branch`, `pr`, `agent`, `model`       | Where the work lives and who works it; `null` when unset.                   |
+| `steps`                                | Its own agent, model and skills per step; left out when it sets none.       |
+| `step`                                 | The step it is in and who works it (below), or `null` when in none.         |
 | `issue`                                | The linked GitHub issue, else `null` (see [GitHub issues](#github-issues)). |
 | `dependsOn`, `waitingOn`, `closedDeps` | Its [dependencies](lifecycle.md#dependencies): all, waiting, closed undone. |
 | `stackedOn`                            | The card its branch is [stacked on](lifecycle.md#stacked-cards), or `null`. |
@@ -193,6 +200,11 @@ Every endpoint that returns a card returns the same fields:
 within the repository, may be negative, and is not contiguous, so it is neither a position nor a count; only compare
 two ranks of the same repository. A move changes the moved card's `rank` alone, except that now and then it gives
 every card of the repository a new one.
+
+`step` is `{name, agent, model, source, skills, enforced}`: `name` is `plan`, `process` or `verify`, `agent` and `model`
+who may pick the card now (`null` for any), `source` where those two come from (`step`, `card`, `rules` or `""`),
+`skills` what to run in the step and `enforced`, when `true`, that every one of `skills` must be reported before the card
+can leave it. It is worked out on every read from the card and the rules in force, never stored (see [MCP](mcp.md#steps)).
 
 `blockCause` names how the card entered `blocked`: `retry_limit` (verification failed `maxRetries` times),
 `merge_limit` (not landed after `mergeLimit` merge checks), `review_limit` ("Request changes" `maxReviewRounds`
@@ -215,7 +227,8 @@ move also carries `from` and `to`.
 
 `model` is the model the card asks for, and `pick.model` the one its holder reported to MCP's `card_pick`, `null` when
 it reported none; with one, the `pick` event's text reads `Picked (model <model>)`. The REST API has no pick or wait
-route: it sets and clears a card's `model` and shows `pick.model`, while the [token match](mcp.md#inputs) that decides
+route: it sets and clears a card's `model` and `steps` and shows `pick.model`, while the
+[token match](mcp.md#inputs) that decides
 which agent may pick the card is checked only by MCP's `card_pick` and `card_wait`. A reported model is what the agent
 says about itself, not a security boundary.
 

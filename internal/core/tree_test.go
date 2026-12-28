@@ -92,6 +92,7 @@ func TestValidateTree(t *testing.T) {
 		{"no subject", task(" "), "subject is required"},
 		{"bad agent", NewTree{Type: "task", Subject: "x", Agent: new("no good")}, "agent must start with a letter"},
 		{"bad model", NewTree{Type: "task", Subject: "x", Model: new("no good")}, "model must start with a letter or digit"},
+		{"bad step", NewTree{Type: "task", Subject: "x", Steps: &Steps{Plan: &StepSetting{Agent: new("no good")}}}, "steps.plan.agent must start with a letter"},
 		{"a routine story", NewTree{Type: "story", Subject: "x", Routine: true}, "only a task can be routine, not a story"},
 		{"a story beneath a story", story(NewTree{Type: "story", Subject: " inner "}), `"inner": a story can sit only beneath an epic, not beneath a story`},
 		{"a bad card beneath", story(task("ok"), task("")), "subject is required"},

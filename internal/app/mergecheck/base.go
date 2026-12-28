@@ -4,6 +4,7 @@ package mergecheck
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"time"
 
@@ -14,32 +15,37 @@ import (
 // headTimeout caps the default-branch head read when a card enters verifying.
 const headTimeout = 10 * time.Second
 
-// RecordBase stores the default-branch head as the verify base of card, which has just moved
-// to verifying: the remote head, else the repo's scan cursor, else none. A card that already has
-// a verify base keeps it, so a trailer that landed after its first move to verifying still counts
-// once it comes back to verifying (a routine round clears it). It returns the card as stored
-// afterwards; a failure is logged and card returned unchanged, unlogged when its repository is closed or
-// was replaced meanwhile.
-func (m *Checker) RecordBase(ctx context.Context, card core.Card) core.Card {
-	if card.Status != "verifying" || card.VerifyBase != nil {
-		return card
+// headPattern is a full commit SHA.
+var headPattern = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// ReadBase reads the default-branch head for the move of key from status from to verifying: the
+// remote head, else the repo's scan cursor. It is called before the move, which stores what the context
+// it returns carries as the card's verify base, so nothing that lands once the card is verifying is
+// missed. It returns ctx unchanged, without a read, when key is not a task or bug in from, or has a
+// verify base: it keeps that, so a trailer that landed after its first move to verifying still counts once
+// it comes back (a routine round clears it). So it does when there is no head; a failure is
+// logged, unless its repository is closed or was replaced meanwhile.
+func (m *Checker) ReadBase(ctx context.Context, key, from string) context.Context {
+	card, err := m.st.GetCard(ctx, key)
+	if err != nil || core.IsGoal(card) || card.Status != from || card.VerifyBase != nil {
+		return ctx // the move answers for a card that is missing or cannot make it
 	}
-	ctx = store.AllowReadOnly(ctx)
-	repo, err := store.FindRepo(ctx, m.st, card.Repo)
+	rctx := store.AllowReadOnly(ctx)
+	repo, err := store.FindRepo(rctx, m.st, card.Repo)
 	if err == nil {
-		ctx = store.ReadOf(ctx, repo)
 		var base *string
-		if base, err = m.head(ctx, repo); err == nil {
-			err = m.st.SetVerifyBase(ctx, card.Key, base)
+		base, err = m.head(store.ReadOf(rctx, repo), repo)
+		if err == nil && base != nil && !headPattern.MatchString(*base) {
+			err = core.Errorf(core.Invalid, "verify base must be a 40 or 64 hex digit commit SHA")
+		}
+		if err == nil && base != nil {
+			return store.WithVerifyBase(ctx, repo, *base)
 		}
 	}
-	if err == nil {
-		card, err = m.st.GetCard(ctx, card.Key)
-	}
 	if err != nil && !moot(err) {
-		m.log.Of(ctx, &m.logger).Error().Err(err).Str("card", card.Key).Msg("verify base not recorded")
+		m.log.Of(ctx, &m.logger).Error().Err(err).Str("card", key).Msg("verify base not read")
 	}
-	return card
+	return ctx
 }
 
 // CloseCard closes key for by. A task or bug that has not merged, with open cards stacked on it,

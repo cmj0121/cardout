@@ -90,7 +90,7 @@ func ValidateBoard(b BoardFile) error {
 				return Errorf(Invalid, "repository %s has a bad rulesSource %s", r.Hash, r.RulesSource)
 			}
 			*r.Rules = NormalizeStoredRules(*r.Rules)
-			if err := checkBoardRules(r.Hash, *r.Rules); err != nil {
+			if err := checkBoardRules(r.Hash, r.Rules); err != nil {
 				return err
 			}
 		} else if r.RulesSyncedAt != "" || r.RulesSyncedBy != "" || r.RulesSource != "" {
@@ -116,8 +116,8 @@ func legacyBranch(branch string) (string, error) {
 	return b, nil
 }
 
-// checkBoardRules holds a file's rules to the ranges a .cardout.yaml may set.
-func checkBoardRules(hash string, r Rules) error {
+// checkBoardRules holds a file's rules to the ranges a .cardout.yaml may set and normalises their steps.
+func checkBoardRules(hash string, r *Rules) error {
 	// Looser than validBranch, which 10b574d made git.default_branch's rule: a database from before
 	// may hold a value such as x..y that validBranch refuses, and its export must still import. The
 	// characters stay those of branchPattern, since agents paste the value into shell commands.
@@ -139,6 +139,11 @@ func checkBoardRules(hash string, r Rules) error {
 			return Errorf(Invalid, "repository %s rules %s is %d, it must be %d..%d", hash, n.what, n.v, n.lo, n.hi)
 		}
 	}
+	steps, err := CheckSteps(r.Steps, "steps")
+	if err != nil {
+		return Errorf(Invalid, "repository %s rules %s", hash, err.Error())
+	}
+	r.Steps = steps
 	return nil
 }
 
@@ -259,6 +264,9 @@ func validateCards(hash string, nextID int, cards []BoardCard) error {
 			return err
 		}
 		c.Agent, c.Model = agent, model
+		if c.Steps, err = CheckSteps(c.Steps, "steps"); err != nil {
+			return Errorf(Invalid, "card %s %s", c.Key, err.Error())
+		}
 		if c.Issue != nil {
 			issue, err := CheckIssue(*c.Issue)
 			if err != nil {

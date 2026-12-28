@@ -20,7 +20,7 @@ type agentKeyIn struct {
 // pickIn names the card to pick and the model the picking agent runs on.
 type pickIn struct {
 	agentKeyIn
-	Model *string `json:"model,omitempty" jsonschema:"the model you run on, recorded with the pick; optional"`
+	Model *string `json:"model,omitempty" jsonschema:"the model you run on, recorded with the pick; needed when the card or its step names a model"`
 }
 
 // holderKeyIn names a card a holder tool acts on, with the token of its pick.
@@ -74,7 +74,18 @@ type cardStatusIn struct {
 	To        string `json:"to" jsonschema:"next status: planning (from queued), processing or verifying"`
 	Text      string `json:"text" jsonschema:"comment explaining the move"`
 	// ChangesRequested hands a verifying card back after its pull request got "Request changes".
-	ChangesRequested bool `json:"changes_requested,omitempty" jsonschema:"true when a verifying card goes back to processing because its pull request got Request changes; counts a review round and blocks the card at blocked.max_review_rounds"`
+	ChangesRequested bool     `json:"changes_requested,omitempty" jsonschema:"true when a verifying card goes back to processing because its pull request got Request changes; counts a review round and blocks the card at blocked.max_review_rounds"`
+	Skills           []string `json:"skills,omitempty" jsonschema:"the skills you ran in the step the card leaves, at most 50; when that step is enforced, all of its step.skills must be here, spelled the same; read when it leaves planning or processing, invalid with changes_requested"`
+}
+
+// cardPassIn is holderTextIn with the skills run in the verify step.
+type cardPassIn struct {
+	Agent     string   `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Key       string   `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo      string   `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
+	PickToken string   `json:"pick_token" jsonschema:"the pick_token your card_pick returned"`
+	Text      string   `json:"text" jsonschema:"comment recorded on the card"`
+	Skills    []string `json:"skills,omitempty" jsonschema:"the skills you ran in the verify step, at most 50; when that step is enforced, all of its step.skills must be here, spelled the same"`
 }
 
 // pickOut is the picked card with the token every holder tool on it must present; it is
@@ -120,7 +131,7 @@ func holderTool(s *mcp.Server, m *mcpTools, name, desc string, fn func(context.C
 func (m *mcpTools) dispatchTools(s *mcp.Server) {
 	st := m.st
 
-	addTool(s, m, "card_pick", "Pick a task or bug to work on, or a verifying epic or story to verify its goal; check the returned status, it may come back blocked. Keep the returned pick_token: every holder tool on the card needs it.",
+	addTool(s, m, "card_pick", "Pick a task or bug to work on, or a verifying epic or story to verify its goal; check the returned status, it may come back blocked. Its step says who the card is for now and the skills to run before it leaves that step. Keep the returned pick_token: every holder tool on the card needs it.",
 		func(ctx context.Context, in pickIn) (pickOut, error) {
 			by, err := agentActor(in.Agent)
 			if err != nil {
@@ -149,7 +160,7 @@ func (m *mcpTools) dispatchTools(s *mcp.Server) {
 	}
 	queueTool("card_queue", "Queue a task or bug (or every initial task/bug under an epic or story) so agents can pick it.", st.QueueCard)
 	queueTool("card_unqueue", "Take queued cards back to initial.", st.UnqueueCard)
-	addTool(s, m, "card_wait", "Wait until one of the repositories has an unpicked queued, planning, processing or verifying task or bug not in exclude and not waiting on its depends_on (by default only ones a person queued; with agent, only ones that agent may pick; with model, only ones an agent on that model may pick; with goals, also verifying epics and stories waiting for a goal verification; with plan, also queued or planning empty epics and stories, with no cards beneath them, waiting to be planned); returns them in rank order within each repository, interleaved across repositories by when each was last queued, or none on timeout or server drain.",
+	addTool(s, m, "card_wait", "Wait until one of the repositories has an unpicked queued, planning, processing or verifying task or bug not in exclude and not waiting on its depends_on (by default only ones a person queued; with agent, only ones that agent may pick in the step they are in; with model, only ones an agent on that model may pick in it; with goals, also verifying epics and stories waiting for a goal verification; with plan, also queued or planning empty epics and stories, with no cards beneath them, waiting to be planned); returns them in rank order within each repository, interleaved across repositories by when each was last queued, or none on timeout or server drain.",
 		m.wait)
 }
 
@@ -181,7 +192,7 @@ func (m *mcpTools) holderTools(s *mcp.Server) {
 			}
 			return st.RenewCard(ctx, key, by)
 		})
-	addTool(s, m, "card_status", "Holder only. Move a card you hold to its next status, with a comment.",
+	addTool(s, m, "card_status", "Holder only. Move a card you hold to its next status, with a comment. Name the skills you ran when it leaves planning or processing. When the next step is for another agent or model, the answer has handedOver true and your pick is over, whoever holds the card by then: push, card_link the branch and comment what the next agent needs before this call, and call nothing on the card after it.",
 		func(ctx context.Context, in cardStatusIn) (core.Card, error) {
 			by, err := holderActor(in.Agent, in.PickToken)
 			if err != nil {
@@ -195,13 +206,15 @@ func (m *mcpTools) holderTools(s *mcp.Server) {
 				if in.To != "processing" {
 					return core.Card{}, reqctx.Invalid("changes_requested moves a verifying card to processing only")
 				}
+				if len(in.Skills) > 0 {
+					return core.Card{}, reqctx.Invalid("skills cannot be reported with changes_requested")
+				}
 				return st.RequestChanges(ctx, key, in.Text, by)
 			}
-			c, err := st.SetStatus(ctx, key, in.To, in.Text, by)
-			if err != nil {
-				return c, err
+			if in.To == "verifying" {
+				ctx = m.mc.ReadBase(ctx, key, "processing")
 			}
-			return m.mc.RecordBase(ctx, c), nil
+			return st.SetStatus(ctx, key, in.To, in.Text, by, in.Skills...)
 		})
 	addTool(s, m, "card_link", "Holder only. Record the branch, pull request URL, stacked-on base card and/or the cards it depends on of a card you hold.",
 		func(ctx context.Context, in cardLinkIn) (core.Card, error) {
@@ -234,8 +247,19 @@ func (m *mcpTools) holderTools(s *mcp.Server) {
 			return c, nil
 		})
 	holderTool(s, m, "card_comment", "Holder only. Add a comment to a card you hold.", st.Comment)
-	holderTool(s, m, "card_fail", "Holder only. Record a failed verification and send the card back to processing.", st.FailVerify)
-	holderTool(s, m, "card_pass", "Holder only. Record a passed verification; a task or bug then waits for its merge check, an epic or story is merged.", st.PassCard)
+	holderTool(s, m, "card_fail", "Holder only. Record a failed verification and send the card back to processing. When that step is for another agent or model, the answer has handedOver true and your pick is over: comment what the next agent needs before this call.", st.FailVerify)
+	addTool(s, m, "card_pass", "Holder only. Record a passed verification, naming the skills you ran for it; a task or bug then waits for its merge check, an epic or story is merged.",
+		func(ctx context.Context, in cardPassIn) (core.Card, error) {
+			by, err := holderActor(in.Agent, in.PickToken)
+			if err != nil {
+				return core.Card{}, err
+			}
+			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
+			if err != nil {
+				return core.Card{}, err
+			}
+			return st.PassCard(ctx, key, in.Text, by, in.Skills...)
+		})
 	addTool(s, m, "card_block", "Holder only. Block a card you cannot finish, saying why, and drop it; a failed goal verification blocks its epic or story with the gaps. Optional cause: question, proposal, gaps, agent_failed or rules_change; empty records unknown.",
 		func(ctx context.Context, in cardBlockIn) (core.Card, error) {
 			by, err := holderActor(in.Agent, in.PickToken)

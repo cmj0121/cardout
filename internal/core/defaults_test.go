@@ -128,3 +128,40 @@ func TestParseDefaultsErrors(t *testing.T) {
 func TestBuiltInSources(t *testing.T) {
 	wantSources(t, BuiltInSources(), nil)
 }
+
+func TestMergeRulesSteps(t *testing.T) {
+	home := []byte(`version: 1
+agents:
+  steps:
+    plan: {agent: claude, model: opus, skills: [a]}
+    process: {model: sonnet}
+    verify: {agent: codex}
+`)
+	_, _, r, sources, err := MergeRules(home, []byte("version: 1\nagents:\n  steps:\n    plan: {model: haiku}\n    verify: {}\n"))
+	// A step is one unit: the repository's plan drops the home agent and skills, its empty verify the whole step.
+	want := &Steps{Plan: &StepSetting{Model: new("haiku")}, Process: &StepSetting{Model: new("sonnet")}}
+	if err != nil || !reflect.DeepEqual(r.Steps, want) {
+		t.Fatalf("steps = %s, %v; want %s", r.Steps.Text(), err, want.Text())
+	}
+	wantSources(t, sources, map[string]string{"agents.steps.plan": FromRepo, "agents.steps.process": FromHome,
+		"agents.steps.verify": FromRepo})
+
+	_, _, r, sources, err = MergeRules(home, []byte("version: 1\nagents:\n  parallel: 2\n"))
+	if err != nil || r.Steps.Text() != "plan (claude opus; a), process (sonnet), verify (codex)" {
+		t.Fatalf("home only: steps = %s, %v", r.Steps.Text(), err)
+	}
+	wantSources(t, sources, map[string]string{"agents.parallel": FromRepo, "agents.steps.plan": FromHome,
+		"agents.steps.process": FromHome, "agents.steps.verify": FromHome})
+
+	// A bare key sets nothing: the home step stays.
+	_, _, r, sources, err = MergeRules(home, []byte("version: 1\nagents:\n  steps:\n    verify:\n"))
+	if err != nil || r.Steps == nil || !reflect.DeepEqual(r.Steps.Verify, &StepSetting{Agent: new("codex")}) ||
+		sources["agents.steps.verify"] != FromHome {
+		t.Fatalf("bare verify: steps = %s, sources = %v, %v", r.Steps.Text(), sources, err)
+	}
+
+	err = ParseDefaults([]byte("version: 1\nagents:\n  steps:\n    plan: {agent: 1x}\n"))
+	if want := defaultsFile + ": agents.steps.plan.agent must start with a letter and hold only letters, digits and -"; err == nil || err.Error() != want {
+		t.Fatalf("defaults err = %v, want %q", err, want)
+	}
+}

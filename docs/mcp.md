@@ -205,7 +205,9 @@ sent, the answer also carries `sources`: for each key such as `agents.parallel`,
 in (`agents.language`, such as `zh-TW`), or `""` when the repository sets none. See
 [Repository rules](repo-rules.md#card-language). `skills` lists the skills every sub-agent invokes, in order, to
 work a card (`agents.skills`, such as `["wisdom:code", "wisdom:review"]`), or `[]` when the repository sets none.
-See [Repository rules](repo-rules.md#required-skills). `autoQueuedBy` is `human` or `any` (default `human`): the
+See [Repository rules](repo-rules.md#required-skills). `steps` holds the agent, model and skills of each step
+(`agents.steps`), in the shape of a [card's own](#steps), and is left out when the repository sets none; an agent works
+by the card's `step`, which is already resolved from it. `autoQueuedBy` is `human` or `any` (default `human`): the
 `queued_by` that `auto` passes to `card_wait` (`agents.auto_queued_by`). `any` means a card an agent queued is no
 longer confirmed by a person before `auto` works it; a manual goal still asks for its one confirmation. See
 [Repository rules](repo-rules.md#auto-queue). `mergeMethod` is `merge`, `rebase` or `squash` (default `merge`): how an
@@ -298,6 +300,9 @@ Every card also carries `dependsOn`, the keys of the cards it depends on, `waiti
 card still waits on, and `closedDeps`, those of them closed having neither passed nor merged; each is `[]` when
 empty (see [Dependencies](#dependencies)).
 
+Every card also carries `step`, the [step](#steps) it is in with who may pick it now and the skills to run, `null` when
+it is in none, and `steps`, its own settings per step, left out when it has none.
+
 Every card also carries `routine`, `true` on a routine task, and `round`, the rounds it has finished, `0` until the
 first ends (see [Routine tasks](#routine-tasks)).
 
@@ -340,13 +345,17 @@ the one `queued_by` looks at, as for a task. Without `plan` it returns no empty 
 | -------------------- | -------------------------------------------------------------------------------------------- |
 | `queued_by` `human`  | The default: only cards whose latest `queue` event is a person's; no event, left out.        |
 | `queued_by` `any`    | Cards queued by agents too.                                                                  |
-| `agent` set          | Only cards with no `agent`, or whose `agent` that name starts with (ignoring case).          |
-| `model` set          | Only cards with no `model`, or whose `model` it matches as `card_pick` checks it.            |
+| `agent` set          | Only cards whose [step](#steps) is for any agent, or for one that name starts with.          |
+| `model` set          | Only cards whose step is for any model, or for one it matches as `card_pick` checks it.      |
+| No `agent`, `model`  | Cards for any agent or model: the filter is off, and `card_pick` still checks both.          |
 | Time runs out        | An empty list.                                                                               |
 | The server stops     | An empty list at once, when it begins [stopping](modes.md#stopping).                         |
 | Its token stops      | `not_found`: the agent token expired, was revoked, or its member was removed or deactivated. |
 | 16 waits in progress | `busy: too many waiters`: the server holds at most 16 at once. Wait, then call again.        |
 | Agent token's limit  | `busy: too many waiters`: at most 4 per agent token and 8 per workspace's tokens.            |
+
+With `agent` and `model` set, a card worked by three agents is offered to each only while it is in that agent's step. A
+card in no step, a passed one, goes by its own `agent` and `model`.
 
 A wait checks its agent token before each read, so a token that stops working ends it with
 `not_found: the agent token is no longer valid`, a [deactivated](modes.md#deactivating-a-user) user's at once.
@@ -363,8 +372,8 @@ The `cardout_mcp_waiters` gauge in [`/metrics`](modes.md#metrics) counts the wai
 | `card_file`      | Any agent    | Files one new card at the bottom of the backlog.           |
 | `card_file_tree` | Any agent    | Files a whole card tree, such as an epic with its stories. |
 
-`root` is `{type, subject, summary?, ac?[], ref?, for_agent?, model?, depends_on?[], routine?, children?[]}`, and each
-child has the same shape, filed in order: the root, then its children in order, each before its own children.
+`root` is `{type, subject, summary?, ac?[], ref?, for_agent?, model?, steps?, depends_on?[], routine?, children?[]}`,
+and each child has the same shape, filed in order: the root, then its children in order, each before its own children.
 `depends_on` names the tasks or bugs the new task or bug depends on: an existing card's key, or, for a card of the same
 call, its `ref`. A `ref` is a label for this call only (a letter, then up to 31 letters, digits, `_` or `-`,
 case-sensitive, not starting with `CO-`, unique in the call), neither stored nor returned. It resolves only to a card
@@ -378,6 +387,10 @@ parent, an epic only at the top level, a story beneath an epic, a task or bug be
 `for_agent` sets the card's `agent`, the agent name prefix that may pick it (`agent` already names the caller), and
 `model` the model its sub-agent runs on (see [Cards](cards.md#agent-and-model)); empty leaves either unset. Every
 card the tools return carries `agent` and `model`, `null` when unset.
+
+`steps` sets who works each step of this one card and the skills it must run, in place of the repository's (see
+[Steps](#steps)): `{plan?, process?, verify?}`, each `{agent?, model?, skills?[]}`. A bad value answers `invalid` naming
+its key, such as `steps.plan.model`, and an unknown key is refused.
 
 `routine` `true` files a [routine task](#routine-tasks); left out or `false`, a plain card. `routine` on an epic,
 story or bug answers `invalid`, and nothing in the call is filed.
@@ -433,7 +446,9 @@ the dry run's `changes` first (see the skill's `SKILL.md`).
 `card_status` takes `to` as the one next step from the card's status: `queued` → `planning` → `processing` →
 `verifying`, or `verifying` → `processing`. Only a task or bug in `queued`, `planning`, `processing` or `verifying`
 can be picked: picking an `initial` card returns `forbidden` (queue it first), so does picking a card whose `agent`
-your name does not start with (`<key> is for <agent> agents`), so does picking a `queued` card that still waits on a
+your name does not start with (`<key> is for <agent> agents`),
+so does picking a card whose [step](#steps) is for another agent or model,
+so does picking a `queued` card that still waits on a
 dependency (`<key> waits on <deps>`), and when the repository requires
 acceptance criteria, a `queued` card without any comes back `blocked`. An epic or story with cards beneath it takes
 its status from them (see [Cards](cards.md#epic-and-story-status)), and is picked only while it is `verifying`, for its
@@ -462,6 +477,49 @@ with `card_file` or `card_file_tree` and the goal as `parent`, ends the pick: th
 from then on takes its status from its cards. The holder therefore comments its summary first and files last, and a
 card anyone else files beneath it ends its planning the same way.
 
+### Steps
+
+A card is in one of three steps, each of which can be for another agent, model and set of skills (see
+[Repository rules](repo-rules.md#steps) for what they cover, how a repository sets them and which setting wins). The
+card's `step` says what holds now:
+
+| Field            | Holds                                                                                        |
+| ---------------- | -------------------------------------------------------------------------------------------- |
+| `name`           | `plan`, `process` or `verify`.                                                               |
+| `agent`, `model` | Who may pick the card in this step; `null` for any.                                          |
+| `source`         | Where they come from: `step` or `card` (the card's own), `rules` (the repository's) or `""`. |
+| `skills`         | The skills to run in this step, in order; `[]` for none.                                     |
+| `enforced`       | `true` when the card cannot leave the step until every one of `skills` is reported.          |
+
+`step` is `null` for a card in any other status, one that has passed, and an epic or story `queued` only because its
+cards are. A pick by somebody else is `forbidden`: `<key> is for <agent> agents in its <step> step`, or
+`<key> is for model <model> in its <step> step`; when `source` is `card`, without the `in its <step> step`.
+
+**Reporting skills.** `card_status` takes `skills`, the names of the skills you ran, as the card leaves `planning` or
+`processing`, and `card_pass` as it passes. In an `enforced` step each of `step.skills` must be there, spelled the
+same; more are welcome. Otherwise nothing moves and the answer is `invalid`: `<key> cannot leave its <step> step:
+skills not reported: <a>, <b>; run them and name them in skills (update the CardOut skill if yours does not report
+them)`.
+
+A report holds at most 50 names and is logged on the card as a `link` event,
+`Skills run in the <step> step: <a>, <b>`. `card_fail`, `card_block`, `card_close` and `card_release` need none,
+nor does `queued` → `planning`. An empty epic or story ends its planning by filing its cards, not by a move, so its
+skills are not checked, even when `enforced` is `true`. `skills` sent on `queued` → `planning`, or on `verifying` →
+`processing` without `changes_requested`, is ignored and not logged. A `card_status` with `changes_requested` takes none
+either: `skills` with it is `invalid`.
+
+**Handing over.** When a move takes the card into a step for another agent or model and you are not it, the move also
+ends your pick, and the card it returns has `handedOver` `true`; otherwise the field is left out. This can happen on
+any `card_status` past `planning` and on `card_fail`, never on `card_pass`. Trust `handedOver`, not `pick`: the next
+agent may have picked the card before you read the answer. Your `pick_token` is void from then on, so make the move
+your last call: push, record the branch with `card_link`, comment what the next agent needs, then move. The card's log
+says `Handed over: the <step> step is for <agent> agents on model <model>`, a `release` event by you, leaving out the
+agent or the model when the step does not set it.
+
+The next agent may be on another machine, so a card with no `branch` recorded is not handed over into `verifying`,
+except a [routine task](#routine-tasks). The move answers `invalid` and changes nothing:
+`<key> has no branch to hand over: push it and record it with card_link first`.
+
 ### Pick tokens
 
 A successful `card_pick` returns the picked card with one more field, `pick_token`: the holder's proof of the pick.
@@ -473,6 +531,7 @@ holder's agent name, so another session that reuses an agent name cannot act on 
 
 The agent that picked keeps the token in its own context only: never in a card comment, a commit, a pull request, a
 file or a message to another agent. Each pick issues a new token, and ending the pick (release, block, close,
+a [handover](#steps),
 `merged`, or the handle time running out) voids it. The CardOut skill's coordinator never picks and never passes a
 token on: each sub-agent picks its own card and gets its own token.
 
@@ -568,17 +627,18 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_pick`      | `agent`, `key`, `model?`                                                                         |
 | `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                            |
 | `card_renew`     | `agent`, `key`, `pick_token`                                                                     |
-| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`, `changes_requested?`                                 |
+| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`, `changes_requested?`, `skills?[]`                    |
 | `card_comment`   | `agent`, `key`, `pick_token`, `text`                                                             |
 | `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]`                   |
 | `card_fail`      | `agent`, `key`, `pick_token`, `text`                                                             |
-| `card_pass`      | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_pass`      | `agent`, `key`, `pick_token`, `text`, `skills?[]`                                                |
 | `card_block`     | `agent`, `key`, `pick_token`, `text`, `cause?`                                                   |
 | `card_close`     | `agent`, `key`, `pick_token`, `text`                                                             |
 | `merge_due`      | any, ignored                                                                                     |
 | `merge_report`   | any, ignored                                                                                     |
 
-`card_file` also takes `for_agent?`, `model?`, `depends_on?[]` and `routine?`, as each `card_file_tree` node does.
+`card_file` also takes `for_agent?`, `model?`, `steps?`, `depends_on?[]` and `routine?`, as each `card_file_tree` node
+does.
 
 `card_wait` also takes `model?`, the model the caller runs on (see the `card_wait` table above).
 
@@ -636,9 +696,9 @@ A tool that fails returns a tool error whose text is `<code>: <message>`, such a
 
 | Code           | Meaning                                                                                            |
 | -------------- | -------------------------------------------------------------------------------------------------- |
-| `invalid`      | A bad input: a missing field, a bad `agent`, a move that is not the next step, bad rules.          |
+| `invalid`      | A bad input or move, bad rules, skills not reported, or no branch to hand over.                    |
 | `not_found`    | No such repository or card.                                                                        |
-| `forbidden`    | Not allowed: not the holder or a wrong `pick_token`, cannot be picked or queued, or closed parent. |
+| `forbidden`    | Not the holder, a wrong `pick_token`, a card or step not for you or not ready, or a closed parent. |
 | `conflict`     | Someone else holds the card, or the repository already exists.                                     |
 | `busy`         | Too many `card_wait` calls, or the repository is busy with another write; call again later.        |
 | `cross_repo`   | The cards belong to different repositories.                                                        |

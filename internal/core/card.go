@@ -18,9 +18,11 @@ type Card struct {
 	Pick      *Pick    `json:"pick"`
 	Branch    *string  `json:"branch"`
 	PR        *string  `json:"pr"`
-	Agent     *string  `json:"agent"` // agent name prefix that may pick it; null = any agent
-	Model     *string  `json:"model"` // model the working sub-agent should use; null = the coordinator's choice
-	Issue     *Issue   `json:"issue"` // the GitHub issue it was imported from; null = none
+	Agent     *string  `json:"agent"`           // agent name prefix that may pick it; null = any agent
+	Model     *string  `json:"model"`           // model the working sub-agent should use; null = the coordinator's choice
+	Steps     *Steps   `json:"steps,omitempty"` // its own agent, model and skills per step; nil when it sets none
+	Step      *Step    `json:"step"`            // the step it is in, derived; null when in none
+	Issue     *Issue   `json:"issue"`           // the GitHub issue it was imported from; null = none
 	CreatedAt string   `json:"createdAt"`
 	UpdatedAt string   `json:"updatedAt"`
 	// Activity is the card's log, ordered by insertion (seq), on a read or write of one card: never
@@ -57,6 +59,9 @@ type Card struct {
 
 	// PickToken is the holder's token, set only on the card PickCard returns; only its hash is stored.
 	PickToken string `json:"-"`
+	// HandedOver is set only on the card a holder's move returns: the move ended the holder's pick,
+	// as the card's new step is for another agent or model. Never stored.
+	HandedOver bool `json:"handedOver,omitempty"`
 }
 
 // Pick is an agent's hold on a card, kept alive by its lease.
@@ -109,6 +114,7 @@ type NewCard struct {
 	AC                           []string
 	Parent                       *string
 	Agent, Model                 *string  // nil or blank = none
+	Steps                        *Steps   // its own agent, model and skills per step; nil = none
 	DependsOn                    []string // keys of the cards it waits on; a task or bug only
 	Routine                      bool     // a routine task; a task only
 	Place                        string   // "top" | "bottom"; "" -> "bottom"
@@ -129,6 +135,8 @@ type CardPatch struct {
 	Agent                  *string
 	SetModel               bool // true -> Model applies (nil or blank clears it)
 	Model                  *string
+	SetSteps               bool // true -> Steps replaces all of the card's steps (nil clears them)
+	Steps                  *Steps
 	SetStackedOn           bool // true -> StackedOn applies (nil or blank clears it)
 	StackedOn              *string
 	DependsOn              *[]string // non-nil -> replaces the dependencies (empty clears them)

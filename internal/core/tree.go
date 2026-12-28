@@ -12,6 +12,7 @@ type NewTree struct {
 	Type, Subject, Summary string
 	AC                     []string
 	Agent, Model           *string  // nil or blank = none
+	Steps                  *Steps   // its own agent, model and skills per step; nil = none
 	DependsOn              []string // keys of existing cards, or refs of cards filed earlier in the same call, this one waits on
 	Routine                bool     // a routine task; a task only
 	Ref                    string   // batch-local label later cards of the same call name in DependsOn; empty = none, not stored
@@ -114,6 +115,9 @@ func ValidateTree(t NewTree) error {
 		return err
 	}
 	if _, _, err := CheckAssign(t.Agent, t.Model); err != nil {
+		return err
+	}
+	if _, err := CheckSteps(t.Steps, "steps"); err != nil {
 		return err
 	}
 	if err := CheckRoutine(t.Type, t.Routine); err != nil {

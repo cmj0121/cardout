@@ -77,6 +77,7 @@ skill 使用 `~/.cardout.yaml` 並說明 `.yml` 那份被忽略。skill 每次 `
 | **儲存庫**（`.cardout.yaml` 或本機的版本） | 兩者     |
 
 - **逐 key 合併。** `agents`、`merge_check` 等 map 逐層合併；`verify`、`agents.skills` 等清單整個取代，不會串接。
+  [`agents.steps`](#步驟) 的每個步驟也是一個整體：儲存庫檔案設定了某個步驟，就取代 home 檔案中的整個步驟。
 - **整份取代。** 儲存庫檔案的頂層寫 `inherit: false` 時，完全不使用 home 全域預設：只套用內建預設與該檔案。
 - **格式。** Home 檔案是不含 `repo` 與 `inherit` 的 `.cardout.yaml` v1。無效時回 `invalid`，指出檔案（`defaults_yaml`）
   與 key，規則不會改變。
@@ -107,6 +108,7 @@ Home 全域預設與[只留在本機的規則](#只留在本機的規則)有相�
 | **自動佇列**                 | `auto` 接手哪些已排入佇列的 card：只有人的（`human`），或也包含 agent 的（`any`）。 |
 | **Card 語言**                | agent 撰寫 card 內容與留言所用的語言，例如 `zh-TW`。預設不設定。                    |
 | **必用 skill**               | 每個 sub-agent 處理 card 時依序呼叫的 skill。預設沒有。                             |
+| **步驟**                     | 由哪個 agent、哪個 model 規劃、實作與驗證 card，以及各自必須執行的 skill。          |
 
 儲存庫 hash 由伺服器在儲存庫註冊時產生，永不變更。缺少必要 acceptance criteria 的 card 會在開始工作前就被設為 `blocked`。
 處理期限到期時，card 保持原本的狀態，任何 agent 都能再次認領它。
@@ -145,28 +147,32 @@ agents:
   auto_queued_by: human
 ```
 
-| 鍵                          | 預設值    | 可接受的值                                                             |
-| --------------------------- | --------- | ---------------------------------------------------------------------- |
-| `version`                   | 必填      | `1`。                                                                  |
-| `inherit`                   | `true`    | `false`：完全不套用 home 全域預設。                                    |
-| `repo.hash`                 | 無        | 舊版鍵，會被忽略：hash 由看板依 git URL 產生。                         |
-| `repo.name`                 | 不變      | 1..200 個字元。有填寫時，會更新看板上的儲存庫名稱。                    |
-| `git.default_branch`        | `main`    | git 分支名稱：1..200 個 `A-Za-z0-9._/-`，不含 `..`。                   |
-| `git.trailer`               | `Cardout` | 1..64 個 `A-Z`、`a-z`、`0-9` 與 `-`。                                  |
-| `verify`                    | 無        | 最多 20 個指令，每個 1..1000 個字元。                                  |
-| `blocked.max_retries`       | `3`       | card 被設為 `blocked` 前允許的驗證失敗次數，1..20。                    |
-| `blocked.max_review_rounds` | `3`       | card 被設為 `blocked` 前允許的 PR 退件（Request changes）次數，1..20。 |
-| `blocked.on_missing_ac`     | `true`    | `true` 或 `false`。                                                    |
-| `handle_time`               | `30m`     | 以整數分鐘表示的時間長度，從 `5m` 到 `24h`。                           |
-| `merge_check.interval`      | `15m`     | 以整數分鐘表示的時間長度，從 `1m` 到 `24h`。                           |
-| `merge_check.limit`         | `5`       | merge 檢查次數，1..100。                                               |
-| `seo.visibility`            | `private` | `public` 或 `private`。                                                |
-| `agents.parallel`           | `3`       | 同時處理 card 的 sub-agent 數量，1..8。                                |
-| `agents.auto_merge`         | `false`   | `true` 或 `false`。                                                    |
-| `agents.merge_method`       | `merge`   | `merge`、`rebase` 或 `squash`。                                        |
-| `agents.auto_queued_by`     | `human`   | `human` 或 `any`。                                                     |
-| `agents.language`           | 無        | BCP 47 語言標籤，例如 `en`、`ja` 或 `zh-TW`。                          |
-| `agents.skills`             | 無        | 最多 20 個 skill 名稱，例如 `wisdom:code`。                            |
+| 鍵                           | 預設值    | 可接受的值                                                              |
+| ---------------------------- | --------- | ----------------------------------------------------------------------- |
+| `version`                    | 必填      | `1`。                                                                   |
+| `inherit`                    | `true`    | `false`：完全不套用 home 全域預設。                                     |
+| `repo.hash`                  | 無        | 舊版鍵，會被忽略：hash 由看板依 git URL 產生。                          |
+| `repo.name`                  | 不變      | 1..200 個字元。有填寫時，會更新看板上的儲存庫名稱。                     |
+| `git.default_branch`         | `main`    | git 分支名稱：1..200 個 `A-Za-z0-9._/-`，不含 `..`。                    |
+| `git.trailer`                | `Cardout` | 1..64 個 `A-Z`、`a-z`、`0-9` 與 `-`。                                   |
+| `verify`                     | 無        | 最多 20 個指令，每個 1..1000 個字元。                                   |
+| `blocked.max_retries`        | `3`       | card 被設為 `blocked` 前允許的驗證失敗次數，1..20。                     |
+| `blocked.max_review_rounds`  | `3`       | card 被設為 `blocked` 前允許的 PR 退件（Request changes）次數，1..20。  |
+| `blocked.on_missing_ac`      | `true`    | `true` 或 `false`。                                                     |
+| `handle_time`                | `30m`     | 以整數分鐘表示的時間長度，從 `5m` 到 `24h`。                            |
+| `merge_check.interval`       | `15m`     | 以整數分鐘表示的時間長度，從 `1m` 到 `24h`。                            |
+| `merge_check.limit`          | `5`       | merge 檢查次數，1..100。                                                |
+| `seo.visibility`             | `private` | `public` 或 `private`。                                                 |
+| `agents.parallel`            | `3`       | 同時處理 card 的 sub-agent 數量，1..8。                                 |
+| `agents.auto_merge`          | `false`   | `true` 或 `false`。                                                     |
+| `agents.merge_method`        | `merge`   | `merge`、`rebase` 或 `squash`。                                         |
+| `agents.auto_queued_by`      | `human`   | `human` 或 `any`。                                                      |
+| `agents.language`            | 無        | BCP 47 語言標籤，例如 `en`、`ja` 或 `zh-TW`。                           |
+| `agents.skills`              | 無        | 最多 20 個 skill 名稱，例如 `wisdom:code`。                             |
+| `agents.steps.<step>`        | 無        | `<step>` 為 `plan`、`process` 或 `verify`；見[步驟](#步驟)。            |
+| `agents.steps.<step>.agent`  | 不限      | agent 名稱的前綴：字母開頭，其後為字母、數字與 `-`，最多 40 個字元。    |
+| `agents.steps.<step>.model`  | 不限      | 字母或數字開頭，其後為字母、數字與 `. _ : / @ [ ] -`，最多 100 個字元。 |
+| `agents.steps.<step>.skills` | 無        | 與 `agents.skills` 相同；`[]` 表示不需要任何 skill。                    |
 
 交付 card 的 commit 帶有 trailer `<trailer>: <key>`，例如 `Cardout: CO-3F9A1B2C-42`。時間長度寫成 `45m` 或
 `1h30m` 這樣的形式。
@@ -279,7 +285,67 @@ agents:
 sub-agent 的 brief，每個 sub-agent 在處理 card 時依列出的順序呼叫這些 skill，讓每個 skill 負責它適合的部分，例如
 實作、審查或 commit，並在 card 留言中記錄它執行了哪些 skill。找不到某個列出的 skill 時，sub-agent 不會略過它，
 而是將 card 設為 blocked 並寫明缺少的 skill。看板上的 **Repo setup** 會在 **Required skills** 下顯示這份清單。
-沒有這個鍵時，agent 照舊處理 card。
+沒有這個鍵時，agent 照舊處理 card。想為規劃、實作與驗證指定不同的 skill，或要伺服器強制執行，請用[步驟](#步驟)。
+
+## 步驟
+
+一張 card 會經過三個步驟，每個步驟都能指定由哪個 agent、哪個 model 處理，以及要執行哪些 skill。三個步驟可以交給
+三個不同的 agent，也可以在不同的電腦上：
+
+| 步驟      | card 處於                                                                         |
+| --------- | --------------------------------------------------------------------------------- |
+| `plan`    | `queued` 或 `planning`，包括[空目標](cards.zh-TW.md#規劃空目標)。                 |
+| `process` | `processing`。                                                                    |
+| `verify`  | `verifying`，直到通過為止；epic 與 story 的目標驗收也算。合併成果不屬於任何步驟。 |
+
+```yaml
+agents:
+  steps:
+    plan:
+      model: opus
+      skills: [wisdom:architecture]
+    process:
+      model: sonnet
+      skills: [wisdom:code, wisdom:commit]
+    verify:
+      agent: codex
+      skills: [wisdom:review, wisdom:test]
+```
+
+**設定之前。** 伺服器已經會強制執行步驟，但 CardOut skill 還不支援，這部分會在下一步推出。在那之前，agent 不會回報它
+執行了哪些 skill，card 就離不開列有 skill 的步驟；agent 也不會料到 card 會轉交給別人。請等每個 agent 的 CardOut skill
+都支援步驟，而且每台會讀這個檔案的伺服器都已升級到認得這個鍵的版本，再開始設定（見
+[退回版本 42 之前的版本](modes.zh-TW.md#儲存)）。
+
+每個鍵都可以省略。card 處於某個步驟時，只有名稱以 `agent` 開頭（不分大小寫）、`model` 也[相符](mcp.zh-TW.md#輸入)的
+agent 會收到它，也才能認領它。card 進入由別人負責的步驟時，持有者的認領就此結束，下一個 agent 會透過 `card_wait`
+找到它。`skills` 依序列出 card 離開這個步驟前要執行的 skill；agent 沒有全部回報之前，伺服器不讓 card 離開。回報只是
+agent 的說法，不能證明 skill 真的執行過。呼叫方式與錯誤訊息見 [MCP](mcp.zh-TW.md#步驟)。
+
+card 也可以有自己的步驟設定（[MCP](mcp.zh-TW.md#建立-card) 與 [API](api.zh-TW.md#card) 的 `steps`）。每個步驟由誰認領，
+取決於下列設定中第一個寫了 agent 或 model 的；兩者都以它為準，它沒寫的那一項就是不限：
+
+1. card 自己對這個步驟的設定。
+2. card 自己的 [agent 與 model](cards.zh-TW.md#agent-與-model)，適用於所有步驟。
+3. 儲存庫對這個步驟的設定。
+
+skill 則另外決定：
+
+1. card 自己對這個步驟列出的清單，`[]` 也算。
+2. 儲存庫對這個步驟列出的清單，`[]` 也算。這份清單是為寫程式挑選的，所以不套用於 epic 與 story；它也是為儲存庫指定的
+   agent 所在的電腦挑選的，所以由 card 自己決定誰來處理、而 agent 與儲存庫指定的不同時，也不套用。
+3. `agents.skills`，伺服器不會強制執行。
+
+撰寫檔案時請注意：
+
+- **步驟要寫成區塊形式**，如上例。在大括號裡，沒加引號又帶冒號的名稱會被當成 map 而遭拒：
+  `verify: {skills: [wisdom:review]}` 會回 `invalid`，`verify: {skills: ["wisdom:review"]}` 則沒問題。
+- **[Home 檔案](#home-全域預設)**也能設定步驟。儲存庫檔案裡的空步驟 `verify: {}` 視為有設定：它會取消 home 檔案的
+  這個步驟，而且不以其他設定取代。只寫 `verify:` 則等於沒有設定。
+- **不合格的值**會以 `invalid` 拒絕，並指出是哪個鍵，例如
+  `agents.steps.plan.skills lists wisdom:code twice`。
+
+沒有 `agents.steps` 的儲存庫，以及沒有 `steps` 的 card，運作方式都和以前一樣。
 
 ## 搜尋引擎
 

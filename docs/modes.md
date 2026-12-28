@@ -1004,11 +1004,11 @@ bin/cardout migrate down-to 3
 Going down to 3 drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
 repositories imported from GitHub lose their token. Add a token again in **Repo setup** for each private one.
 
-The current table version is 41. Versions from 8 on each add columns, a table or a policy, or rewrite stored values;
+The current table version is 42. Versions from 8 on each add columns, a table or a policy, or rewrite stored values;
 going down past one drops what it added, with its values. For a release from before version N, go down to N − 1. The
 table names the versions up to 25 (see also [Workspaces](#workspaces)), 40, which takes the deactivations with it: a
-deactivated user may sign in again after `down-to 39`, and 41: `down-to 40` drops every repository's review, so follow
-the order in [Reviewing new repositories](#reviewing-new-repositories) first. On
+deactivated user may sign in again after `down-to 39`, 41: `down-to 40` drops every repository's review, so follow
+the order in [Reviewing new repositories](#reviewing-new-repositories) first, and 42, whose order is below. On
 a PostgreSQL that is not the bundled one, back the database up (`pg_dump`, see
 [Backup and restore](#backup-and-restore)) before every upgrade, since `make up` does not dump it.
 
@@ -1034,10 +1034,23 @@ a PostgreSQL that is not the bundled one, back the database up (`pg_dump`, see
 | 25      | The GitHub App installation linked to each workspace.                              |
 | 40      | Everyone who signed in, whether they are deactivated, and the admins' user ids.    |
 | 41      | Whether a CardOut admin approved each repository; every existing one is approved.  |
+| 42      | A card's own agent, model and skills per step.                                     |
 
 ```sh
 bin/cardout migrate down-to 7
 ```
+
+**Upgrading to version 42, and going back.** Version 42 comes with [steps](repo-rules.md#steps). An older release does
+not know `agents.steps` and refuses a file that has it, so upgrade every server that reads the file first, and only then
+set steps in a repository's `.cardout.yaml` or in a home file. To go back to a release before version 42:
+
+1. While this release still runs, take `agents.steps` out of every repository's `.cardout.yaml` and every home file.
+   Left in either, it fails every `repo_sync` on the older release.
+2. Run `repo_sync` for each repository, so the server stores the rules and the home defaults without it.
+3. Stop the server and run `cardout migrate down-to 41` with this release's binary. It drops the steps set on the cards
+   themselves.
+4. Start the older release. It refuses a board file exported by this one in which a card or a repository's rules
+   have steps; export again with the older release instead.
 
 ### A non-superuser role
 

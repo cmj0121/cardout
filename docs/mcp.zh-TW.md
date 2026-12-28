@@ -183,7 +183,9 @@ agent 送來的規則（`rules_yaml` 或 `defaults_yaml`）不會讓儲存庫變
 `rules` 帶有所有生效中的規則，其中包括 `language`：agent 撰寫 card 內容與留言所用的語言標籤（`agents.language`，
 例如 `zh-TW`），儲存庫沒有設定時為 `""`。請見[儲存庫規則](repo-rules.zh-TW.md#card-語言)。`skills` 列出每個 sub-agent
 處理 card 時依序呼叫的 skill（`agents.skills`，例如 `["wisdom:code", "wisdom:review"]`），儲存庫沒有設定時為 `[]`。
-請見[儲存庫規則](repo-rules.zh-TW.md#必用-skill)。`autoQueuedBy` 為 `human` 或 `any`（預設 `human`）：`auto` 傳給
+請見[儲存庫規則](repo-rules.zh-TW.md#必用-skill)。`steps` 是每個步驟的 agent、model 與 skill（`agents.steps`），
+格式與 [card 自己的 `steps`](#步驟) 相同，儲存庫沒有設定時不帶；agent 依 card 的 `step` 工作即可，它已經把這些規則算進去了。
+`autoQueuedBy` 為 `human` 或 `any`（預設 `human`）：`auto` 傳給
 `card_wait` 的 `queued_by`（`agents.auto_queued_by`）。`any` 代表 agent 排入佇列的 card 在 `auto` 中不再經人確認；
 手動 goal 仍會要求那一次確認。請見[儲存庫規則](repo-rules.zh-TW.md#自動佇列)。`mergeMethod` 為 `merge`、`rebase` 或
 `squash`（預設 `merge`）：agent 合併 pull request 的方式（`agents.merge_method`）。請見
@@ -268,6 +270,9 @@ card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並
 每張 card 也帶有 `dependsOn`（它相依的 card 鍵值）、`waitingOn`（`initial` 或 `queued` 的 card 仍在等待的相依）
 與 `closedDeps`（其中既沒通過也沒 merged 就被關閉的）；沒有時都是 `[]`（見[相依](#相依)）。
 
+每張 card 也帶有 `step`，即它所處的[步驟](#步驟)、現在誰能認領它，以及要執行的 skill，不在任何步驟時為 `null`；以及
+`steps`，即它自己的各步驟設定，沒有設定時不帶。
+
 每張 card 也帶有 `routine`（routine task 為 `true`）與 `round`（已完成的輪數，第一輪結束前是 `0`）（見
 [Routine task](#routine-task)）。
 
@@ -304,17 +309,21 @@ card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並
 跨儲存庫時依它自己最新的 `queue` 事件排列，`queued_by` 看的也是這筆事件，與 task 相同。不帶 `plan` 時不回傳空目標，
 與舊版 skill 預期的相同。
 
-| 輸入或情況           | 結果                                                                                     |
-| -------------------- | ---------------------------------------------------------------------------------------- |
-| `queued_by` `human`  | 預設：只回傳最後一筆 `queue` 事件由人類進行的 card；沒有事件的不納入。                   |
-| `queued_by` `any`    | 也包含由 agent 排入佇列的 card。                                                         |
-| 設定 `agent`         | 只回傳沒有 `agent`，或 `agent` 是該名稱開頭（不分大小寫）的 card。                       |
-| 設定 `model`         | 只回傳沒有 `model`，或 `model` 與它相符（同 `card_pick` 的比對）的 card。                |
-| 時間到               | 空清單。                                                                                 |
-| 伺服器停止           | 伺服器開始[停止](modes.zh-TW.md#停止)時，立即回傳空清單。                                |
-| token 失效           | `not_found`：agent token 過期、被撤銷，或它的成員被移除或停用。                          |
-| 已有 16 個等待進行中 | `busy: too many waiters`：伺服器同時最多保留 16 個。請稍候再呼叫。                       |
-| agent token 的上限   | `busy: too many waiters`：每個 agent token 最多 4 個，每個工作區的 token 合計最多 8 個。 |
+| 輸入或情況            | 結果                                                                                     |
+| --------------------- | ---------------------------------------------------------------------------------------- |
+| `queued_by` `human`   | 預設：只回傳最後一筆 `queue` 事件由人類進行的 card；沒有事件的不納入。                   |
+| `queued_by` `any`     | 也包含由 agent 排入佇列的 card。                                                         |
+| 設定 `agent`          | 只回傳目前[步驟](#步驟)不限 agent，或指定的 agent 是該名稱開頭的 card。                  |
+| 設定 `model`          | 只回傳目前步驟不限 model，或指定的 model 與它相符（同 `card_pick` 的比對）的 card。      |
+| 不帶 `agent`、`model` | 不依該項篩選，指定給任何 agent 或 model 的 card 都會回傳；`card_pick` 仍會檢查兩者。     |
+| 時間到                | 空清單。                                                                                 |
+| 伺服器停止            | 伺服器開始[停止](modes.zh-TW.md#停止)時，立即回傳空清單。                                |
+| token 失效            | `not_found`：agent token 過期、被撤銷，或它的成員被移除或停用。                          |
+| 已有 16 個等待進行中  | `busy: too many waiters`：伺服器同時最多保留 16 個。請稍候再呼叫。                       |
+| agent token 的上限    | `busy: too many waiters`：每個 agent token 最多 4 個，每個工作區的 token 合計最多 8 個。 |
+
+帶上 `agent` 與 `model` 時，由三個 agent 接力處理的 card，只會在輪到某個 agent 的步驟時回傳給它。不在任何步驟的 card
+（已通過的 card）則看它自己的 `agent` 與 `model`。
 
 等待中的呼叫每次讀取前都會檢查它的 agent token，因此失效的 token 會以 `not_found: the agent token is no longer valid`
 結束等待；[停用](modes.zh-TW.md#停用使用者)使用者時則立即結束。
@@ -331,8 +340,8 @@ agent 排入佇列的 card 在 `auto` 中不再經人確認。手動 goal 的確
 | `card_file`      | 任何 agent | 在待辦清單最底部建立一張新 card。                  |
 | `card_file_tree` | 任何 agent | 一次建立整棵 card 樹，例如一個 epic 與它的 story。 |
 
-`root` 是 `{type, subject, summary?, ac?[], ref?, for_agent?, model?, depends_on?[], routine?, children?[]}`，每個子
-card 形狀相同，並依序建立：先 root，再依序建立它的子 card，每張都在它自己的子 card 之前。`depends_on` 列出新 task 或
+`root` 是 `{type, subject, summary?, ac?[], ref?, for_agent?, model?, steps?, depends_on?[], routine?, children?[]}`，
+每個子 card 形狀相同，並依序建立：先 root，再依序建立它的子 card，每張都在它自己的子 card 之前。`depends_on` 列出新 task 或
 bug 相依的 task 或 bug：既有 card 的鍵值，或同一次呼叫中某張 card 的 `ref`。`ref` 是只在這次呼叫有效的標籤（一個
 字母開頭，後接最多 31 個字母、數字、`_` 或 `-`，區分大小寫，不能以 `CO-` 開頭，在整次呼叫中不重複），不會儲存也不會
 回傳。它只解析成這次呼叫中較早建立的 card，所以被依賴的 card 要列在依賴它的 card 之前：指向較晚 card 的 `ref` 回應
@@ -343,6 +352,10 @@ bug 相依的 task 或 bug：既有 card 的鍵值，或同一次呼叫中某張
 `for_agent` 設定 card 的 `agent`，即可以認領它的 agent 名稱前綴（`agent` 已用來指呼叫者）；`model` 設定處理它的
 sub-agent 使用的 model（見 [Card](cards.zh-TW.md#agent-與-model)）；留空則不設定。工具回傳的每張 card 都帶有
 `agent` 與 `model`，未設定時為 `null`。
+
+`steps` 為這一張 card 設定各步驟由誰處理、必須執行哪些 skill，取代儲存庫的設定（見[步驟](#步驟)）：
+`{plan?, process?, verify?}`，每個都是 `{agent?, model?, skills?[]}`。不合格的值回應 `invalid` 並指出是哪個鍵，例如
+`steps.plan.model`；未知的鍵會被拒絕。
 
 `routine` 為 `true` 時建立 [routine task](#routine-task)；不傳或 `false` 則是一般 card。在 epic、story 或 bug 上設
 `routine` 會回應 `invalid`，這次呼叫什麼都不會建立。
@@ -395,7 +408,8 @@ token 即使只做 dry run，也需要該 card 所在儲存庫的寫入權限。
 `card_status` 的 `to` 是從 card 目前狀態往下的唯一一步：`queued` → `planning` → `processing` → `verifying`，
 或 `verifying` → `processing`。只有處於 `queued`、`planning`、`processing` 或 `verifying` 的 task 或 bug 能被認領：
 認領 `initial` 的 card 會回傳 `forbidden`（請先排入佇列），認領 `agent` 不是你名稱開頭的 card 也會
-（`<key> is for <agent> agents`），認領仍在等待相依的 `queued` card 也會（`<key> waits on <deps>`）；
+（`<key> is for <agent> agents`），認領目前[步驟](#步驟)指定給其他 agent 或 model 的 card 也會，
+認領仍在等待相依的 `queued` card 也會（`<key> waits on <deps>`）；
 儲存庫要求 acceptance criteria 時，沒有 acceptance criteria 的 `queued` card 會回傳 `blocked`。
 底下有 card 的 epic 或 story，狀態由這些 card 決定（見 [Card](cards.zh-TW.md#epic-與-story-的狀態)），
 且只有在 `verifying` 時才能為[目標驗收](cards.zh-TW.md#目標驗收)而認領：
@@ -420,6 +434,47 @@ acceptance criteria 的規則對它的適用方式與 `queued` 的 task 相同�
 `card_file_tree` 並以目標為 `parent` 在它底下建立 card，會結束認領：目標回到 `initial`，此後狀態由它的 card 決定。
 因此持有者先以 comment 寫下摘要，最後才建立 task；任何其他人在它底下建立 card，也同樣結束它的規劃。
 
+### 步驟
+
+card 會處於三個步驟之一，每個步驟都可以指定不同的 agent、model 與 skill（各步驟的範圍、儲存庫如何設定，以及以哪個設定
+為準，見[儲存庫規則](repo-rules.zh-TW.md#步驟)）。card 的 `step` 說明目前的情況：
+
+| 欄位             | 內容                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------- |
+| `name`           | `plan`、`process` 或 `verify`。                                                       |
+| `agent`、`model` | 這個步驟誰能認領 card；`null` 表示不限。                                              |
+| `source`         | 這兩項來自哪裡：`step` 或 `card`（card 自己的設定）、`rules`（儲存庫的設定）或 `""`。 |
+| `skills`         | 這個步驟要依序執行的 skill；沒有時為 `[]`。                                           |
+| `enforced`       | `true` 表示 `skills` 全部回報之前，card 不能離開這個步驟。                            |
+
+處於其他狀態的 card、已通過的 card，以及只因底下的 card 而顯示為 `queued` 的 epic 或 story，`step` 都是 `null`。不符合的
+agent 認領時回應 `forbidden`：`<key> is for <agent> agents in its <step> step` 或
+`<key> is for model <model> in its <step> step`；`source` 為 `card` 時，訊息不含 `in its <step> step`。
+
+**回報 skill。** card 離開 `planning` 或 `processing` 時，在 `card_status` 的 `skills` 填入你執行過的 skill 名稱；通過驗證時
+則填在 `card_pass`。步驟的 `enforced` 為 `true` 時，`step.skills` 的每一項都要列出，拼寫須完全相同，多列無妨。
+少了任何一項，card 就不會移動，並回應 `invalid`：
+`<key> cannot leave its <step> step: skills not reported: <a>, <b>; run them and name them in skills
+(update the CardOut skill if yours does not report them)`。
+
+一次最多回報 50 個名稱，並以 `link` 事件記在 card 上：`Skills run in the <step> step: <a>, <b>`。`card_fail`、`card_block`、
+`card_close`、`card_release` 與 `queued` → `planning` 都不需要回報。
+空的 epic 或 story 以建立 card 結束規劃，而不是移動狀態，所以即使 `enforced` 為 `true`，也不會檢查它的 skill。在
+`queued` → `planning`，或不帶 `changes_requested` 的 `verifying` → `processing` 送出的 `skills` 會被忽略，也不會留下紀錄。
+帶 `changes_requested` 的 `card_status` 也不接受
+`skills`，一起帶會回應 `invalid`。
+
+**轉交。** card 移入指定給其他 agent 或 model 的步驟，而你不符合時，這次移動也會結束你的認領，回傳的 card 帶有
+`handedOver` `true`；其他情況不帶這個欄位。`planning` 之後的每一次 `card_status`，以及 `card_fail`，都可能轉交；
+`card_pass` 則不會。請以 `handedOver` 判斷，不要看 `pick`：你讀到回應之前，下一個 agent 可能已經認領了 card。轉交後你的
+`pick_token` 隨即失效，所以移動必須是你的最後一個呼叫：先 push、用 `card_link` 記錄 branch、留言寫下下一個 agent
+需要知道的事，再移動 card。card 上會以你的名義記下一筆 `release` 事件：
+`Handed over: the <step> step is for <agent> agents on model <model>`，步驟沒有指定的 agent 或 model 不會寫出。
+
+下一個 agent 可能在另一台電腦上，所以沒有記錄 `branch` 的 card 不能轉交到 `verifying`，[routine task](#routine-task)
+除外。這時會回應 `invalid`，什麼都不會改變：
+`<key> has no branch to hand over: push it and record it with card_link first`。
+
 ### 認領 token
 
 `card_pick` 成功時，回傳的 card 會多一個欄位 `pick_token`：持有者認領這張 card 的憑證。伺服器只在這一次顯示 token；
@@ -428,7 +483,7 @@ acceptance criteria 的規則對它的適用方式與 `queued` 的 task 相同�
 agent 名稱也一樣，因此另一個沿用同一 agent 名稱的 session 無法操作這張 card。回傳 `blocked` 的認領不帶 token。
 
 認領的 agent 只把 token 留在自己的 context 裡：絕不寫進 card comment、commit、pull request、檔案或給其他 agent 的訊息。
-每次認領都會發出新的 token，結束認領（交還、block、關閉、`merged`，或處理期限過去）就會讓它失效。CardOut skill 的
+每次認領都會發出新的 token，結束認領（交還、[轉交](#步驟)、block、關閉、`merged`，或處理期限過去）就會讓它失效。CardOut skill 的
 coordinator 從不認領，也從不轉交 token：每個 sub-agent 認領自己的 card，拿到自己的 token。
 
 **升級。** 認領 token 之前的伺服器與 skill 必須一起升級：舊的 skill 不會送 `pick_token`，它呼叫的每個持有者工具都會被拒。
@@ -514,17 +569,17 @@ Routine task 是在同一張 card 上一輪一輪反覆處理的 task（見[生�
 | `card_pick`      | `agent`, `key`, `model?`                                                                         |
 | `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                            |
 | `card_renew`     | `agent`, `key`, `pick_token`                                                                     |
-| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`, `changes_requested?`                                 |
+| `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`, `changes_requested?`, `skills?[]`                    |
 | `card_comment`   | `agent`, `key`, `pick_token`, `text`                                                             |
 | `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]`                   |
 | `card_fail`      | `agent`, `key`, `pick_token`, `text`                                                             |
-| `card_pass`      | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_pass`      | `agent`, `key`, `pick_token`, `text`, `skills?[]`                                                |
 | `card_block`     | `agent`, `key`, `pick_token`, `text`, `cause?`                                                   |
 | `card_close`     | `agent`, `key`, `pick_token`, `text`                                                             |
 | `merge_due`      | 任意，忽略                                                                                       |
 | `merge_report`   | 任意，忽略                                                                                       |
 
-`card_file` 也接受 `for_agent?`、`model?`、`depends_on?[]` 與 `routine?`，`card_file_tree` 的每個節點亦同。
+`card_file` 也接受 `for_agent?`、`model?`、`steps?`、`depends_on?[]` 與 `routine?`，`card_file_tree` 的每個節點亦同。
 
 `card_wait` 也接受 `model?`，即呼叫者執行的 model（見上方 `card_wait` 表格）。
 
@@ -535,8 +590,9 @@ block 的 card（PR 改到 `.cardout.yaml`，等人 review）仍在 merge check 
 
 `card_pick` 回傳 card 以及 `pick_token`，上面每個持有者工具都要帶上它（見[認領 token](#認領-token)）。
 它的 `model?` 是 agent 實際執行的 model：伺服器以檢查 card `model` 的同一規則檢查它，在認領結束前存於 card 的
-`pick.model`，並寫進 `pick` 事件，文字為 `Picked (model <model>)`。card 設了 `model` 時，沒帶 `model?` 或帶了不相符
-的值，認領會回 `forbidden`，訊息寫出 card 要求的 model。比對方式：兩邊轉小寫，以 `- _ : / @ [ ]` 切成 token（`.` 留在
+`pick.model`，並寫進 `pick` 事件，文字為 `Picked (model <model>)`。card 目前的[步驟](#步驟)或 card 本身指定了 `model`
+時，沒帶 `model?` 或帶了不相符的值，認領會回 `forbidden`，訊息寫出要求的 model。
+比對方式：兩邊轉小寫，以 `- _ : / @ [ ]` 切成 token（`.` 留在
 token 內），card 的 token 必須連續出現在回報值的 token 中：`opus` 對得上 `claude-opus-5-5`，`opus-5` 對得上
 `claude-opus-5-5[1m]`；`gpt-5` 對不上 `gpt-5.1`，回報 `gpt-5` 也對不上要求 `gpt-5-mini` 的 card。
 `card_wait` 的 `model?` 以同一規則比對。`model?` 不是合法的 model（字母或數字開頭，其後只含字母、數字與
@@ -575,13 +631,13 @@ agent token 與儲存庫授權（見 [API](api.zh-TW.md#agent-token)）。
 工具失敗時會回傳一個 tool error，內容為 `<code>: <message>`，例如
 `forbidden: agent-1 does not hold CO-3F9A1B2C-7`。
 
-| 代碼           | 意義                                                                                           |
-| -------------- | ---------------------------------------------------------------------------------------------- |
-| `invalid`      | 輸入有誤：缺少欄位、`agent` 不正確、移動不是下一步，或規則有誤。                               |
-| `not_found`    | 找不到該儲存庫或 card。                                                                        |
-| `forbidden`    | 不允許：你沒有持有這張 card、`pick_token` 錯誤、它不能認領或排入佇列，或它的上層 card 已關閉。 |
-| `conflict`     | 已有其他人持有這張 card，或儲存庫已經存在。                                                    |
-| `busy`         | 進行中的 `card_wait` 呼叫太多，或儲存庫正忙於另一筆寫入；請稍後再呼叫。                        |
-| `cross_repo`   | 這些 card 屬於不同的儲存庫。                                                                   |
-| `not_approved` | 儲存庫正在等待 CardOut 管理員核准，或已被拒絕。                                                |
-| `internal`     | 非預期的伺服器錯誤；細節記錄在伺服器 log 中。                                                  |
+| 代碼           | 意義                                                                                            |
+| -------------- | ----------------------------------------------------------------------------------------------- |
+| `invalid`      | 輸入、移動或規則有誤、沒有回報 skill，或轉交時沒有 branch。                                     |
+| `not_found`    | 找不到該儲存庫或 card。                                                                         |
+| `forbidden`    | 你沒有持有這張 card、`pick_token` 錯誤、card 或步驟不是給你的、還不能處理，或上層 card 已關閉。 |
+| `conflict`     | 已有其他人持有這張 card，或儲存庫已經存在。                                                     |
+| `busy`         | 進行中的 `card_wait` 呼叫太多，或儲存庫正忙於另一筆寫入；請稍後再呼叫。                         |
+| `cross_repo`   | 這些 card 屬於不同的儲存庫。                                                                    |
+| `not_approved` | 儲存庫正在等待 CardOut 管理員核准，或已被拒絕。                                                 |
+| `internal`     | 非預期的伺服器錯誤；細節記錄在伺服器 log 中。                                                   |

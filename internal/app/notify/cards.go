@@ -147,14 +147,6 @@ func (n *notifying) UnqueueCard(ctx context.Context, key, text string, by core.A
 	return n.cards(ctx)(n.st.UnqueueCard(ctx, key, text, by))
 }
 
-func (n *notifying) SetVerifyBase(ctx context.Context, key string, sha *string) error {
-	if err := n.st.SetVerifyBase(ctx, key, sha); err != nil {
-		return err
-	}
-	n.republish(ctx, key, "verify base")
-	return nil
-}
-
 func (n *notifying) CreateTree(ctx context.Context, repo string, parent *string, root core.NewTree, by core.Actor) (core.Node, error) {
 	node, err := n.st.CreateTree(ctx, repo, parent, root, by)
 	if err == nil {
@@ -195,8 +187,8 @@ func (n *notifying) RenewCard(ctx context.Context, key string, by core.Actor) (c
 	return n.card(ctx)(n.st.RenewCard(ctx, key, by))
 }
 
-func (n *notifying) SetStatus(ctx context.Context, key, to, text string, by core.Actor) (core.Card, error) {
-	return n.card(ctx)(n.st.SetStatus(ctx, key, to, text, by))
+func (n *notifying) SetStatus(ctx context.Context, key, to, text string, by core.Actor, skills ...string) (core.Card, error) {
+	return n.card(ctx)(n.st.SetStatus(ctx, key, to, text, by, skills...))
 }
 
 func (n *notifying) FailVerify(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
@@ -207,8 +199,8 @@ func (n *notifying) RequestChanges(ctx context.Context, key, text string, by cor
 	return n.card(ctx)(n.st.RequestChanges(ctx, key, text, by))
 }
 
-func (n *notifying) PassCard(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
-	return n.card(ctx)(n.st.PassCard(ctx, key, text, by))
+func (n *notifying) PassCard(ctx context.Context, key, text string, by core.Actor, skills ...string) (core.Card, error) {
+	return n.card(ctx)(n.st.PassCard(ctx, key, text, by, skills...))
 }
 
 func (n *notifying) BlockCard(ctx context.Context, key, text, cause string, by core.Actor) (core.Card, error) {

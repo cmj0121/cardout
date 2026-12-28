@@ -90,6 +90,41 @@ func TestNotifyingPublishesEveryMutator(t *testing.T) {
 	}
 }
 
+// skillStore keeps the skills reported to it.
+type skillStore struct {
+	apptest.FakeStore
+	got *[]string
+}
+
+func (s skillStore) SetStatus(_ context.Context, _, _, _ string, _ core.Actor, skills ...string) (core.Card, error) {
+	*s.got = skills
+	return core.Card{}, nil
+}
+
+func (s skillStore) PassCard(_ context.Context, _, _ string, _ core.Actor, skills ...string) (core.Card, error) {
+	*s.got = skills
+	return core.Card{}, nil
+}
+
+func TestNotifyingPassesReportedSkills(t *testing.T) {
+	var got []string
+	st := Wrap(skillStore{got: &got}, NewBroker(zerolog.Nop(), DefaultCaps), nil)
+	want := []string{"wisdom:code", "wisdom:commit"}
+	for name, call := range map[string]func() (core.Card, error){
+		"SetStatus": func() (core.Card, error) {
+			return st.SetStatus(context.Background(), apptest.KeyA(1), "verifying", "x", core.Actor{}, want...)
+		},
+		"PassCard": func() (core.Card, error) {
+			return st.PassCard(context.Background(), apptest.KeyA(1), "x", core.Actor{}, want...)
+		},
+	} {
+		got = nil
+		if _, err := call(); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s reported %v, %v, want %v", name, got, err, want)
+		}
+	}
+}
+
 func TestNotifyingQueuePublishesEveryMovedCard(t *testing.T) {
 	for name, fn := range map[string]func(store.Store) ([]core.Card, error){
 		"QueueCard": func(st store.Store) ([]core.Card, error) {
