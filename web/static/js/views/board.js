@@ -33,7 +33,7 @@ import {
   notifyState,
 } from "../lib/away.js";
 import { REDUCED_MOTION, landingSeed, measure, play } from "../lib/flip.js";
-import { joinTouched } from "../lib/live.js";
+import { joinTouched, trackPress } from "../lib/live.js";
 import { BOARD_STATUSES, SIDE_STATUSES, TYPES, byRank } from "../lib/model.js";
 import { inWorkspace } from "../lib/router.js";
 import {
@@ -93,6 +93,12 @@ export function stageName(status, { tipId, className, ...attrs }) {
 export function pickRepo(query, repos) {
   const want = query.get("repo");
   return (repos.find((r) => r.hash === want) ?? repos[0]).hash;
+}
+
+// Whether the query leaves a view on `repo`, the one it shows. A repo= missing
+// from `repos` does not: it may have been added since that list was read.
+export function keepsRepo(query, repos, repo) {
+  return (query.get("repo") || repos[0].hash) === repo;
 }
 
 // Comma list from the query, kept to `allowed` and in its order; [] means all.
@@ -306,8 +312,11 @@ export function syncFilterMenu(el, f, choices) {
 export const sideHash = (status, f, workspace = null) =>
   inWorkspace(`#/status/${status}?${query(f)}`, workspace);
 
+export const depsHash = (f, workspace = null) =>
+  inWorkspace(f.repo ? `#/deps?${query(f)}` : "#/deps", workspace);
+
 // The card modal's hash, under `workspace` when one is shown.
-const cardHash = (key, workspace, action) =>
+export const cardHash = (key, workspace, action) =>
   inWorkspace(`#/card/${key}${action ? `?action=${action}` : ""}`, workspace);
 
 // Blocked/Closed counts of the cards the current filter shows.
@@ -1022,7 +1031,7 @@ export function gripMark() {
 }
 
 // The tile's type as its icon alone, named for screen readers and on hover.
-function tileType(card) {
+export function tileType(card) {
   const name = t("board.typeMark", { type: LABELS[card.type] });
   return withTip(
     h(
@@ -1940,6 +1949,23 @@ export function render(root, ctx) {
     );
   }
 
+  // A redraw that has read its cards waits while a pointer is pressed or a tile
+  // menu is open: it would take the pressed control or the menu out of the page.
+  let resume = null;
+  const inHand = () =>
+    press.pressed() ||
+    !!root.querySelector(
+      '.board-card:not(.flip-ghost) .tile-menu-button[aria-expanded="true"]',
+    );
+  const letGo = () => {
+    if (!resume || inHand()) return;
+    resume();
+    resume = null;
+  };
+  const press = trackPress(letGo);
+  // Heard before the menu itself hears that it closed.
+  const onToggle = () => setTimeout(letGo);
+
   const held = heldRedraw(() => paint(true));
   const hidden = deferHidden(held.onChange, document);
   // A live change that names its cards asks only for them; any other change,
@@ -2034,7 +2060,10 @@ export function render(root, ctx) {
       },
       draw,
     );
+    if (inHand()) await new Promise((done) => (resume = done));
     if (!live()) return;
+    // The press became a drag: read again once it ends.
+    if (carrying()) return held.onChange();
     if (!loaded) {
       // A board kept on screen keeps its drop zones.
       if (!root.querySelector(".board")) unhook();
@@ -2058,9 +2087,9 @@ export function render(root, ctx) {
   // A filter-only change → true when handled in place; false asks app.js to
   // remount.
   function update(next) {
-    if (!shown) return false;
+    if (!shown || !keepsRepo(next.query, shown.repos, shown.f.repo))
+      return false;
     const f = parseBoardQuery(next.query, shown.repos);
-    if (f.repo !== shown.f.repo) return false;
     route = next;
     front = frontColumn(next.query);
     if (front) column = front;
@@ -2263,10 +2292,13 @@ export function render(root, ctx) {
       if (reduced.matches) highlight(board, [...back.moved, ...back.added]);
       notice(awayText(back));
     }
+    // A menu open on the board replaced is gone, and tells no one it closed.
+    letGo();
   }
 
   draw();
   root.addEventListener("drop", onDropCapture, true);
+  root.addEventListener("toggle", onToggle, true);
   const unsubscribe = api.subscribe(onChange);
   narrow.addEventListener("change", draw);
   const stop = () => {
@@ -2274,6 +2306,8 @@ export function render(root, ctx) {
     unsubscribe();
     narrow.removeEventListener("change", draw);
     root.removeEventListener("drop", onDropCapture, true);
+    root.removeEventListener("toggle", onToggle, true);
+    press.stop();
     held.stop();
     hidden.stop();
     away.stop();

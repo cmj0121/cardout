@@ -13,6 +13,7 @@ import {
   TOUCHED_MAX,
   touchedBy,
   trackDrag,
+  trackPress,
 } from "../../static/js/lib/live.js";
 import { fakeDocument } from "../support/helpers.js";
 
@@ -384,7 +385,9 @@ function fakeTarget() {
   const handlers = {};
   return {
     addEventListener: (name, fn) => (handlers[name] ??= []).push(fn),
-    fire: (name) => (handlers[name] ?? []).forEach((fn) => fn()),
+    removeEventListener: (name, fn) =>
+      (handlers[name] = (handlers[name] ?? []).filter((f) => f !== fn)),
+    fire: (name, e = {}) => (handlers[name] ?? []).forEach((fn) => fn(e)),
   };
 }
 
@@ -410,6 +413,79 @@ test("trackDrag: a drag never reported as ended clears after the timeout", (t) =
   assert.equal(dragging(), true);
   t.mock.timers.tick(1);
   assert.equal(dragging(), false);
+});
+
+test("trackPress: a press lasts past its click, and every way it ends is told", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const doc = fakeTarget();
+  let ends = 0;
+  const press = trackPress(() => ends++, doc);
+  doc.fire("pointerup");
+  doc.fire("pointermove", { buttons: 0 });
+  t.mock.timers.tick(0);
+  assert.equal(ends, 0, "no press, no end");
+  for (const [name, e] of [
+    // A mouse's click runs with its release, so one without a click is over too.
+    ["pointerup", { pointerType: "mouse" }],
+    ["pointercancel"],
+    ["dragstart"],
+    // Let go outside the window: the pointer comes back with no button down.
+    ["pointermove", { buttons: 0 }],
+  ]) {
+    ends = 0;
+    doc.fire("pointerdown");
+    doc.fire("pointermove", { buttons: 1 });
+    t.mock.timers.tick(50);
+    assert.equal(press.pressed(), true, name);
+    doc.fire(name, e);
+    assert.equal(press.pressed(), true, `${name}: its click is still to come`);
+    t.mock.timers.tick(0);
+    assert.deepEqual([press.pressed(), ends], [false, 1], name);
+  }
+});
+
+test("trackPress: a tap lasts until its click, which comes in a later task", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const doc = fakeTarget();
+  let ends = 0;
+  const press = trackPress(() => ends++, doc);
+  const tap = () => {
+    doc.fire("pointerdown", { pointerType: "touch" });
+    doc.fire("pointerup", { pointerType: "touch" });
+  };
+  tap();
+  t.mock.timers.tick(100);
+  assert.deepEqual([press.pressed(), ends], [true, 0], "its click is to come");
+  doc.fire("click");
+  assert.equal(press.pressed(), true, "the click runs first");
+  t.mock.timers.tick(0);
+  assert.deepEqual([press.pressed(), ends], [false, 1]);
+
+  tap();
+  t.mock.timers.tick(299);
+  assert.equal(press.pressed(), true);
+  t.mock.timers.tick(1);
+  assert.deepEqual([press.pressed(), ends], [false, 2], "no click came");
+  doc.fire("click");
+  t.mock.timers.tick(0);
+  assert.equal(ends, 2, "a click with no press ends nothing");
+});
+
+test("trackPress: a press never reported as ended ends after the timeout", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const doc = fakeTarget();
+  let ends = 0;
+  const press = trackPress(() => ends++, doc, { timeoutMs: 10000 });
+  doc.fire("pointerdown");
+  t.mock.timers.tick(9999);
+  assert.equal(press.pressed(), true);
+  t.mock.timers.tick(1);
+  assert.deepEqual([press.pressed(), ends], [false, 1]);
+  doc.fire("pointerdown");
+  press.stop();
+  doc.fire("pointerdown");
+  t.mock.timers.tick(10000);
+  assert.deepEqual([press.pressed(), ends], [false, 1], "stopped");
 });
 
 // An api stand-in whose listRepos calls resolve when the test says so, with

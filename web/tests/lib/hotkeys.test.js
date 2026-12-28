@@ -224,7 +224,21 @@ test("every built-in hotkey has keys, a scope, a label and a run", () => {
   }
   assert.deepEqual(
     HOTKEYS.map((d) => d.keys),
-    ["?", "/", "n", "j", "k", "Enter", "c", "g b", "g o", "g s", "g x", "g l"],
+    [
+      "?",
+      "/",
+      "n",
+      "j",
+      "k",
+      "Enter",
+      "c",
+      "g b",
+      "g d",
+      "g o",
+      "g s",
+      "g x",
+      "g l",
+    ],
   );
 });
 
@@ -238,16 +252,27 @@ test("available keeps the global hotkeys and the route's own", () => {
     "k",
     "Enter",
     "g b",
+    "g d",
     "g o",
     "g s",
     "g x",
     "g l",
   ]);
-  assert.deepEqual(keys("card"), ["?", "c", "g b", "g o", "g s", "g x", "g l"]);
+  assert.deepEqual(keys("card"), [
+    "?",
+    "c",
+    "g b",
+    "g d",
+    "g o",
+    "g s",
+    "g x",
+    "g l",
+  ]);
   assert.deepEqual(keys("status"), [
     "?",
     "n",
     "g b",
+    "g d",
     "g o",
     "g s",
     "g x",
@@ -266,7 +291,7 @@ test("register adds a hotkey to its scope until it is taken out", () => {
 });
 
 test("the guide lists exactly the route's hotkeys from the registry", () => {
-  for (const name of ["board", "card", "overview", "settings"]) {
+  for (const name of ["board", "deps", "card", "overview", "settings"]) {
     const { guide, press } = setup(name);
     const ev = press("?", { shiftKey: true });
     assert.ok(ev.defaultPrevented);
@@ -330,23 +355,28 @@ test("/ on a route without a search box does nothing", () => {
 
 test("n opens New card on a repo's views only", () => {
   const { press, did, setRoute } = setup("board");
-  press("n");
-  setRoute("overview");
-  press("n");
-  setRoute("card");
-  press("n");
-  assert.deepEqual(did, [["create"]]);
+  for (const name of ["board", "deps", "status", "settings"]) {
+    setRoute(name);
+    press("n");
+    assert.deepEqual(did.splice(0), [["create"]], name);
+  }
+  for (const name of ["overview", "card"]) {
+    setRoute(name);
+    press("n");
+    assert.deepEqual(did, [], name);
+  }
 });
 
 test("g then a letter goes to that view", () => {
   const { press, did } = setup("board");
-  for (const k of ["b", "o", "s", "x", "l"]) {
+  for (const k of ["b", "d", "o", "s", "x", "l"]) {
     const lead = press("g");
     assert.ok(lead.defaultPrevented);
     press(k);
   }
   assert.deepEqual(did, [
     ["go", "#/board"],
+    ["go", "#/deps"],
     ["go", "#/overview"],
     ["go", "#/settings"],
     ["go", "#/blocked"],

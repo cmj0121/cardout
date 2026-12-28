@@ -59,7 +59,7 @@ export const HOTKEYS = [
   },
   {
     keys: "n",
-    scope: ["board", "status", "settings"],
+    scope: ["board", "deps", "status", "settings"],
     label: "keys.create",
     run: (env) => env.create(),
   },
@@ -88,6 +88,7 @@ export const HOTKEYS = [
   },
   ...[
     ["b", "board", "keys.goBoard"],
+    ["d", "deps", "keys.goDeps"],
     ["o", "overview", "keys.goOverview"],
     ["s", "settings", "keys.goSettings"],
     ["x", "blocked", "keys.goBlocked"],

@@ -237,6 +237,13 @@ const ICONS = {
       },
     ]),
   ],
+  // The dependency flow: a card on the left, joined to the two that wait on it.
+  deps: [
+    ["rect", { x: 1.25, y: 5.75, width: 4.5, height: 4.5, rx: 1 }],
+    ["rect", { x: 10.25, y: 1.75, width: 4.5, height: 4.5, rx: 1 }],
+    ["rect", { x: 10.25, y: 9.75, width: 4.5, height: 4.5, rx: 1 }],
+    ["path", { d: "M5.75 8H8M10.25 4H9a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1.25" }],
+  ],
   // A no-entry sign: stuck until someone clears the way.
   blocked: [
     ["circle", { cx: 8, cy: 8, r: 6.25 }],
@@ -525,6 +532,7 @@ const SOLID = {
   // The frame filled, its column rules and cards cut out.
   board: { fill: [0], cut: [1, 2, 3, 4, 5, 6] },
   overview: { fill: [0], cut: [1, 2] },
+  deps: { fill: [0, 1, 2] },
   // The bar cut wider, as on a road sign.
   blocked: {
     fill: [0],
@@ -713,8 +721,12 @@ export function icon(name, { active = false } = {}) {
 }
 
 // Redraws host's leading icon: its solid form when active, else the outline.
+// The icon it already shows stays, so a press on it keeps its click.
 export function setIcon(host, name, active) {
-  host.replaceChild(icon(name, { active }), host.children[0]);
+  const next = icon(name, { active });
+  const was = host.children[0];
+  if (was.getAttribute("class") !== next.getAttribute("class"))
+    host.replaceChild(next, was);
 }
 
 // The one tooltip. Its host shows it on hover and keyboard focus, as long as

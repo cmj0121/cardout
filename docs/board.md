@@ -46,8 +46,8 @@ repository first.
   Add card, Clear filter) write their name out, and may say more in the same tooltip.
 - Every `⋯` menu (a card's actions, More actions and the account menu) is one WAI-ARIA menu button: Enter, Space or
   `↓` opens it on its first item (`↑` on its last), the arrow keys, Home and End move between items, Escape or
-  picking an item closes it with focus back on its button, and Tab out of it closes it. A live redraw keeps focus
-  on the button.
+  picking an item closes it with focus back on its button, and Tab out of it closes it. A live redraw of the
+  board waits until an open card menu closes.
 - The board updates live: when an agent files, picks or moves a card over MCP, it shows up without a reload. A
   change that names every card it touched makes the board read only those cards again, with the cards that follow
   from them; any other change, and each reconnect, reads the whole board. The
@@ -57,21 +57,23 @@ repository first.
 - Coming back to a hidden tab shows a short notice of what changed meanwhile ("3 cards moved while you were
   away", with a dismiss button), and the moved cards glide from where you left them; with reduced motion they are
   outlined instead.
-- One navbar stays put across the overview, the board, Repo setup and the Blocked and Closed views: the brand and
-  repo switcher on the left; then the live badge, the merge checker, the bell, Overview (with two or more
-  repositories), Board, Blocked, Closed, Repo setup and New card; then the account menu (a person icon while sign-in
-  is off). At every width the views and New card are icons, each named in its tip, so the row stays compact; New
-  card is the accent stamp. Blocked counts the repo's blocked cards in a red badge, read again
-  on every live change, so the work waiting on a human shows from every view. On the overview the repo picker reads
-  **All repositories**; picking one opens its board.
+- One navbar stays put across the overview, the board, Repo setup and the Dependencies, Blocked and Closed views: the
+  brand and repo switcher on the left; then the live badge, the merge checker, the bell, Overview (with two or more
+  repositories), Board, [Dependencies](#dependencies-view), Blocked, Closed, Repo setup and New card; then the account
+  menu (a person icon while sign-in is off). At every width the views and New card are icons, each named in its
+  tip, so the row stays compact; New card is the accent stamp. Blocked counts the repo's blocked cards in a red badge,
+  read again on every live change, so the work waiting on a human shows from every view. On the overview the repo
+  picker reads **All repositories**; picking one opens its board.
   Switching views keeps it in place, so the bell and the merge checker's countdown carry on, and switching repos
-  keeps the view you are on. The view on screen is underlined. With no repository yet, Blocked, Closed, Repo setup
-  and New card are dimmed and do nothing, each tip saying to add a repository first; Board stays on, as the page that
-  adds the first one, and all come back on once it is added.
+  keeps the view you are on. The view on screen is underlined. With no repository yet, Dependencies, Blocked,
+  Closed, Repo setup and New card are dimmed and do nothing, each tip saying to add a repository first; Board stays
+  on, as the page that adds the first one, and all come back on once it is added.
   Each view's own controls sit below it: the board's type filter and Blocked and Closed counters (also drop
-  targets), and the Blocked view's drop rail. Up to 640px wide (a phone, upright or not) the brand shows only its
-  logo and the earlier icons fold into More actions, keeping Repo setup (or the repository warning) and New card on
-  the row.
+  targets), the Dependencies view's epic or story picker and finished toggle, and the Blocked view's drop rail.
+  The row gives way in steps as the screen narrows. Up to 56rem wide (896px) the brand shows only its logo, the
+  account menu drops the login name and the live badge shows "Live" as a dot alone, while "Reconnecting…" and "Paused"
+  keep their word. Up to 45rem (720px) the earlier icons fold into More actions, keeping Repo setup (or the repository
+  warning) and New card on the row. Up to 40rem (640px) every state of the live badge is a dot alone.
   The brand leads home: the overview while there are two or more repositories, else the current board.
 - The overview (`#/overview`) has one row per repository: its name, linking to its board, and its tasks and bugs
   per status from `initial` (to triage) to `merged` (to close) plus `blocked`. Each count opens that column of the
@@ -239,6 +241,49 @@ repository first.
   filed from an issue shows **GitHub issue**, `#12` linking to it, in its detail; its comments and its end
   (`merged` or `closed`) are written back to the issue, and while that sync fails the field says why and when it
   tries again (see [Card API](api.md#issue-sync)).
+
+## Dependencies view
+
+The Dependencies view draws which card waits on which, for the tasks and bugs of one repository. Open it with
+**Dependencies** in the navbar, with `g d`, or at `#/deps?repo=<hash>`; add `&parent=<key>` to look under one epic or
+story.
+
+Cards stand in columns from left to right: a card with no dependency on show is in the first, and any other is to the
+right of every card it depends on. An arrow runs from each dependency to the card that waits on it. A card shows its
+subject, type, short key and status, and `+N` when N cards linked to it are not shown. Its tip, on hover or keyboard
+focus, adds the full key and a line for each dependency, one that cannot be found included.
+
+The view is read-only: a card has no action menu and arrows cannot be edited. A click on a card opens it in the card
+modal, where its dependencies can be changed; the modal's breadcrumb starts with **Dependencies** and leads back here.
+The view updates live, keeping your scroll and focus, and `n` files a card from it as it does on the board, the Blocked
+and Closed views and Repo setup.
+
+The line tells what a dependency means to the card at the arrow's head (see
+[Lifecycle](lifecycle.md#dependencies)):
+
+| Line         | Meaning                                                                                           |
+| ------------ | ------------------------------------------------------------------------------------------------- |
+| Faint, solid | Done: the dependency passed or merged.                                                            |
+| Dark, solid  | Waiting: the dependency is not done, and the card is `initial`, `queued` or `blocked`.            |
+| Red, dashed  | Closed having neither passed nor merged: the `initial` or `queued` card will not be dispatched.   |
+| Grey, dotted | Not holding the card back: it has started or ended, or it is `blocked` and the dependency closed. |
+
+A card that has started is not held back by an unfinished dependency, so that line is dotted, not dark. For a card that
+is started, blocked or finished, the view cannot tell whether a closed dependency passed or merged before it was
+closed: the line is dotted either way, and the tip says only that it was closed.
+
+- **Finished cards.** A `merged` or `closed` card is drawn only when an unfinished card depends directly on it, or it on
+  one. **Show finished (N)** below the navbar draws the N left out too; a second click hides them again.
+- **Cards with no dependencies.** Unfinished tasks and bugs that depend on nothing, and that nothing depends on, are
+  folded under the map, with their count. Click the fold to open it.
+- **One epic or story.** The picker below the navbar keeps the cards beneath one epic or story, at any depth, and
+  sets `parent=` in the URL. A card elsewhere that is directly linked to one of them is still drawn, with a dashed
+  border and marked **Outside**. The board's other filters do not apply here, but stay in the URL for the way back.
+- **One chain.** Hover a card, or focus it from the keyboard, to highlight every card it waits on and every card that
+  waits on it, directly or through others; the rest fades.
+
+When there is nothing to draw, the view says whether no card depends on another or every dependency is finished, and
+offers **Clear filter** or **Show finished (N)** where that helps.
 
 ## Waiting for approval
 

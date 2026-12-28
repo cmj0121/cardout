@@ -41,6 +41,9 @@ class FakeNode {
       setProperty: (k, v) => (this.style.props[k] = v),
     };
   }
+  getAttribute(k) {
+    return this.attrs[k] ?? null;
+  }
   setAttribute(k, v) {
     this.attrs[k] = v;
   }
@@ -241,7 +244,7 @@ test("ICON_NAMES lists every icon once", () => {
 });
 
 test("the view icons are their own, apart from the action icons", () => {
-  for (const name of ["board", "blocked", "closed"])
+  for (const name of ["board", "deps", "blocked", "closed"])
     assert.ok(ICON_NAMES.includes(name), name);
   assert.ok(!ICON_NAMES.includes("columns"));
   const pairs = [
@@ -251,6 +254,8 @@ test("the view icons are their own, apart from the action icons", () => {
     ["board", "blocked"],
     ["board", "closed"],
     ["blocked", "closed"],
+    ["deps", "board"],
+    ["deps", "merge"],
     ["deal", "add"],
   ];
   for (const [a, b] of pairs)
@@ -327,8 +332,11 @@ test("setIcon redraws only the leading icon, solid when active", () => {
   const tip = h("span", { class: "icon-tip" }, "Board");
   const host = h("a", {}, icon("board"), tip);
   setIcon(host, "board", true);
-  assert.equal(host.children[0].attrs.class, "icon icon-board icon-solid");
+  const solid = host.children[0];
+  assert.equal(solid.attrs.class, "icon icon-board icon-solid");
   assert.equal(host.children[1], tip);
+  setIcon(host, "board", true);
+  assert.equal(host.children[0], solid, "the same icon stays");
   setIcon(host, "board", false);
   assert.equal(host.children[0].attrs.class, "icon icon-board");
   assert.equal(host.children.length, 2);

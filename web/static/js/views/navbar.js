@@ -3,10 +3,10 @@
 // the live badge carry on; a view switch only updates links and marks.
 import { h, iconAction, setIcon } from "../lib/dom.js";
 import {
-  NARROW,
   afterCreate,
   attentionAction,
   boardHash,
+  depsHash,
   mediaQuery,
   moreActions,
   notifyToggle,
@@ -26,13 +26,16 @@ import { closedLabel, isClosed, reviewOption } from "../lib/review.js";
 export const NAV_VIEWS = [
   ["overview", "overview", "nav.overview"],
   ["board", "board", "nav.board"],
+  ["deps", "deps", "nav.deps"],
   ["blocked", "blocked", "label.blocked"],
   ["closed", "closed", "label.closed"],
   ["settings", "gear", "nav.settings"],
 ];
 
-// On a narrow screen (a phone held upright included), the earlier actions fold
-// into More actions; the last two stay.
+// Up to this width the earlier actions fold into More actions; the last two
+// (PHONE_KEEP) stay. It is wider than the board's NARROW: every action on the row
+// would leave the repo picker no room beside a word such as "Reconnecting…".
+export const FOLD = "(max-width: 45rem)";
 export const PHONE_KEEP = 2;
 
 const NAV_LABELS = Object.fromEntries(
@@ -45,7 +48,7 @@ const NAV_ICONS = Object.fromEntries(
 
 // The views that read one repository's cards: with no repository yet they
 // are off, and the board, which adds the first one, is the way in.
-export const REPO_VIEWS = ["blocked", "closed", "settings"];
+export const REPO_VIEWS = ["deps", "blocked", "closed", "settings"];
 
 // Turns a navbar control on or off: off, it is dimmed and its tip and label say
 // why, by default that it needs a repository; it keeps its focus (so the tip
@@ -80,6 +83,7 @@ export const currentView = (route) =>
 // The hash of `view` for filter f; without a repo, the view's bare path.
 export function viewHash(view, f) {
   if (view === "overview") return OVERVIEW;
+  if (view === "deps") return depsHash(f);
   if (!f.repo)
     return view === "board"
       ? "#/board"
@@ -98,6 +102,9 @@ export function foldActions(items, phone) {
   return [items.slice(0, -PHONE_KEEP), items.slice(-PHONE_KEEP)];
 }
 
+const sameNodes = (a, b) =>
+  a.length === b.length && a.every((n, i) => n === b[i]);
+
 // New card is the navbar's one primary action, its name written out on a wide
 // screen; the view links write theirs out there too, and Blocked counts the
 // repo's blocked cards.
@@ -112,7 +119,7 @@ export function createNavbar({
   badge,
   switcher = null,
   win = globalThis.window,
-  media = mediaQuery(NARROW),
+  media = mediaQuery(FOLD),
   open = openCreate,
   onHelp = null,
 }) {
@@ -130,6 +137,7 @@ export function createNavbar({
   let blocked = 0;
   let counted = null; // the repo blocked was read for
   let counts = 0;
+  let laid = { head: [], row: [] }; // what layout() put in More and on the row
 
   const brand = h(
     "a",
@@ -232,18 +240,23 @@ export function createNavbar({
     const [folded, tail] = foldActions(items, media.matches);
     const head = [checker?.el, notify, ...folded].filter(Boolean);
     const view = route && currentView(route);
-    const was = document.activeElement;
-    const had = more.el.contains(was);
-    more.setItems(head);
     setIcon(
       more.button,
       "more",
       folded.some((n) => n.dataset?.view === view),
     );
-    actions.replaceChildren(...(head.length ? [more.el] : []), ...tail);
+    const row = [...(head.length ? [more.el] : []), ...tail];
+    const was = document.activeElement;
+    const had = more.el.contains(was);
+    // The same actions stay in place: one taken out while it is pressed gets no click.
+    const sameHead = sameNodes(head, laid.head);
+    const sameRow = sameNodes(row, laid.row);
+    if (!sameHead) more.setItems(head);
+    if (!sameRow) actions.replaceChildren(...row);
+    laid = { head, row };
     // A redraw keeps focus in the More menu: on an action that moved back to
     // the row, else on the More button.
-    if (!had) return;
+    if (!had || (sameHead && sameRow)) return;
     if (tail.includes(was)) was.focus();
     else if (head.length) more.button.focus();
   }
@@ -293,10 +306,13 @@ export function createNavbar({
     repoSig = sig;
     checker?.stop();
     checker = repo ? mergeCheckBadge(repo) : null;
-    attention =
+    const mark =
       repo && needsAttention(repo)
         ? attentionAction(repo, settingsHash(repo.hash))
         : null;
+    // The mark that already says so stays, so a press on it keeps its click.
+    const same = (k) => attention?.getAttribute(k) === mark?.getAttribute(k);
+    if (!same("aria-label") || !same("href")) attention = mark;
   }
 
   function paint() {

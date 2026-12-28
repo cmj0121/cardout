@@ -23,6 +23,7 @@ const ROUTES = [
   [/^\/signin$/, "signin"],
   [/^\/overview$/, "overview"],
   [/^\/board$/, "board"],
+  [/^\/deps$/, "deps"],
   [/^\/status\/(blocked|closed)$/, "status", ["status"]],
   [/^\/repo\/settings$/, "settings"],
   [
@@ -74,10 +75,16 @@ export const unscoped = (hash) =>
 // `hash` under workspace `slug`, or as it is when no workspace is shown (null).
 export const inWorkspace = (hash, slug) => (slug ? scoped(hash, slug) : hash);
 
-// Whether two routes show the board of one workspace, so a change between them
-// (a filter, a repo) can be handled by the board on screen.
-export const sameBoard = (a, b) =>
-  a?.name === "board" && b?.name === "board" && a.workspace === b.workspace;
+// The views that may handle a new filter themselves, without a remount.
+const IN_PLACE = ["board", "deps"];
+
+// Whether two routes show the same board or dependency flow of one workspace,
+// so a change between them (a filter, a repo) can be handled by the view on
+// screen.
+export const sameView = (a, b) =>
+  IN_PLACE.includes(a?.name) &&
+  a.name === b?.name &&
+  a.workspace === b.workspace;
 
 export function go(hash) {
   location.hash = hash;
