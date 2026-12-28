@@ -366,7 +366,7 @@ func (f FakeStore) RenewCard(context.Context, string, core.Actor) (core.Card, er
 	return f.card()
 }
 
-func (f FakeStore) SetStatus(context.Context, string, string, string, core.Actor) (core.Card, error) {
+func (f FakeStore) SetStatus(context.Context, string, string, string, core.Actor, ...string) (core.Card, error) {
 	return f.card()
 }
 
@@ -378,7 +378,7 @@ func (f FakeStore) RequestChanges(context.Context, string, string, core.Actor) (
 	return f.card()
 }
 
-func (f FakeStore) PassCard(context.Context, string, string, core.Actor) (core.Card, error) {
+func (f FakeStore) PassCard(context.Context, string, string, core.Actor, ...string) (core.Card, error) {
 	return f.card()
 }
 
@@ -439,5 +439,9 @@ func CallStore(st store.Store, m reflect.Method) []reflect.Value {
 			args[i] = reflect.Zero(in)
 		}
 	}
-	return reflect.ValueOf(st).MethodByName(m.Name).Call(args)
+	fn := reflect.ValueOf(st).MethodByName(m.Name)
+	if m.Type.IsVariadic() {
+		return fn.CallSlice(args)
+	}
+	return fn.Call(args)
 }

@@ -74,13 +74,17 @@ type Holder interface {
 	PickCard(ctx context.Context, key string, model *string, by core.Actor) (core.Card, error)
 	ReleaseCard(ctx context.Context, key, text string, by core.Actor) (core.Card, error)
 	RenewCard(ctx context.Context, key string, by core.Actor) (core.Card, error)
-	// SetStatus is the holder's move of its card to another status.
-	SetStatus(ctx context.Context, key, to, text string, by core.Actor) (core.Card, error)
+	// SetStatus is the holder's move of its card to another status. skills are the ones run in the
+	// step it leaves, checked and logged on a move out of planning or processing only. A move by
+	// SetStatus, FailVerify or RequestChanges into a step for another agent or model ends the
+	// holder's pick and returns the card with HandedOver set.
+	SetStatus(ctx context.Context, key, to, text string, by core.Actor, skills ...string) (core.Card, error)
 	FailVerify(ctx context.Context, key, text string, by core.Actor) (core.Card, error)
 	// RequestChanges hands a verifying task or bug whose pull request got "Request changes" back
 	// to processing and counts a review round; at the rules' MaxReviewRounds it blocks the card.
 	RequestChanges(ctx context.Context, key, text string, by core.Actor) (core.Card, error)
-	PassCard(ctx context.Context, key, text string, by core.Actor) (core.Card, error)
+	// PassCard passes a verifying card; skills are the ones run in its verify step.
+	PassCard(ctx context.Context, key, text string, by core.Actor, skills ...string) (core.Card, error)
 	// BlockCard blocks a card the agent holds with cause, one of AgentBlockCauses or "" for
 	// BlockUnknown; any other cause is Invalid.
 	BlockCard(ctx context.Context, key, text, cause string, by core.Actor) (core.Card, error)

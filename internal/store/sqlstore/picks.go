@@ -146,11 +146,16 @@ func (s *SQL) PickCard(ctx context.Context, key string, model *string, by core.A
 		if c.Pick != nil {
 			return core.Errorf(core.Conflict, "%s is held by %s", key, c.Pick.Agent)
 		}
-		if !core.AgentMatches(c.Agent, by.Name) {
-			return core.Errorf(core.Forbidden, "%s is for %s agents", key, *c.Agent)
+		inStep := ""
+		if c.Step != nil && (c.Step.Source == core.PairFromStep || c.Step.Source == core.PairFromRules) {
+			inStep = " in its " + c.Step.Name + " step"
 		}
-		if !core.ModelMatches(c.Model, reported) {
-			return core.Errorf(core.Forbidden, "%s is for model %s", key, *c.Model)
+		agent, wanted := c.PickPair()
+		if !core.AgentMatches(agent, by.Name) {
+			return core.Errorf(core.Forbidden, "%s is for %s agents%s", key, *agent, inStep)
+		}
+		if !core.ModelMatches(wanted, reported) {
+			return core.Errorf(core.Forbidden, "%s is for model %s%s", key, *wanted, inStep)
 		}
 		if len(c.WaitingOn) > 0 {
 			return core.Errorf(core.Forbidden, "%s waits on %s", key, strings.Join(c.WaitingOn, ", "))

@@ -235,7 +235,10 @@ func (m *mcpTools) holderTools(s *mcp.Server) {
 		})
 	holderTool(s, m, "card_comment", "Holder only. Add a comment to a card you hold.", st.Comment)
 	holderTool(s, m, "card_fail", "Holder only. Record a failed verification and send the card back to processing.", st.FailVerify)
-	holderTool(s, m, "card_pass", "Holder only. Record a passed verification; a task or bug then waits for its merge check, an epic or story is merged.", st.PassCard)
+	holderTool(s, m, "card_pass", "Holder only. Record a passed verification; a task or bug then waits for its merge check, an epic or story is merged.",
+		func(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
+			return st.PassCard(ctx, key, text, by)
+		})
 	addTool(s, m, "card_block", "Holder only. Block a card you cannot finish, saying why, and drop it; a failed goal verification blocks its epic or story with the gaps. Optional cause: question, proposal, gaps, agent_failed or rules_change; empty records unknown.",
 		func(ctx context.Context, in cardBlockIn) (core.Card, error) {
 			by, err := holderActor(in.Agent, in.PickToken)

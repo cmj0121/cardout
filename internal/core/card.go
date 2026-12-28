@@ -59,6 +59,9 @@ type Card struct {
 
 	// PickToken is the holder's token, set only on the card PickCard returns; only its hash is stored.
 	PickToken string `json:"-"`
+	// HandedOver is set only on the card a holder's move returns: the move ended the holder's pick,
+	// as the card's new step is for another agent or model. Never stored.
+	HandedOver bool `json:"handedOver,omitempty"`
 }
 
 // Pick is an agent's hold on a card, kept alive by its lease.
