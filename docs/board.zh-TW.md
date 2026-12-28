@@ -47,17 +47,21 @@
   隱藏的分頁會釋出它的連線。
 - 回到隱藏過的分頁時，會出現一則簡短提示說明期間的變化（例如「3 cards moved while you were away」，附關閉按鈕），
   移動過的 card 會從你離開時的位置滑到新位置；開啟減少動態效果時改以外框標示。
-- 總覽、看板、Repo setup 與 Blocked、Closed 檢視共用同一條固定的 navbar：左側是品牌與 repo 切換器；接著是 live 標記，
-  以及 merge checker、鈴鐺、Overview（有兩個以上 repo 時）、Board、Blocked、Closed、Repo setup 與 New card；
-  最右側是帳號選單（未開啟登入時是人像圖示）。任何寬度下各檢視與 New card 都是圖示，名稱在 tooltip
-  中，讓這一列保持精簡；New card 以強調色標示。Blocked 以紅色徽章顯示該 repo 被 block 的 card 數，每次即時變更都會重新讀取，
-  讓等待人類處理的工作在每個檢視都看得到。在總覽頁時 repo 切換器顯示 **All repositories**，選擇某個 repo 會開啟它的看板。
+- 總覽、看板、Repo setup 與 Dependencies、Blocked、Closed 檢視共用同一條固定的 navbar：左側是品牌與 repo 切換器；
+  接著是 live 標記，以及 merge checker、鈴鐺、Overview（有兩個以上 repo 時）、Board、[Dependencies](#相依檢視)、
+  Blocked、Closed、Repo setup 與 New card；最右側是帳號選單（未開啟登入時是人像圖示）。任何寬度下各檢視與
+  New card 都是圖示，名稱在 tooltip 中，讓這一列保持精簡；New card 以強調色標示。Blocked 以紅色徽章顯示該 repo
+  被 block 的 card 數，每次即時變更都會重新讀取，讓等待人類處理的工作在每個檢視都看得到。在總覽頁時 repo 切換器顯示 **All repositories**，
+  選擇某個 repo 會開啟它的看板。
   切換檢視時 navbar 留在原位，鈴鐺與 merge checker 的倒數不會重設；切換 repo 時留在目前的檢視。目前的檢視以底線標示。
-  還沒有任何儲存庫時，Blocked、Closed、Repo setup 與 New card 會變淡且按下無作用，tooltip 提示請先新增儲存庫；Board 保持
-  可用，因為它就是新增第一個儲存庫的頁面。新增之後全部恢復可用。
-  各檢視自己的控制項放在 navbar 下方：看板的類型篩選與 Blocked、Closed 計數（也是拖放目標），以及 Blocked
-  檢視的 drop rail。寬度 640px 以下（直拿或橫拿的手機）品牌只顯示 logo，較前面的圖示收進 More actions，
-  Repo setup（或 repo 警告）與 New card 留在列上。品牌連到首頁：有兩個以上 repo 時是總覽頁，否則是目前的看板。
+  還沒有任何儲存庫時，Dependencies、Blocked、Closed、Repo setup 與 New card 會變淡且按下無作用，tooltip 提示請先
+  新增儲存庫；Board 保持可用，因為它就是新增第一個儲存庫的頁面。新增之後全部恢復可用。
+  各檢視自己的控制項放在 navbar 下方：看板的類型篩選與 Blocked、Closed 計數（也是拖放目標）、Dependencies
+  檢視的 epic 或 story 選單與已完成切換鈕，以及 Blocked 檢視的 drop rail。
+  螢幕變窄時，這一列會逐步讓出空間。寬度 56rem（896px）以下，品牌只顯示 logo，帳號選單不顯示 login 名稱，live 標記的
+  「Live」只剩圓點，「Reconnecting…」與「Paused」仍顯示文字。45rem（720px）以下，較前面的圖示收進 More actions，
+  Repo setup（或 repo 警告）與 New card 留在列上。40rem（640px）以下，live 標記的每種狀態都只剩圓點。
+  品牌連到首頁：有兩個以上 repo 時是總覽頁，否則是目前的看板。
 - 總覽頁（`#/overview`）每個 repo 一列：名稱連到它的看板，以及從 `initial`（待整理）到 `merged`（待關閉）再加上 `blocked`
   各狀態的 task 與 bug 數量。點數量會開啟看板上的該欄，或 Blocked 檢視；blocked 數量旁的切換鈕會列出這些 card
   與被 block 的原因。總覽頁即時更新。
@@ -190,6 +194,44 @@
   （見 [Card API](api.zh-TW.md#github-issue)）。從 issue 建立的 card 在詳細頁顯示 **GitHub issue**，以 `#12` 連到該 issue；
   它的留言與結束（`merged` 或 `closed`）會寫回該 issue，同步失敗時這個欄位會說明原因與下次重試的時間
   （見 [Card API](api.zh-TW.md#同步到-issue)）。
+
+## 相依檢視
+
+相依檢視（Dependencies）畫出一個儲存庫的 task 與 bug 中，哪張 card 在等哪張 card。從 navbar 的 **相依**、按 `g d`，
+或以 `#/deps?repo=<hash>` 開啟；加上 `&parent=<key>` 則只看某個 epic 或 story 底下。
+
+card 由左至右分欄排列：畫面上沒有相依的 card 在第一欄，其他 card 都在它所相依的每張 card 右邊。箭頭從被相依的 card
+指向等待它的 card。每張 card 顯示 subject、類型、簡寫 key 與狀態；有 N 張相關的 card 未顯示時，會標示 `+N`。滑過或鍵盤
+focus 時，tooltip 另外列出完整 key，並逐行說明每個相依，找不到的相依也會列出。
+
+這個檢視是唯讀的：card 沒有動作選單，箭頭也不能編輯。點擊 card 會在 card modal 中開啟它，相依可以在那裡修改；modal 的
+breadcrumb 以 **相依** 開頭，點它就回到這裡。檢視會即時更新，並保留捲動位置與 focus；在這裡按 `n` 也能新增 card，
+和在看板、Blocked 與 Closed 檢視及 Repo setup 中一樣。
+
+線條說明這個相依對箭頭所指的 card 代表什麼（見[生命週期](lifecycle.zh-TW.md#相依)）：
+
+| 線條     | 意義                                                                                   |
+| -------- | -------------------------------------------------------------------------------------- |
+| 淡色實線 | 已完成：相依的 card 已通過驗證或 merged。                                              |
+| 深色實線 | 等待中：相依的 card 尚未完成，而這張 card 是 `initial`、`queued` 或 `blocked`。        |
+| 紅色虛線 | 相依的 card 既沒通過也沒 merged 就被關閉：這張 `initial` 或 `queued` card 不會被派出。 |
+| 灰色點線 | 沒有擋住這張 card：它已經開始或結束，或是它為 `blocked` 而相依的 card 已關閉。         |
+
+已經開始的 card 不會被尚未完成的相依擋住，所以那條線是點線，不是深色實線。對已開始、blocked 或已結束的 card，這個檢視無法
+分辨已關閉的相依在關閉前是否通過或 merged：兩種情況都是點線，tooltip 也只說明它已關閉。
+
+- **已完成的 card。** `merged` 或 `closed` 的 card，只有在未完成的 card 直接相依於它，或它直接相依於未完成的 card 時
+  才會畫出。navbar 下方的 **顯示已完成的卡片（N）** 會把略過的 N 張也畫出來，再按一次則隱藏。
+- **沒有相依的 card。** 不相依於任何 card、也沒有 card 相依於它的未完成 task 與 bug，會收合在圖的下方並顯示數量，
+  點擊即可展開。
+- **單一 epic 或 story。** navbar 下方的選單只保留某個 epic 或 story 底下（任何層級）的 card，並在 URL 設定 `parent=`。
+  在這個範圍外、但與其中 card 直接相連的 card 仍會畫出，以虛線外框顯示並標示 **範圍外**。看板的其他篩選在這裡不套用，
+  但會留在 URL 中，回到看板時仍然有效。
+- **單一鏈。** 滑過 card 或以鍵盤 focus 它時，會突顯它直接或間接等待的每張 card，以及直接或間接等待它的每張 card，
+  其餘變淡。
+
+沒有東西可畫時，檢視會說明是沒有任何 card 相依於其他 card，還是所有相依都已完成，並在適用時提供 **清除篩選** 或
+**顯示已完成的卡片（N）**。
 
 ## 等待核准
 
