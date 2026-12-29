@@ -7,7 +7,7 @@ toolchain go1.27.5
 require (
 	github.com/alecthomas/kong v1.17.0
 	github.com/chromedp/chromedp v0.25.0
-	github.com/gin-gonic/gin v1.12.0
+	github.com/gin-gonic/gin v1.13.0
 	github.com/goccy/go-yaml v1.19.2
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/jsonschema-go v0.4.4
