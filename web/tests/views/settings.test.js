@@ -443,7 +443,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     "15 minutes",
     "7",
     "Public",
-    "Every new card gets an issue",
+    "Also creates an issue for every new card",
   ]);
   assert.equal(
     text(rulesRows(DEFAULT_RULES, "AB12CD34")[5]),
@@ -463,9 +463,9 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
   assert.equal(text(rulesRows(DEFAULT_RULES, "X")[12]), "Queued by a human");
   for (const [issueSync, want] of [
     ["off", "Off, nothing is written to GitHub"],
-    ["linked", "Cards linked to an issue"],
-    [undefined, "Cards linked to an issue"],
-    ["bogus", "Cards linked to an issue"],
+    ["linked", "Comments and closing go to linked issues"],
+    [undefined, "Comments and closing go to linked issues"],
+    ["bogus", "Comments and closing go to linked issues"],
   ])
     assert.equal(
       text(rulesRows({ ...DEFAULT_RULES, issueSync }, "X").at(-1)),

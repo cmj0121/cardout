@@ -1040,8 +1040,8 @@ export default {
   "rules.visibility": "Search visibility",
   "rules.issueSync": "GitHub issue sync",
   "rules.issueSync.off": "Off, nothing is written to GitHub",
-  "rules.issueSync.linked": "Cards linked to an issue",
-  "rules.issueSync.all": "Every new card gets an issue",
+  "rules.issueSync.linked": "Comments and closing go to linked issues",
+  "rules.issueSync.all": "Also creates an issue for every new card",
 
   // GitHub issues import
   "issues.title": "Import GitHub issues",

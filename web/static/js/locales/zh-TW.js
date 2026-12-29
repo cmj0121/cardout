@@ -1000,8 +1000,8 @@ export default {
   "rules.visibility": "搜尋可見度",
   "rules.issueSync": "GitHub issue 同步",
   "rules.issueSync.off": "關閉，不寫入 GitHub",
-  "rules.issueSync.linked": "已連結 issue 的卡片",
-  "rules.issueSync.all": "每張新卡片都建立 issue",
+  "rules.issueSync.linked": "留言與關閉會同步到已連結的 issue",
+  "rules.issueSync.all": "另外為每張新卡片建立 issue",
 
   // GitHub issues import
   "issues.title": "匯入 GitHub issue",
