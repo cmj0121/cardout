@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/adminalert"
+	"github.com/cmj0121/cardout/internal/app/issuesync"
 	"github.com/cmj0121/cardout/internal/app/mergecheck"
 	"github.com/cmj0121/cardout/internal/app/notify"
 	"github.com/cmj0121/cardout/internal/gitsrc"
@@ -143,29 +144,32 @@ func (m *Metrics) database(db Database, logger zerolog.Logger, now func() time.T
 
 // Count registers c's counters.
 func (m *Metrics) Count(c *Counters) {
-	m.reg.MustRegister(c.githubErrors, c.githubPauses, c.alertFailures)
+	m.reg.MustRegister(c.githubErrors, c.githubPauses, c.alertFailures, c.issueCreates, c.issuesWaiting)
 }
 
-// The labels the failure counters take, each a closed set.
+// The labels the counters take, each a closed set.
 var (
 	githubClasses = []string{
 		gitsrc.ClassRateLimited, gitsrc.ClassUnauthorized, gitsrc.ClassNotFound,
 		gitsrc.ClassServer, gitsrc.ClassNetwork, gitsrc.ClassOther,
 	}
 	alertChannels = []string{adminalert.ChannelSlack, adminalert.ChannelTelegram}
+	issueResults  = []string{issuesync.ResultCreated, issuesync.ResultFound, issuesync.ResultFailed, issuesync.ResultHeld}
 	sizedTables   = []string{"audit_log", "activity"}
 )
 
-// Counters count the failures of what the server calls out to: the GitHub API and the admin
-// alert channels. They are built before the clients they count for, which are handed their
+// Counters count the failures of what the server calls out to, the GitHub API and the admin alert
+// channels, and the GitHub issues it creates. They are built before the clients they count for, which are handed their
 // methods as plain callbacks, and before the Metrics that serve them; see Metrics.Count.
 type Counters struct {
 	githubErrors  *prometheus.CounterVec
 	githubPauses  prometheus.Counter
 	alertFailures *prometheus.CounterVec
+	issueCreates  *prometheus.CounterVec
+	issuesWaiting prometheus.Gauge
 }
 
-// NewCounters returns the failure counters, every series of them at 0.
+// NewCounters returns the counters, every series of them at 0.
 func NewCounters() *Counters {
 	c := &Counters{
 		githubErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -180,6 +184,17 @@ func NewCounters() *Counters {
 			Name: "cardout_admin_alert_failures_total",
 			Help: "Admin alerts given up on a channel (slack, telegram), refused or still failing after the last retry.",
 		}, []string{"channel"}),
+		issueCreates: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "cardout_issue_creates_total",
+			Help: "GitHub issue creates of cards, by result: created, found (an earlier one had worked), failed (tried again later), held (a repository put off by a rate limit or the create budget).",
+		}, []string{"result"}),
+		issuesWaiting: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "cardout_issues_waiting",
+			Help: "Cards waiting for their GitHub issue, in repositories whose github.issue_sync is all; read at least once a minute.",
+		}),
+	}
+	for _, result := range issueResults {
+		c.issueCreates.WithLabelValues(result)
 	}
 	for _, class := range githubClasses {
 		c.githubErrors.WithLabelValues(class)
@@ -209,6 +224,17 @@ func (c *Counters) AlertFailure(channel string) {
 		c.alertFailures.WithLabelValues(channel).Inc()
 	}
 }
+
+// IssueCreate counts one issue create that ended in result, an issuesync.Result value; any other word
+// counts nothing.
+func (c *Counters) IssueCreate(result string) {
+	if slices.Contains(issueResults, result) {
+		c.issueCreates.WithLabelValues(result).Inc()
+	}
+}
+
+// IssuesWaiting sets how many cards wait for their GitHub issue.
+func (c *Counters) IssuesWaiting(cards int) { c.issuesWaiting.Set(float64(cards)) }
 
 // How the table sizes are read: in the background, again tableRowsTTL after the last read ended,
 // whether it succeeded or not, and never for longer than tableRowsTimeout.

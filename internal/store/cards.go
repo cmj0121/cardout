@@ -160,6 +160,9 @@ type IssueSync interface {
 	// all, or of repo alone unless it is "", whose next attempt is due: at most perRepo a repository,
 	// in card id order, and limit in all, every repository's first card before any second one.
 	IssueCreateDue(ctx context.Context, repo string, perRepo, limit int) ([]core.IssueCreate, error)
+	// IssuesWaiting returns how many cards of repositories in mode all wait for a GitHub issue, due
+	// or not.
+	IssuesWaiting(ctx context.Context) (int, error)
 	// IssueCreating records that a create of key's issue starts now; ok is false, and nothing is
 	// written, when the card no longer waits for one or its repository is no longer approved or in
 	// mode all.
@@ -174,8 +177,8 @@ type IssueSync interface {
 	IssueCreateFailed(ctx context.Context, key, msg string, next time.Time, maybe bool) error
 	// IssueCreateHold makes every waiting card of repo due no earlier than until, counting no
 	// attempt and recording no failure. refused is the card whose create was refused, so that no issue
-	// was made and its started create is cleared, or "" for none.
-	IssueCreateHold(ctx context.Context, repo string, until time.Time, refused string) error
+	// was made and its started create is cleared, or "" for none. held is how many cards were due earlier.
+	IssueCreateHold(ctx context.Context, repo string, until time.Time, refused string) (held int, err error)
 }
 
 // RunReports is the reports agents file about their runs.

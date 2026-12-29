@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -170,6 +171,45 @@ func TestServerRunsTheIssueSync(t *testing.T) {
 	if got := api.Take(); len(got) != 1 || !strings.HasPrefix(got[0], "comment #4 ") || !strings.HasSuffix(got[0], "\n\nhello") {
 		t.Fatalf("calls = %q", got)
 	}
+}
+
+// TestServerCountsIssueCreates: the creates of the server's issue sync move the counters it was given.
+func TestServerCountsIssueCreates(t *testing.T) {
+	box, err := secret.New(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := apptest.OpenStoreAt(t, filepath.Join(t.TempDir(), "cardout.db"), sqlstore.WithSecret(box))
+	bg := context.Background()
+	token := apptest.OwnToken
+	repo, err := st.CreateRepo(bg, core.NewRepo{URL: "https://github.com/octo/issues", Token: &token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.SyncRules(bg, repo.Hash, []byte("version: 1\ngithub:\n  issue_sync: all\n"), core.SourceRemote, core.System); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateCard(bg, core.NewCard{Repo: repo.Hash, Type: "task", Subject: "crash"}, apptest.Ada); err != nil {
+		t.Fatal(err)
+	}
+	api := apptest.NewIssueAPI()
+	api.FailCreate = &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
+	ctx, cancel := context.WithCancel(bg)
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+	h := uitest.NewServer(zerolog.Nop(), st, server.WithGitHubAPI(api), server.WithMergeCheck(ctx, &wg))
+	want := []string{`cardout_issue_creates_total{result="failed"} 1`, "cardout_issues_waiting 1"}
+	var body string
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		body = uitest.Do(h, uitest.Req{Method: http.MethodGet, Path: "/metrics"}).Body.String()
+		if !slices.ContainsFunc(want, func(line string) bool { return !strings.Contains(body, line+"\n") }) {
+			return
+		}
+	}
+	t.Fatalf("metrics lack %q:\n%s", want, body)
 }
 
 func TestWithMergeCheckJoinsOnCancel(t *testing.T) {

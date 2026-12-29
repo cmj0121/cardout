@@ -311,9 +311,9 @@ func (b createStore) IssueCreateFailed(ctx context.Context, key, msg string, nex
 	return b.Store.IssueCreateFailed(ctx, key, msg, next, maybe)
 }
 
-func (b createStore) IssueCreateHold(ctx context.Context, repo string, until time.Time, refused string) error {
+func (b createStore) IssueCreateHold(ctx context.Context, repo string, until time.Time, refused string) (int, error) {
 	if err := b.err("hold"); err != nil {
-		return err
+		return 0, err
 	}
 	return b.Store.IssueCreateHold(ctx, repo, until, refused)
 }

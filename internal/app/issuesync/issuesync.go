@@ -56,19 +56,45 @@ type Syncer struct {
 	tick   time.Duration
 
 	creates chan struct{} // asks for another creation pass; one signal waiting stands for all
+	obs     Observer
 
 	mu         sync.Mutex
 	lastCreate map[string]time.Time       // repository hash -> when its last create ended
 	spent      map[credential][]time.Time // when each credential's creates of the last hour began
+	warned     map[stopCause]time.Time    // when a stopped repository was last logged as a warning
 }
+
+// The results of an issue create, as Observer.Create receives them.
+const (
+	ResultCreated = "created" // GitHub made the issue
+	ResultFound   = "found"   // an earlier create had made it
+	ResultFailed  = "failed"  // the failure is on the card, which is tried again later
+	ResultHeld    = "held"    // a rate limit or the create budget put a repository's creates off
+)
+
+// Observer hears of the creation passes, for the metrics; a nil field hears nothing.
+type Observer struct {
+	Create  func(result string)
+	Waiting func(cards int) // once a pass: the cards waiting for their issue
+}
+
+// Option adjusts a Syncer.
+type Option func(*Syncer)
+
+// WithObserver makes o hear of the creation passes.
+func WithObserver(o Observer) Option { return func(s *Syncer) { s.obs = o } }
 
 // New returns a sync over st (which should publish its changes) writing through gh with the
 // token creds picks, share repositories of one workspace at a time (fairpool.DefaultShare
 // below 1) for the creates and as many for the rest, woken by every signal on wake: a card changed.
-func New(st Store, gh gitsrc.GitHubAPI, creds *repocreds.Picker, share int, wake <-chan struct{}, logger zerolog.Logger) *Syncer {
-	return &Syncer{st: st, gh: gh, creds: creds, pool: fairpool.New(share), makers: fairpool.New(share),
+func New(st Store, gh gitsrc.GitHubAPI, creds *repocreds.Picker, share int, wake <-chan struct{}, logger zerolog.Logger, opts ...Option) *Syncer {
+	s := &Syncer{st: st, gh: gh, creds: creds, pool: fairpool.New(share), makers: fairpool.New(share),
 		wake: wake, logger: logger, now: time.Now, tick: tick, creates: make(chan struct{}, 1),
-		lastCreate: map[string]time.Time{}, spent: map[credential][]time.Time{}}
+		lastCreate: map[string]time.Time{}, spent: map[credential][]time.Time{}, warned: map[stopCause]time.Time{}}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // Run creates the due issues and syncs the due cards, each in a loop of its own so that neither

@@ -3,12 +3,16 @@ package issuesync
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/rs/zerolog"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/app/fairpool"
@@ -89,6 +93,12 @@ func TestBudgetIsSharedByRepositories(t *testing.T) {
 	open := make(chan struct{})
 	close(open)
 	e.sync.gh = otherAPI{e.api, nil, open}
+	var held atomic.Int32
+	e.sync.obs.Create = func(result string) {
+		if result == ResultHeld {
+			held.Add(1)
+		}
+	}
 	keys := []string{e.file(t, "a1"), e.file(t, "a2"), e.file(t, "a3")}
 	_, others := e.addOther(t, core.DefaultWorkspace, "b1", "b2", "b3")
 	keys = append(keys, others...)
@@ -98,6 +108,9 @@ func TestBudgetIsSharedByRepositories(t *testing.T) {
 
 	if calls := e.turn(t); len(calls) != 3 {
 		t.Fatalf("calls = %q, want 3 creates", calls)
+	}
+	if held.Load() == 0 {
+		t.Error("no hold counted")
 	}
 	for _, key := range keys {
 		if c := e.card(t, key); c.Issue == nil && (c.IssuePending == nil || c.IssuePending.Sync != nil) {
@@ -386,10 +399,15 @@ func TestAStoppedRepositoryIsHeld(t *testing.T) {
 				now = at
 				apptest.ExecAt(t, e.path, "UPDATE cards SET issue_sync_at = NULL WHERE issue_sync_at <= ?", at.UTC().Format(core.TimeLayout))
 			}
+			logs := &apptest.LogBuf{}
+			e.sync.logger = zerolog.New(logs).Level(zerolog.WarnLevel)
 			e.api.FailCreate = &gitsrc.ReadError{Reason: reason}
 			for i, wait := range waits {
 				if calls := e.settle(t); len(calls) != 1 {
 					t.Fatalf("try %d: calls = %q, want one refused create", i+1, calls)
+				}
+				if i == 0 && !strings.Contains(logs.String(), fmt.Sprintf(`"cards":%d,`, cards)) {
+					t.Errorf("log = %s, want all %d cards", logs, cards)
 				}
 				next := now.Add(wait)
 				if at := e.nextTry(t); at != next.UTC().Format(core.TimeLayout) {
@@ -514,5 +532,117 @@ func TestABusyRepositoryAsksForAnotherPass(t *testing.T) {
 	wantCalls(t, e.api.Take(), "create one", "create two")
 	if len(e.sync.creates) != 0 {
 		t.Fatal("a pass asked for with nothing left out")
+	}
+}
+
+// TestObserverHearsOfCreates: each result is counted, and the waiting cards once a pass.
+func TestObserverHearsOfCreates(t *testing.T) {
+	e := newCreateEnv(t, core.IssueSyncAll)
+	var got []string
+	WithObserver(Observer{
+		Create:  func(result string) { got = append(got, result) },
+		Waiting: func(n int) { got = append(got, fmt.Sprint(n)) },
+	})(e.sync)
+	step := func(want ...string) {
+		t.Helper()
+		got = nil
+		e.later(t)
+		due := e.due(t)
+		if len(due) > 0 {
+			e.sync.createRepo(context.Background(), due[0].Repo, due)
+		}
+		e.sync.countWaiting(context.Background())
+		if !slices.Equal(got, want) {
+			t.Fatalf("heard %q, want %q", got, want)
+		}
+	}
+	step("0")
+	e.file(t, "one")
+	step(ResultCreated, "0")
+	e.file(t, "two")
+	e.api.FailCreate = &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited}
+	step(ResultHeld, "1")
+	e.api.FailCreate = nil
+	e.api.LoseCreate = true
+	step(ResultFailed, "1")
+	step(ResultFound, "0")
+}
+
+// logLine is one JSON log line.
+type logLine struct {
+	Level, Repo, Reason, Message, Card string
+	Cards                              int
+	NextTry                            time.Time `json:"next_try"`
+}
+
+// TestStoppedRepositoryIsLoggedOnce: a failure that stops a repository is one warning an hour and reason,
+// with how many cards it hit and the next try; what each card met is debug, and no line tells a card's
+// text, nonce or token.
+func TestStoppedRepositoryIsLoggedOnce(t *testing.T) {
+	e := newCreateEnv(t, core.IssueSyncAll)
+	var nonces []string
+	for i := range 3 {
+		nonces = append(nonces, e.nonce(t, e.file(t, fmt.Sprint("private ", i))))
+	}
+	hash := e.repo(t)
+	logs := &apptest.LogBuf{}
+	e.sync.logger = zerolog.New(logs)
+	start := time.Now().Truncate(time.Second)
+	now := start
+	e.sync.now = func() time.Time { return now }
+	warnings := func() (warned []logLine) {
+		t.Helper()
+		seen := len(logs.String())
+		e.later(t)
+		e.turn(t)
+		debug := 0
+		for line := range strings.Lines(logs.String()[seen:]) {
+			var l logLine
+			if err := json.Unmarshal([]byte(line), &l); err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case l.Level != "debug":
+				warned = append(warned, l)
+			case l.Card != "":
+				debug++
+			}
+		}
+		if debug == 0 && e.api.FailCreate != nil && !strings.Contains(fmt.Sprint(e.api.FailCreate), "rate") {
+			t.Fatalf("no card's failure in the debug log: %s", logs)
+		}
+		return warned
+	}
+	want := func(reason string, cards int, next time.Time) {
+		t.Helper()
+		got := warnings()
+		if len(got) != 1 || got[0].Level != "warn" || got[0].Repo != hash || got[0].Reason != reason || got[0].Cards != cards ||
+			got[0].Card != "" || !got[0].NextTry.Equal(next) {
+			t.Fatalf("warnings = %+v, want one: %s, %d cards, next at %v", got, reason, cards, next)
+		}
+	}
+	quiet := func() {
+		t.Helper()
+		if got := warnings(); len(got) != 0 {
+			t.Fatalf("warned again: %+v", got)
+		}
+	}
+	e.api.FailCreate = &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
+	want(gitsrc.ReasonAuth, 3, now.Add(time.Minute))
+	quiet()
+	e.api.FailCreate = &gitsrc.ReadError{Reason: gitsrc.ReasonRateLimited, Until: now.Add(time.Hour)}
+	want(gitsrc.ReasonRateLimited, 3, now.Add(time.Hour))
+	quiet()
+	e.api.FailCreate = &gitsrc.ReadError{Reason: gitsrc.ReasonUnsupported} // each card's own: the pass goes on
+	quiet()
+	now = start.Add(warnEvery)
+	e.api.FailCreate = &gitsrc.ReadError{Reason: gitsrc.ReasonAuth}
+	if got := warnings(); len(got) != 1 {
+		t.Fatalf("warnings an hour later = %+v, want one", got)
+	}
+	for _, secret := range append(nonces, "private", apptest.OwnToken) {
+		if strings.Contains(logs.String(), secret) {
+			t.Errorf("the log tells %q", secret)
+		}
 	}
 }

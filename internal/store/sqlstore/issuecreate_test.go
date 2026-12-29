@@ -250,7 +250,7 @@ func TestIssueCreatedLinksOnce(t *testing.T) {
 	if err := s.IssueCreateFailed(ctx, key, "late", clock.now(), true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.IssueCreateHold(ctx, repoA, clock.now().Add(time.Hour), key); err != nil {
+	if _, err := s.IssueCreateHold(ctx, repoA, clock.now().Add(time.Hour), key); err != nil {
 		t.Fatal(err)
 	}
 	if got := createState(t, s, key); got != linked {
@@ -318,8 +318,10 @@ func TestIssueCreateFailedAndHold(t *testing.T) {
 	}
 	// A hold never brings a later try forward and counts nothing.
 	hold := clock.now().Add(time.Hour)
-	if err := s.IssueCreateHold(ctx, repoA, hold, ""); err != nil {
-		t.Fatal(err)
+	for _, want := range []int{1, 0} { // b alone is due earlier, and only once
+		if n, err := s.IssueCreateHold(ctx, repoA, hold, ""); err != nil || n != want {
+			t.Fatalf("held = %d, %v; want %d", n, err, want)
+		}
 	}
 	want := core.SyncState{Error: "sync failed", Attempts: 3, NextAt: next.UTC().Format(core.TimeLayout)}
 	if p := getCard(t, s, a).IssuePending; p == nil || p.Sync == nil || *p.Sync != want {
@@ -357,7 +359,7 @@ func TestIssueCreateHoldClearsTheRefusedCard(t *testing.T) {
 		repo, refused string
 		aTried        bool
 	}{{repoA, "", true}, {repoB, a, true}, {repoA, a, false}} {
-		if err := s.IssueCreateHold(ctx, tc.repo, clock.now(), tc.refused); err != nil {
+		if _, err := s.IssueCreateHold(ctx, tc.repo, clock.now(), tc.refused); err != nil {
 			t.Fatal(err)
 		}
 		due := createDue(t, s)
@@ -505,7 +507,34 @@ func TestImportTrustsNoOlderMarker(t *testing.T) {
 	}
 }
 
-// TestWaitingCardsUseTheirIndex: finding the waiting cards reads cards only through the
+func TestIssuesWaiting(t *testing.T) {
+	ctx := context.Background()
+	s, clock := fixtureClock(t)
+	want := func(want int) {
+		t.Helper()
+		if n, err := s.IssuesWaiting(ctx); err != nil || n != want {
+			t.Fatalf("waiting = %d, %v; want %d", n, err, want)
+		}
+	}
+	want(0)
+	setMode(t, s, repoA, "all")
+	setMode(t, s, repoB, "all")
+	key := waitingCard(t, s, "one").Key
+	waitingCard(t, s, "two")
+	mustCreate(t, s, core.NewCard{Repo: repoB, Type: "task", Subject: "other"})
+	if err := s.IssueCreateFailed(ctx, key, "x", clock.now().Add(time.Hour), false); err != nil {
+		t.Fatal(err)
+	}
+	want(3) // due or not
+	if err := s.IssueCreated(ctx, key, newIssue(1, "", "").Issue); err != nil {
+		t.Fatal(err)
+	}
+	want(2)
+	setMode(t, s, repoB, "linked")
+	want(1)
+}
+
+// TestWaitingCardsUseTheirIndex: finding and counting the waiting cards reads cards only through the
 // index of them, so that a board with none reads none.
 func TestWaitingCardsUseTheirIndex(t *testing.T) {
 	s := fixture(t)
@@ -516,6 +545,7 @@ func TestWaitingCardsUseTheirIndex(t *testing.T) {
 	for name, q := range map[string]string{
 		"due":         due(""),
 		"due of repo": due(" AND c.repo = '" + repoA + "'"),
+		"count":       issuesWaiting,
 	} {
 		explain := "EXPLAIN QUERY PLAN " + q
 		if s.d.name() == "postgres" {

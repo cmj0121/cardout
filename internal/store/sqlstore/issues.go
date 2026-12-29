@@ -336,6 +336,17 @@ func (s *SQL) IssueCreateDue(ctx context.Context, repo string, perRepo, limit in
 	return out, err
 }
 
+// issuesWaiting is the statement of IssuesWaiting for every workspace.
+const issuesWaiting = "SELECT COUNT(*) FROM cards c JOIN repo_rules rr ON rr.repo = c.repo WHERE " + issueWaiting
+
+func (s *SQL) IssuesWaiting(ctx context.Context) (int, error) {
+	var n int
+	err := s.read(ctx, func(q querier) error {
+		return q.QueryRowContext(ctx, issuesWaiting+hashScope(ctx, "c.repo")).Scan(&n)
+	})
+	return n, err
+}
+
 func (s *SQL) IssueCreating(ctx context.Context, key string) (bool, error) {
 	var ok bool
 	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
@@ -404,15 +415,23 @@ func (s *SQL) IssueCreateFailed(ctx context.Context, key, msg string, next time.
 	})
 }
 
-func (s *SQL) IssueCreateHold(ctx context.Context, repo string, until time.Time, refused string) error {
+func (s *SQL) IssueCreateHold(ctx context.Context, repo string, until time.Time, refused string) (int, error) {
 	at := until.UTC().Format(core.TimeLayout)
-	return s.write(ctx, repo, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET issue_sync_at = ? WHERE repo = ? AND "+issuePending+
+	var held int64
+	err := s.write(ctx, repo, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, s.q("UPDATE cards SET issue_sync_at = ? WHERE repo = ? AND "+issuePending+
 			" AND (issue_sync_at IS NULL OR issue_sync_at < ?)"), at, repo, at)
-		if err != nil || refused == "" {
+		if err != nil {
+			return err
+		}
+		if held, err = res.RowsAffected(); err != nil || refused == "" {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, s.q("UPDATE cards SET issue_tried_at = NULL WHERE key = ? AND repo = ? AND "+issuePending), refused, repo)
 		return err
 	})
+	if err != nil {
+		return 0, err
+	}
+	return int(held), nil
 }

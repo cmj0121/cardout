@@ -268,6 +268,8 @@ func (n *notifying) IssueCreateDue(ctx context.Context, repo string, perRepo, li
 	return n.st.IssueCreateDue(ctx, repo, perRepo, limit)
 }
 
+func (n *notifying) IssuesWaiting(ctx context.Context) (int, error) { return n.st.IssuesWaiting(ctx) }
+
 func (n *notifying) IssueCreating(ctx context.Context, key string) (bool, error) {
 	return n.st.IssueCreating(ctx, key)
 }
@@ -289,6 +291,6 @@ func (n *notifying) IssueCreateFailed(ctx context.Context, key, msg string, next
 	return nil
 }
 
-func (n *notifying) IssueCreateHold(ctx context.Context, repo string, until time.Time, refused string) error {
+func (n *notifying) IssueCreateHold(ctx context.Context, repo string, until time.Time, refused string) (int, error) {
 	return n.st.IssueCreateHold(ctx, repo, until, refused)
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -35,6 +36,8 @@ const (
 	// longestHold bounds how long a failure that stopped a repository puts off its cards, and so how
 	// long after its cause is gone the repository goes on.
 	longestHold = time.Hour
+	// warnEvery is the least time between two warnings of one repository stopped for one reason.
+	warnEvery = time.Hour
 )
 
 // createAll starts one creation pass: each repository with a due card, through the pool, creates the
@@ -67,12 +70,35 @@ func (s *Syncer) createAll(ctx context.Context) {
 			}
 		})
 	}
+	s.countWaiting(ctx)
 }
 
 // notListed logs that the due cards could not be read, unless ctx ended.
 func (s *Syncer) notListed(ctx context.Context, err error) {
 	if ctx.Err() == nil {
 		s.logger.Error().Err(err).Msg("issue create: list due cards")
+	}
+}
+
+// countWaiting tells the observer how many cards wait for their issue.
+func (s *Syncer) countWaiting(ctx context.Context) {
+	if s.obs.Waiting == nil {
+		return
+	}
+	n, err := s.st.IssuesWaiting(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.logger.Error().Err(err).Msg("issue create: count waiting cards")
+		}
+		return
+	}
+	s.obs.Waiting(n)
+}
+
+// count tells the observer of one result.
+func (s *Syncer) count(result string) {
+	if s.obs.Create != nil {
+		s.obs.Create(result)
 	}
 }
 
@@ -101,8 +127,8 @@ func (s *Syncer) createRepo(ctx context.Context, hash string, cards []core.Issue
 		return b.TriedAt.Compare(*a.TriedAt)
 	})
 	stop := t.err
-	var next time.Time // when the first card that recorded stop is tried again
-	unanswered := 0    // creates in a row
+	affected, next := 0, time.Time{} // the cards that recorded stop, and when the first is tried again
+	unanswered := 0                  // creates in a row
 	for _, d := range cards {
 		if ctx.Err() != nil {
 			break
@@ -121,6 +147,7 @@ func (s *Syncer) createRepo(ctx context.Context, hash string, cards []core.Issue
 		}
 		if e, ok := errors.AsType[budgetError](err); ok {
 			s.logger.Debug().Str("repo", hash).Time("until", e.until).Msg("issue create: budget spent, repository held")
+			s.count(ResultHeld)
 			s.hold(ctx, hash, e.until, "")
 			return
 		}
@@ -134,7 +161,8 @@ func (s *Syncer) createRepo(ctx context.Context, hash string, cards []core.Issue
 			if until.IsZero() {
 				until = s.now().Add(syncBackoff(1))
 			}
-			s.hold(ctx, hash, until, refused)
+			s.count(ResultHeld)
+			s.stopped(hash, err, s.hold(ctx, hash, until, refused), until)
 			return
 		}
 		if _, ok := errors.AsType[unansweredError](err); ok {
@@ -146,15 +174,20 @@ func (s *Syncer) createRepo(ctx context.Context, hash string, cards []core.Issue
 			stop = err
 		}
 		at := s.createFailed(ctx, d, err, maybe)
-		if stop != nil && (next.IsZero() || at.Before(next)) {
-			next = at
+		if stop != nil {
+			if affected++; next.IsZero() || at.Before(next) {
+				next = at
+			}
 		}
 	}
-	if !next.IsZero() && !lookTooLong(stop) {
-		if last := s.now().Add(longestHold); next.After(last) {
-			next = last
+	if affected > 0 {
+		if !lookTooLong(stop) {
+			if last := s.now().Add(longestHold); next.After(last) {
+				next = last
+			}
+			affected += s.hold(ctx, hash, next, "")
 		}
-		s.hold(ctx, hash, next, "")
+		s.stopped(hash, stop, affected, next)
 	}
 }
 
@@ -166,6 +199,30 @@ func lookTooLong(err error) bool {
 	}
 	reason, _ := readReason(err)
 	return reason == gitsrc.ReasonTooLarge || errors.Is(err, errTimeout)
+}
+
+// stopCause is why the creates of a repository stopped.
+type stopCause struct{ repo, reason string }
+
+// stopped logs that cause ended the pass of repository hash: a warning once per warnEvery and reason.
+func (s *Syncer) stopped(hash string, cause error, cards int, next time.Time) {
+	reason, _ := readReason(cause)
+	if reason == "" {
+		reason = createMessage(cause)
+	}
+	key, now := stopCause{hash, reason}, s.now()
+	s.mu.Lock()
+	maps.DeleteFunc(s.warned, func(_ stopCause, at time.Time) bool { return now.Sub(at) >= warnEvery })
+	_, again := s.warned[key]
+	if !again {
+		s.warned[key] = now
+	}
+	s.mu.Unlock()
+	ev := s.logger.Warn()
+	if again {
+		ev = s.logger.Debug()
+	}
+	ev.Str("repo", hash).Str("reason", reason).Int("cards", cards).Time("next_try", next).Msg("issue create: repository stopped")
 }
 
 // credential is whose creates count against one budget: a GitHub App installation, whatever its token
@@ -237,7 +294,7 @@ func (s *Syncer) createCard(ctx context.Context, t issueTarget, d core.IssueCrea
 			return true, err
 		}
 		if ok {
-			s.created(ctx, d, found)
+			s.created(ctx, d, found, ResultFound)
 			return false, nil
 		}
 	}
@@ -277,7 +334,7 @@ func (s *Syncer) createCard(ctx context.Context, t issueTarget, d core.IssueCrea
 		}
 		return true, unansweredError{err}
 	}
-	s.created(ctx, d, issue)
+	s.created(ctx, d, issue, ResultCreated)
 	return false, nil
 }
 
@@ -332,13 +389,15 @@ func (s *Syncer) mark(hash string) {
 var errNotRecorded = errors.New("the created issue could not be recorded; it is looked up later")
 
 // created links d to issue. When that is not recorded, the started create stays on the card and
-// the next attempt finds the issue by its marker.
-func (s *Syncer) created(ctx context.Context, d core.IssueCreate, issue gitsrc.Issue) {
+// the next attempt finds the issue by its marker. result is what to count.
+func (s *Syncer) created(ctx context.Context, d core.IssueCreate, issue gitsrc.Issue, result string) {
 	key := d.Key
 	err := s.st.IssueCreated(context.WithoutCancel(ctx), key, core.Issue{Number: issue.Number, URL: issue.URL})
 	switch code := core.CodeOf(err); {
 	case err == nil || code == core.NotFound: // linked, or the card is gone
+		s.count(result)
 	case code == core.Conflict:
+		s.count(result)
 		s.logger.Warn().Err(err).Str("card", key).Msg("issue create: the card gets no issue")
 	default:
 		s.logger.Error().Err(err).Str("card", key).Int("issue", issue.Number).Msg("issue create: issue not recorded")
@@ -353,13 +412,14 @@ func (s *Syncer) notStarted(ctx context.Context, key string, err error) {
 	}
 }
 
-// hold makes the waiting cards of repository hash due no earlier than until. refused is the card whose
-// create a rate limit refused, "" for none.
-func (s *Syncer) hold(ctx context.Context, hash string, until time.Time, refused string) {
-	err := s.st.IssueCreateHold(context.WithoutCancel(ctx), hash, until, refused)
+// hold makes the waiting cards of repository hash due no earlier than until and returns how many that
+// put off. refused is the card whose create a rate limit refused, "" for none.
+func (s *Syncer) hold(ctx context.Context, hash string, until time.Time, refused string) int {
+	n, err := s.st.IssueCreateHold(context.WithoutCancel(ctx), hash, until, refused)
 	if err != nil {
 		s.logger.Error().Err(err).Str("repo", hash).Msg("issue create: hold not recorded")
 	}
+	return n
 }
 
 // createFailed records the failed create of d and returns when the next one is due; maybe keeps its
@@ -374,11 +434,8 @@ func (s *Syncer) createFailed(ctx context.Context, d core.IssueCreate, cause err
 		wait = refusedWait
 	}
 	next := s.now().Add(wait)
-	ev := s.logger.Debug()
-	if d.Attempts == 0 {
-		ev = s.logger.Warn()
-	}
-	ev.Str("card", d.Key).Int("attempts", d.Attempts+1).Str("reason", msg).Dur("retry_in", wait).Msg("issue create failed")
+	s.count(ResultFailed)
+	s.logger.Debug().Str("card", d.Key).Int("attempts", d.Attempts+1).Str("reason", msg).Dur("retry_in", wait).Msg("issue create failed")
 	if err := s.st.IssueCreateFailed(context.WithoutCancel(ctx), d.Key, msg, next, maybe); err != nil {
 		s.logger.Error().Err(err).Str("card", d.Key).Msg("issue create: failure not recorded")
 	}

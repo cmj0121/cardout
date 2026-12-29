@@ -204,7 +204,8 @@ func startBackground(o options, st store.Store, mc *mergecheck.Checker, creds *r
 	}
 	if o.githubAPI != nil {
 		wake, _ := b.Wake(notify.EveryWorkspace) // watched for as long as the server runs
-		is := issuesync.New(st, o.githubAPI, creds, o.workerShare, wake, logger)
+		is := issuesync.New(st, o.githubAPI, creds, o.workerShare, wake, logger,
+			issuesync.WithObserver(issuesync.Observer{Create: o.counters.IssueCreate, Waiting: o.counters.IssuesWaiting}))
 		if o.mergeWG != nil {
 			o.mergeWG.Go(func() { is.Run(o.mergeLoop) })
 		} else {
