@@ -398,6 +398,7 @@ const synced = {
   mergeIntervalMinutes: 15,
   mergeLimit: 7,
   visibility: "public",
+  issueSync: "all",
 };
 
 test("rulesRows covers every rule with its .cardout.yaml key", () => {
@@ -421,6 +422,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
       "merge_check.interval",
       "merge_check.limit",
       "seo.visibility",
+      "github.issue_sync",
     ],
   );
   const text = (r) => r.value.textContent ?? r.value;
@@ -441,6 +443,7 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     "15 minutes",
     "7",
     "Public",
+    "Also creates an issue for every new card",
   ]);
   assert.equal(
     text(rulesRows(DEFAULT_RULES, "AB12CD34")[5]),
@@ -458,6 +461,16 @@ test("rulesRows covers every rule with its .cardout.yaml key", () => {
     "Merge commit (no-ff)",
   );
   assert.equal(text(rulesRows(DEFAULT_RULES, "X")[12]), "Queued by a human");
+  for (const [issueSync, want] of [
+    ["off", "Off, nothing is written to GitHub"],
+    ["linked", "Comments and closing go to linked issues"],
+    [undefined, "Comments and closing go to linked issues"],
+    ["bogus", "Comments and closing go to linked issues"],
+  ])
+    assert.equal(
+      text(rulesRows({ ...DEFAULT_RULES, issueSync }, "X").at(-1)),
+      want,
+    );
   const language = rulesRows(synced, "AB12CD34")[8].value;
   assert.equal(language.tag, "code");
   assert.equal(language.attrs.lang, "zh-TW");

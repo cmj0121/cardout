@@ -169,8 +169,8 @@ func (n *notifying) FileTrees(ctx context.Context, repo string, parent *string, 
 
 func (n *notifying) ImportIssues(ctx context.Context, repo string, issues []core.NewIssue, by core.Actor) (core.IssueImport, error) {
 	out, err := n.st.ImportIssues(ctx, repo, issues, by)
-	if err == nil && len(out.Imported) > 0 {
-		n.wrote(ctx, repo, cardKeys(out.Imported)...)
+	if keys := append(cardKeys(out.Imported), out.Linked...); err == nil && len(keys) > 0 {
+		n.wrote(ctx, repo, keys...)
 	}
 	return out, err
 }
@@ -262,4 +262,35 @@ func (n *notifying) IssueSyncFailed(ctx context.Context, key, msg string, next t
 	}
 	n.republish(ctx, key, "issue sync")
 	return nil
+}
+
+func (n *notifying) IssueCreateDue(ctx context.Context, repo string, perRepo, limit int) ([]core.IssueCreate, error) {
+	return n.st.IssueCreateDue(ctx, repo, perRepo, limit)
+}
+
+func (n *notifying) IssuesWaiting(ctx context.Context) (int, error) { return n.st.IssuesWaiting(ctx) }
+
+func (n *notifying) IssueCreating(ctx context.Context, key string) (bool, error) {
+	return n.st.IssueCreating(ctx, key)
+}
+
+// IssueCreated publishes the card on Conflict too: it no longer waits for an issue.
+func (n *notifying) IssueCreated(ctx context.Context, key string, issue core.Issue) error {
+	err := n.st.IssueCreated(ctx, key, issue)
+	if err == nil || core.CodeOf(err) == core.Conflict {
+		n.republish(ctx, key, "issue create")
+	}
+	return err
+}
+
+func (n *notifying) IssueCreateFailed(ctx context.Context, key, msg string, next time.Time, maybe bool) error {
+	if err := n.st.IssueCreateFailed(ctx, key, msg, next, maybe); err != nil {
+		return err
+	}
+	n.republish(ctx, key, "issue create")
+	return nil
+}
+
+func (n *notifying) IssueCreateHold(ctx context.Context, repo string, until time.Time, refused string) (int, error) {
+	return n.st.IssueCreateHold(ctx, repo, until, refused)
 }

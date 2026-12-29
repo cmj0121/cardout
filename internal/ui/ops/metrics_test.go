@@ -465,6 +465,10 @@ func TestMetricsFailureCounters(t *testing.T) {
 		wantLine(t, body, "cardout_github_rate_limit_pauses_total 0")
 		wantLine(t, body, `cardout_admin_alert_failures_total{channel="slack"} 0`)
 		wantLine(t, body, `cardout_admin_alert_failures_total{channel="telegram"} 0`)
+		for _, result := range []string{"created", "found", "failed", "held"} {
+			wantLine(t, body, `cardout_issue_creates_total{result="`+result+`"} 0`)
+		}
+		wantLine(t, body, "cardout_issues_waiting 0")
 	}
 	zero(scrape(t, uitest.NewServer(zerolog.Nop(), apptest.OpenStore(t))))
 
@@ -489,6 +493,12 @@ func TestMetricsFailureCounters(t *testing.T) {
 	c.AlertFailure(adminalert.ChannelTelegram)
 	c.AlertFailure(adminalert.ChannelTelegram)
 	c.AlertFailure("https://hooks.example.invalid/secret")
+	c.IssueCreate("created")
+	c.IssueCreate("created")
+	c.IssueCreate("held")
+	c.IssueCreate("https://example.invalid/issue")
+	c.IssuesWaiting(9)
+	c.IssuesWaiting(7)
 	body := scrape(t, h)
 	for i, class := range classes[:5] {
 		wantLine(t, body, `cardout_github_api_errors_total{class="`+class+`"} `+strconv.Itoa(i+1))
@@ -497,6 +507,9 @@ func TestMetricsFailureCounters(t *testing.T) {
 	wantLine(t, body, "cardout_github_rate_limit_pauses_total 2")
 	wantLine(t, body, `cardout_admin_alert_failures_total{channel="slack"} 1`)
 	wantLine(t, body, `cardout_admin_alert_failures_total{channel="telegram"} 2`)
+	wantLine(t, body, `cardout_issue_creates_total{result="created"} 2`)
+	wantLine(t, body, `cardout_issue_creates_total{result="held"} 1`)
+	wantLine(t, body, "cardout_issues_waiting 7")
 	if strings.Contains(body, "example.invalid") {
 		t.Fatalf("metrics carry a word outside a label's set:\n%s", body)
 	}

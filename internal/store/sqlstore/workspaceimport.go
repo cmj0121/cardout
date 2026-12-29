@@ -311,7 +311,7 @@ func (s *SQL) writeImport(ctx context.Context, tx *sql.Tx, workspace int64, b co
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET "+clearPick+
-			", issue_number = NULL, issue_url = NULL, issue_sync_seq = 0, issue_sync_error = NULL, issue_sync_attempts = 0, issue_sync_at = NULL WHERE repo = ?"),
+			", issue_number = NULL, issue_url = NULL, issue_sync_seq = 0, "+dropIssueCreate+" WHERE repo = ?"),
 			r.Hash); err != nil {
 			return err
 		}

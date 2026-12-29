@@ -248,13 +248,18 @@ func (s *SQL) insertRepo(ctx context.Context, tx *sql.Tx, workspace int64, r cor
 		return err
 	}
 	if r.Rules != nil {
-		raw, err := json.Marshal(core.NormalizeStoredRules(*r.Rules))
+		rules := core.NormalizeStoredRules(*r.Rules)
+		// A file cannot turn on filing issues; the next read of the default branch's .cardout.yaml can.
+		if rules.IssueSync == core.IssueSyncAll {
+			rules.IssueSync = core.IssueSyncLinked
+		}
+		raw, err := json.Marshal(rules)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, s.q(
-			"INSERT INTO repo_rules (repo, rules, synced_at, synced_by, source) VALUES (?, ?, ?, ?, ?)"),
-			r.Hash, string(raw), r.RulesSyncedAt, r.RulesSyncedBy, cmp.Or(r.RulesSource, core.SourceRemote)); err != nil {
+			"INSERT INTO repo_rules (repo, rules, synced_at, synced_by, source, issue_sync) VALUES (?, ?, ?, ?, ?, ?)"),
+			r.Hash, string(raw), r.RulesSyncedAt, r.RulesSyncedBy, cmp.Or(r.RulesSource, core.SourceRemote), rules.IssueSync); err != nil {
 			return err
 		}
 	}

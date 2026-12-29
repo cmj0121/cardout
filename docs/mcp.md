@@ -211,7 +211,11 @@ by the card's `step`, which is already resolved from it. `autoQueuedBy` is `huma
 `queued_by` that `auto` passes to `card_wait` (`agents.auto_queued_by`). `any` means a card an agent queued is no
 longer confirmed by a person before `auto` works it; a manual goal still asks for its one confirmation. See
 [Repository rules](repo-rules.md#auto-queue). `mergeMethod` is `merge`, `rebase` or `squash` (default `merge`): how an
-agent lands a pull request (`agents.merge_method`). See [Repository rules](repo-rules.md#merge-method).
+agent lands a pull request (`agents.merge_method`). See [Repository rules](repo-rules.md#merge-method). `issueSync` is
+`off`, `linked` or `all` (default `linked`): what the server writes to the repository's GitHub issues
+(`github.issue_sync`). An `all` in `defaults_yaml` always counts as `linked`, and so does one in `rules_yaml` unless
+`all` is already in force and the server cannot read the repository. See [Repository
+rules](repo-rules.md#github-issue-sync).
 
 `repo_rules` returns the rules in force with one more field, `repo`: the repository as the board stored it, and
 `sources` (as in `repo_sync`) while home defaults apply. It does not read the repository, so an agent can check which
@@ -294,7 +298,9 @@ repository the call does not read, is `invalid`; one naming a repository you can
 
 Every card these tools return carries `issue`: `{number, url}` for a card linked to a GitHub issue, `null`
 otherwise. An agent working such a card adds `Refs: #<number>` beside the trailer in each commit and names the
-issue in its pull request; see [Repository rules](repo-rules.md#issue-references).
+issue in its pull request; see [Repository rules](repo-rules.md#issue-references). A card waiting for the server to create
+its issue has `issue` `null` and carries `issuePending` instead, with the last failure in its `sync` (see
+[Creating issues](api.md#creating-issues)); it is worked as a card without an issue until `issue` is set.
 
 Every card also carries `dependsOn`, the keys of the cards it depends on, `waitingOn`, those an `initial` or `queued`
 card still waits on, and `closedDeps`, those of them closed having neither passed nor merged; each is `[]` when

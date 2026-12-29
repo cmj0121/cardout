@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cmj0121/cardout/internal/ui/httpapi"
 
@@ -236,6 +237,12 @@ func TestIssueCard(t *testing.T) {
 	}
 	if got := httpapi.IssueCard(gitsrc.Issue{Number: 3, Title: " \t "}); got.Subject != "Issue #3" || got.Summary != "" {
 		t.Fatalf("blank issue = %+v", got)
+	}
+	nonce := strings.Repeat("0a", 16)
+	made := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	marked := httpapi.IssueCard(gitsrc.Issue{Number: 4, CreatedAt: made, Title: "x", Body: "text\r\n\r\n" + core.IssueMarker(apptest.KeyA(1), nonce)})
+	if marked.MarkerKey != apptest.KeyA(1) || marked.MarkerNonce != nonce || marked.Summary != "text" || !marked.CreatedAt.Equal(made) {
+		t.Fatalf("marked issue = %+v", marked)
 	}
 	if got := httpapi.IssueSummary("a\r\n<!--\nhidden\n-->\r\nb <!-- x --> c"); got != "a\n\nb  c" {
 		t.Fatalf("summary = %q", got)

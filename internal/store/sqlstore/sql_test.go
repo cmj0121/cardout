@@ -121,6 +121,14 @@ func TestClosedStoreFails(t *testing.T) {
 		"IssueSyncDue":    func() error { _, err := s.IssueSyncDue(ctx, 10); return err },
 		"IssueSynced":     func() error { _, err := s.IssueSynced(ctx, ka(3), 1); return err },
 		"IssueSyncFailed": func() error { return s.IssueSyncFailed(ctx, ka(3), "boom", time.Now()) },
+		"IssueCreateDue":  func() error { _, err := s.IssueCreateDue(ctx, "", 1, 10); return err },
+		"IssuesWaiting":   func() error { _, err := s.IssuesWaiting(ctx); return err },
+		"IssueCreating":   func() error { _, err := s.IssueCreating(ctx, ka(3)); return err },
+		"IssueCreated":    func() error { return s.IssueCreated(ctx, ka(3), newIssue(1, "task", "x").Issue) },
+		"IssueCreateFailed": func() error {
+			return s.IssueCreateFailed(ctx, ka(3), "boom", time.Now(), true)
+		},
+		"IssueCreateHold": func() error { _, err := s.IssueCreateHold(ctx, repoA, time.Now(), ""); return err },
 		"CreateRunReport": func() error {
 			_, err := s.CreateRunReport(ctx, core.NewRunReport{Repo: repoA, Reason: "done"}, agentA)
 			return err

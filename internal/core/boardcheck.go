@@ -139,6 +139,9 @@ func checkBoardRules(hash string, r *Rules) error {
 			return Errorf(Invalid, "repository %s rules %s is %d, it must be %d..%d", hash, n.what, n.v, n.lo, n.hi)
 		}
 	}
+	if err := checkIssueSync(r.IssueSync, "issueSync"); err != nil {
+		return Errorf(Invalid, "repository %s rules %s", hash, err.Error())
+	}
 	steps, err := CheckSteps(r.Steps, "steps")
 	if err != nil {
 		return Errorf(Invalid, "repository %s rules %s", hash, err.Error())
@@ -487,6 +490,9 @@ func NormalizeStoredRules(r Rules) Rules {
 	// A file exported before review rounds has no maxReviewRounds; read it as the store does.
 	if r.MaxReviewRounds == 0 {
 		r.MaxReviewRounds = DefaultRules().MaxReviewRounds
+	}
+	if r.IssueSync == "" {
+		r.IssueSync = DefaultRules().IssueSync
 	}
 	return r
 }

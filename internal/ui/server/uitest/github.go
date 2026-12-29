@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cmj0121/cardout/internal/app/apptest"
 	"github.com/cmj0121/cardout/internal/gitsrc"
@@ -129,6 +130,14 @@ func (GitHub) CommentIssue(context.Context, string, string, int, string) error {
 
 func (GitHub) CloseIssue(context.Context, string, string, int, string) error {
 	return errors.New("unexpected issue close")
+}
+
+func (GitHub) CreateIssue(context.Context, string, string, string, string) (gitsrc.Issue, error) {
+	return gitsrc.Issue{}, errors.New("unexpected issue create")
+}
+
+func (GitHub) IssuesCreatedSince(context.Context, string, string, time.Time) ([]gitsrc.Issue, error) {
+	return nil, errors.New("unexpected issue list")
 }
 
 func (GitHub) UserInstallations(context.Context, string) ([]gitsrc.UserInstallation, error) {

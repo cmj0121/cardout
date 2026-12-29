@@ -189,7 +189,10 @@ agent 送來的規則（`rules_yaml` 或 `defaults_yaml`）不會讓儲存庫變
 `card_wait` 的 `queued_by`（`agents.auto_queued_by`）。`any` 代表 agent 排入佇列的 card 在 `auto` 中不再經人確認；
 手動 goal 仍會要求那一次確認。請見[儲存庫規則](repo-rules.zh-TW.md#自動佇列)。`mergeMethod` 為 `merge`、`rebase` 或
 `squash`（預設 `merge`）：agent 合併 pull request 的方式（`agents.merge_method`）。請見
-[儲存庫規則](repo-rules.zh-TW.md#merge-方式)。
+[儲存庫規則](repo-rules.zh-TW.md#merge-方式)。`issueSync` 為 `off`、`linked` 或 `all`（預設 `linked`）：伺服器會在儲存庫的
+GitHub issue 寫入什麼（`github.issue_sync`）。`defaults_yaml` 中的 `all` 一律視為 `linked`；`rules_yaml` 中的
+也是，除非 `all` 已經生效而伺服器讀不到儲存庫。
+請見[儲存庫規則](repo-rules.zh-TW.md#github-issue-同步)。
 
 `repo_rules` 回傳目前套用的規則，並多一個欄位 `repo`：看板所儲存的儲存庫資料；home 全域預設生效時另帶 `sources`
 （與 `repo_sync` 相同）。它不會讀取儲存庫，因此 agent 可以在
@@ -265,7 +268,8 @@ card 不會讓其他 card 被略過或重複。不是伺服器寫出的 cursor�
 
 這些工具回傳的每張 card 都帶有 `issue`：連結 GitHub issue 的 card 為 `{number, url}`，其他為 `null`。實作這種
 card 的 agent 會在每個 commit 的 trailer 旁加上 `Refs: #<number>`，並在 pull request 中列出該 issue；見
-[儲存庫規則](repo-rules.zh-TW.md#引用-issue)。
+[儲存庫規則](repo-rules.zh-TW.md#引用-issue)。等待伺服器建立 issue 的 card，`issue` 為 `null`，另帶 `issuePending`，最近一次
+失敗記在它的 `sync`（見[建立 issue](api.zh-TW.md#建立-issue)）；在 `issue` 有值之前，它的做法與沒有 issue 的 card 相同。
 
 每張 card 也帶有 `dependsOn`（它相依的 card 鍵值）、`waitingOn`（`initial` 或 `queued` 的 card 仍在等待的相依）
 與 `closedDeps`（其中既沒通過也沒 merged 就被關閉的）；沒有時都是 `[]`（見[相依](#相依)）。

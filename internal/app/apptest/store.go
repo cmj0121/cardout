@@ -408,6 +408,24 @@ func (f FakeStore) IssueSyncFailed(context.Context, string, string, time.Time) e
 	return f.Err
 }
 
+func (f FakeStore) IssueCreateDue(context.Context, string, int, int) ([]core.IssueCreate, error) {
+	return nil, f.Err
+}
+
+func (f FakeStore) IssuesWaiting(context.Context) (int, error) { return 0, f.Err }
+
+func (f FakeStore) IssueCreating(context.Context, string) (bool, error) { return true, f.Err }
+
+func (f FakeStore) IssueCreated(context.Context, string, core.Issue) error { return f.Err }
+
+func (f FakeStore) IssueCreateFailed(context.Context, string, string, time.Time, bool) error {
+	return f.Err
+}
+
+func (f FakeStore) IssueCreateHold(context.Context, string, time.Time, string) (int, error) {
+	return 0, f.Err
+}
+
 func (f FakeStore) CreateRunReport(context.Context, core.NewRunReport, core.Actor) (core.RunReport, error) {
 	return core.RunReport{Repo: RepoA}, f.Err
 }

@@ -37,6 +37,7 @@ import {
   unblockChoice,
   issueField,
   issueLink,
+  issuePendingField,
   stackField,
   dependsField,
   parseDeps,
@@ -733,6 +734,21 @@ test("the detail fields list agent and model only when they are set", () => {
       text(issueField({ number: 4, url: "https://x.invalid/4" })),
       "#4",
       "a healthy sync shows only the link",
+    );
+    const pending = fields({ ...base, issue: null, issuePending: {} });
+    assert.deepEqual(terms(pending), ["Holder", "Branch", "GitHub issue"]);
+    assert.match(text(pending), /GitHub issueWaiting to be created$/);
+    assert.match(
+      text(
+        issuePendingField({
+          sync: {
+            error: "GitHub is unavailable",
+            attempts: 1,
+            nextAt: "2026-12-01T10:00:00.000Z",
+          },
+        }),
+      ),
+      /^Not created yet \(1 attempt\): GitHub is unavailable · next try /,
     );
   } finally {
     delete globalThis.document;

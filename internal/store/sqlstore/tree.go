@@ -63,6 +63,10 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 				return err
 			}
 		}
+		wantIssue, err := s.filesIssues(ctx, tx, repo)
+		if err != nil {
+			return err
+		}
 		rank, err := s.endRank(ctx, tx, repo, false)
 		if err != nil {
 			return err
@@ -77,7 +81,7 @@ func (s *SQL) fileTrees(ctx context.Context, repo string, parent *string, roots 
 			if deps, err = s.checkDeps(ctx, tx, core.Card{Repo: repo, Type: t.Type}, deps); err != nil {
 				return "", err
 			}
-			key, err := s.insertRow(ctx, tx, core.NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent, Agent: t.Agent, Model: t.Model, Steps: t.Steps, DependsOn: deps, Routine: t.Routine}, rank, by)
+			key, err := s.insertRow(ctx, tx, core.NewCard{Repo: repo, Type: t.Type, Subject: t.Subject, Summary: t.Summary, AC: t.AC, Parent: parent, Agent: t.Agent, Model: t.Model, Steps: t.Steps, DependsOn: deps, Routine: t.Routine, WantIssue: wantIssue}, rank, by)
 			if err != nil {
 				return "", err
 			}

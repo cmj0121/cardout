@@ -172,6 +172,7 @@ type、上層或（看板上顯示的）status 有變的每張 card，含 `key`�
 | `steps`                                | 它自己在各步驟的 agent、model 與 skill；沒有設定時不帶。                 |
 | `step`                                 | 它所處的步驟與由誰處理（見下方）；不在任何步驟時為 `null`。              |
 | `issue`                                | 連結的 [GitHub issue](#github-issue)，否則為 `null`。                    |
+| `issuePending`                         | 等待[建立 issue](#建立-issue) 時才有，否則不帶。                         |
 | `dependsOn`、`waitingOn`、`closedDeps` | 它的[相依](lifecycle.zh-TW.md#相依)：全部、尚未完成的、未完成就關閉的。  |
 | `stackedOn`                            | [疊著的](lifecycle.zh-TW.md#疊著的-card) base card，否則為 `null`。      |
 | `routine`、`round`                     | 是否為 [routine task](lifecycle.zh-TW.md#routine-task)，與已完成的輪數。 |
@@ -225,15 +226,18 @@ MCP client 無法匯入：沒有開啟 GitHub 登入時回傳 `not_found`，沒�
 它以儲存庫的 token 讀取，即儲存庫自己的 token，或從 GitHub 登入借用的 token；兩者都沒有時回傳 `conflict`，
 GitHub 拒絕或無法連線時回傳 `unavailable`（502），都附上白話的 `message`，且不建立任何 card。
 它回傳 `{"imported": [cards], "skipped": n}`，`skipped` 是該儲存庫已有 card 連結的 issue 數，
-所以再匯入一次只會建立新的 issue。尚未[核准](#儲存庫)的儲存庫會在詢問 GitHub 之前就回 `not_approved`。
+所以再匯入一次只會建立新的 issue。CardOut [為 card 建立的 issue](#建立-issue) 不會再建成另一張 card：它算在 `skipped`，
+若它的 card 還在等待，就會連結到它。尚未[核准](#儲存庫)的儲存庫會在詢問 GitHub 之前就回 `not_approved`。
 
-每張 card 都帶有 `issue`：從 issue 建立的 card 為 `{"number": 12, "url": "https://github.com/owner/repo/issues/12"}`，
+每張 card 都帶有 `issue`：連結 issue 的 card（從 issue 匯入，或 issue 是為它建立的）為
+`{"number": 12, "url": "https://github.com/owner/repo/issues/12"}`，
 其他為 `null`。MCP 的 `card_get` 與 `card_wait` 回傳同一個欄位，實作該 card 的 agent 會在 commit 與 pull request
 中引用這個 issue（見[儲存庫規則](repo-rules.zh-TW.md#引用-issue)）。
 
 ### 同步到 issue
 
-伺服器會在背景把連結 card 上發生的事單向寫回它的 issue：
+除非儲存庫的 [`github.issue_sync`](repo-rules.zh-TW.md#github-issue-同步) 為 `off`，伺服器會在背景把連結 card 上發生的事
+單向寫回它的 issue：
 
 | Card 上               | Issue 上                                    |
 | --------------------- | ------------------------------------------- |
@@ -243,8 +247,9 @@ GitHub 拒絕或無法連線時回傳 `unavailable`（502），都附上白話�
 | 其他變更              | 不做任何事。                                |
 
 已經關閉的 issue 不會再被關閉一次。Issue 上的留言不會寫回 card。只有 card 連結之後（或伺服器升級之後）的留言與
-狀態變更會被寫入，且每筆只寫一次：card 的活動紀錄就是佇列，所以重新啟動後會從中斷處繼續。沒有連結 issue 的
-card 不會發出任何 GitHub 請求。
+狀態變更會被寫入，且每筆只寫一次：card 的活動紀錄就是佇列，所以重新啟動後會從中斷處繼續。若 issue 是[為 card 建立的](#建立-issue)，
+issue 建立之前的留言與結束，會在它建立之後補上。模式為 `off` 期間發生的事永遠不會送出，之後也不會。沒有連結 issue、也沒有
+在等待 issue 的 card 不會發出任何 GitHub 請求。
 
 同步以儲存庫的 token 寫入，即儲存庫自己的 token，或從 GitHub 登入借用的 token，因此該 token 需要 issue 的寫入
 權限。失敗（沒有 token、被拒絕、rate limit、GitHub 無法連線）不會讓 card 的寫入失敗：同步會在一分鐘後重試，
@@ -255,6 +260,34 @@ card 不會發出任何 GitHub 請求。
 若伺服器在 GitHub 已接受寫入、但尚未記錄之前當掉，該筆事件可能會再寫一次。留言或關閉理由送出前，會在可能 mention 他人或連結 issue 的 `@`、`#` 與 `GH-`
 後插入 zero-width joiner，寫入者名稱也放在任何反引號都無法提早結束的 code span 中，所以 card 內容不會以 repo 的
 token 或 App 身分通知任何人。
+
+### 建立 issue
+
+設定 `github.issue_sync: all` 時，每張新建立的 card 都會有一個 GitHub issue（哪些 card 會有、誰能開啟它，見
+[GitHub issue 同步](repo-rules.zh-TW.md#github-issue-同步)）。在公開儲存庫中，這會公開 card 的 subject、summary 與 acceptance criteria。
+Issue 在背景建立，所以建立 card 不會等待 GitHub，也不會因 GitHub 失敗而失敗。Issue 建立之前，`issue` 為 `null`，card 另帶
+`issuePending`：一開始為 `{}`，嘗試失敗後為 `{"sync": {"error": "…", "attempts": n, "nextAt": "…"}}`。Issue 建立之後，
+`issuePending` 消失、`issue` 有值，並由[同步](#同步到-issue)接手。等待期間就結束的 card 仍會有 issue，建立後隨即關閉。
+
+標題是 card 的 subject。內文包含 card 的鍵值與類型、summary 與 acceptance criteria，最後一行是隱藏標記
+`<!-- cardout:<key>:<random> -->`。超過 60,000 bytes 的內文會在標記之前截斷，並註明全文在 card 上。mention 與 issue 引用的
+處理方式與留言相同。之後再編輯 card 不會改變 issue。
+
+- **速度。** 同一個儲存庫的 issue 一次建立一個，至少間隔一秒。使用同一個 token 或 GitHub App installation 的所有儲存庫共用一份
+  額度：每分鐘 30 個、每小時 300 個新 issue，所以一大批 card 的 issue 會陸續出現，數量很多時要花上數小時。
+- **Rate limit。** 這份額度用完，或 GitHub 回應它自己的 rate limit 時，該儲存庫所有等待中的 card 都會等到限制結束。這不算失敗，
+  `issuePending` 也不會顯示它。
+- **失敗。** 伺服器會在一分鐘後重試，每次等待加倍，最長一小時。GitHub 找不到儲存庫，或儲存庫關閉了 issue 功能時，一小時後再試；
+  GitHub 拒絕的是 issue 本身時，則一天後再試。若失敗與整個儲存庫有關，例如 token 被拒絕，其他等待中的 card 也會延到下一次嘗試，
+  最長一小時。試過的 card 會在 `sync` 帶有原因，其他的只顯示為等待中。
+- **沒收到回應。** GitHub 可能已建立 issue，但伺服器沒有收到回應時，伺服器會至少等一分鐘，再從這段時間新開的 issue 中尋找
+  標記，找不到才再建立一個。重複的可能性很小但仍然存在：那時 GitHub 的清單可能還沒列出第一個 issue。若這段時間新開了約 600 個
+  以上的 issue 與 pull request，伺服器無法判斷，便不會建立 issue，並在 `sync` 說明原因；若那個 issue 確實存在且仍是 open，
+  匯入儲存庫的 issue 就會把它連結起來。這種情況，或尋找逾時，都不會延後其他 card。
+
+[匯入](#github-issue)也用這個標記判斷 issue 是為哪張 card 建立的。Card 還在等待時，只有在伺服器開始為它建立 issue 之後才開的
+issue（容許五分鐘誤差），標記才算數；更早的 issue 上的標記會被忽略，匯入時把它建成另一張 card。Card 已有 issue 時，帶有它的
+標記的其他 issue 都會被跳過，例如複製內文所開的 issue：刪掉最後那一行，就能把它匯入成 card。
 
 ## 儲存庫
 
@@ -546,7 +579,8 @@ workspace 的用量超過方案（例如被換到較小的方案）時有 `state
 寬限期結束仍超過則變成 `read_only`。`grace` 期間功能照常，看板顯示剩餘天數。`read_only` 時，所有屬於該 workspace 的
 寫入都回 `read_only`（423），看板、API、MCP（包括 `card_pick`）與 OAuth 發 token 都一樣；讀取與匯出照常。以下仍可執行：
 
-- merge check：不論由排程、webhook 或 refresh 觸發，都照常把 card 標為 `merged`，issue sync 也照常同步；
+- merge check：不論由排程、webhook 或 refresh 觸發，都照常把 card 標為 `merged`，issue sync 也照常同步，並為仍在等待的 card
+  建立 issue；
 - owner 或 admin 移除儲存庫（`DELETE /repos/:hash`）或成員（`DELETE /members/:id`）、撤銷 agent token
   （`DELETE /tokens/:id`），以及刪除 workspace；
 - CardOut 管理員變更方案（`PUT /admin/plans/:name`、`PUT /admin/w/:slug/plan`）。

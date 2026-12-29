@@ -1,4 +1,4 @@
-// GitHub issues: listing a repository's open ones, commenting on one and closing it.
+// GitHub issues: listing a repository's, opening one, commenting on one and closing it.
 
 package gitsrc
 
@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 // The reasons CloseIssue closes an issue with, as GitHub names them.
@@ -16,17 +17,20 @@ const (
 	CloseNotPlanned = "not_planned"
 )
 
-// Issue is an open issue or, with PullRequest set, an open pull request; Body is GitHub's Markdown.
+// Issue is an issue or, with PullRequest set, a pull request; Body is GitHub's Markdown.
 type Issue struct {
 	Number      int
 	Title, Body string
 	URL         string
 	Labels      []string
 	PullRequest bool
+	CreatedAt   time.Time
 }
 
-// maxIssuePages bounds RepoIssues to 50 pages of 100.
-const maxIssuePages = 50
+const (
+	maxIssuePages   = 50 // bounds RepoIssues, in pages of 100
+	maxCreatedPages = 20 // bounds IssuesCreatedSince, in pages of 30
+)
 
 type ghIssue struct {
 	Number      int     `json:"number"`
@@ -39,44 +43,107 @@ type ghIssue struct {
 	Labels []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (i ghIssue) issue() Issue {
+	is := Issue{Number: i.Number, Title: i.Title, URL: i.HTMLURL, PullRequest: i.PullRequest != nil, Labels: []string{}, CreatedAt: i.CreatedAt}
+	if i.Body != nil {
+		is.Body = *i.Body
+	}
+	for _, l := range i.Labels {
+		is.Labels = append(is.Labels, l.Name)
+	}
+	return is
 }
 
 func (g *github) RepoIssues(ctx context.Context, token, fullName string) ([]Issue, error) {
+	issues := []Issue{}
+	// oldest first, so that an issue opened while paging hides no other
+	q := url.Values{"state": {"open"}, "sort": {"created"}, "direction": {"asc"}, "per_page": {"100"}}
+	err := g.eachIssue(ctx, token, fullName, q, maxIssuePages, func(i ghIssue) (bool, error) {
+		issues = append(issues, i.issue())
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return issues, nil
+}
+
+func (g *github) IssuesCreatedSince(ctx context.Context, token, fullName string, since time.Time) ([]Issue, error) {
+	issues := []Issue{}
+	q := url.Values{"state": {"all"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {"30"}}
+	err := g.eachIssue(ctx, token, fullName, q, maxCreatedPages, func(i ghIssue) (bool, error) {
+		if i.CreatedAt.IsZero() {
+			return false, readErr(ReasonUnsupported) // its place is unknown: the list cannot be cut there
+		}
+		if i.CreatedAt.Before(since) {
+			return false, nil
+		}
+		issues = append(issues, i.issue())
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return issues, nil
+}
+
+// eachIssue calls fn with each issue of fullName that q selects, in q's order, until fn answers
+// false or an error; too_large past maxPages pages.
+func (g *github) eachIssue(ctx context.Context, token, fullName string, q url.Values, maxPages int, fn func(ghIssue) (bool, error)) error {
 	base, ok := g.fullNameBase(fullName)
 	if !ok {
-		return nil, readErr(ReasonUnsupported)
+		return readErr(ReasonUnsupported)
 	}
-	q := url.Values{"state": {"open"}, "per_page": {"100"}, "sort": {"created"}, "direction": {"asc"}}
-	issues := []Issue{}
 	u := base + "/issues?" + q.Encode()
 	for page := 0; u != ""; page++ {
-		if page == maxIssuePages {
-			return nil, readErr(ReasonTooLarge)
+		if page == maxPages {
+			return readErr(ReasonTooLarge)
 		}
 		body, next, found, err := g.fetch(ctx, Source{Token: token}, u, "application/vnd.github+json", false)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !found {
-			return nil, readErr(ReasonNotFound)
+			return readErr(ReasonNotFound)
 		}
 		var list []ghIssue
 		if json.Unmarshal(body, &list) != nil {
-			return nil, readErr(ReasonUnsupported)
+			return readErr(ReasonUnsupported)
 		}
 		for _, i := range list {
-			is := Issue{Number: i.Number, Title: i.Title, URL: i.HTMLURL, PullRequest: i.PullRequest != nil, Labels: []string{}}
-			if i.Body != nil {
-				is.Body = *i.Body
+			if more, err := fn(i); err != nil || !more {
+				return err
 			}
-			for _, l := range i.Labels {
-				is.Labels = append(is.Labels, l.Name)
-			}
-			issues = append(issues, is)
 		}
 		u = next
 	}
-	return issues, nil
+	return nil
+}
+
+func (g *github) CreateIssue(ctx context.Context, token, fullName, title, body string) (Issue, error) {
+	base, ok := g.fullNameBase(fullName)
+	if !ok {
+		return Issue{}, readErr(ReasonUnsupported)
+	}
+	data, err := g.sendRead(ctx, token, http.MethodPost, base+"/issues", map[string]string{"title": title, "body": body})
+	if err != nil {
+		return Issue{}, err
+	}
+	var is ghIssue
+	if json.Unmarshal(data, &is) != nil || is.Number <= 0 || !httpsURL(is.HTMLURL) {
+		g.logger.Debug().Str("repo", fullName).Msg("github answered a created issue without its number or URL")
+		return Issue{}, readErr(ReasonNetwork)
+	}
+	return is.issue(), nil
+}
+
+// httpsURL reports whether s is an absolute https URL.
+func httpsURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && u.Host != ""
 }
 
 // issueURL returns the API URL of issue number of fullName.

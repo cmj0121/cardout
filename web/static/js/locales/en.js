@@ -421,6 +421,8 @@ export default {
   "card.sync.attempts.other": "{n} attempts",
   "card.sync.failing": "Sync failing ({tries}): {error}",
   "card.sync.next": " · next try ",
+  "card.issue.waiting": "Waiting to be created",
+  "card.issue.failing": "Not created yet ({tries}): {error}",
   "card.edit": "Edit card",
   "card.addChild": "Add child card",
   "card.unblock": "Unblock card",
@@ -1036,6 +1038,10 @@ export default {
   "rules.mergeInterval": "Merge check interval",
   "rules.mergeLimit": "Merge checks before blocked",
   "rules.visibility": "Search visibility",
+  "rules.issueSync": "GitHub issue sync",
+  "rules.issueSync.off": "Off, nothing is written to GitHub",
+  "rules.issueSync.linked": "Comments and closing go to linked issues",
+  "rules.issueSync.all": "Also creates an issue for every new card",
 
   // GitHub issues import
   "issues.title": "Import GitHub issues",

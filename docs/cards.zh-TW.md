@@ -133,7 +133,7 @@ Acceptance criteria 是 card 在 `verifying` 時檢驗工作成果的依據，�
 | 紀錄             | 顯示內容                                                       |
 | ---------------- | -------------------------------------------------------------- |
 | **分支或 PR**    | card 在建置期間，工作成果所在的位置。                          |
-| **GitHub issue** | card 從哪個 issue 匯入（若是匯入的）。                         |
+| **GitHub issue** | card 連結的 issue：從它匯入，或為 card 建立的。                |
 | **相依**         | agent 認領它之前，它要[等待](lifecycle.zh-TW.md#相依)的 card。 |
 | **活動紀錄**     | card 的每一次變更：誰建立的、每個狀態、每則留下的備註。        |
 
@@ -223,7 +223,11 @@ Agent 從 prompt 建立 card 時，會為每一張寫好 summary 與 acceptance 
 
 匯入的 issue 會成為一張連結到它的 `initial` card：標題是 subject，內文是 summary，有 `bug` label 的是 bug，
 其餘是 task。它還沒有 acceptance criteria，排入佇列前請先補上。再匯入一次會跳過已有 card 連結的 issue。
-之後 card 的留言，以及它移到 `merged` 或 `closed`，都會寫回該 issue。見 [Card API](api.zh-TW.md#github-issue)。
+之後 card 的留言，以及它移到 `merged` 或 `closed`，都會寫回該 issue，除非儲存庫關閉了這項同步。見
+[Card API](api.zh-TW.md#github-issue)。
+
+反過來，儲存庫也可以設定 `github.issue_sync: all`，讓 CardOut 為每張新 card 建立 GitHub issue。在公開儲存庫中，這會公開
+card 的內容；見 [GitHub issue 同步](repo-rules.zh-TW.md#github-issue-同步)。
 
 ## 以排序決定優先順序
 

@@ -260,6 +260,45 @@ func TestIssueAPI(t *testing.T) {
 	}
 }
 
+// A created issue is numbered and listed with its body, also when its answer was lost; a failed
+// create makes none.
+func TestIssueAPICreate(t *testing.T) {
+	ctx := context.Background()
+	api := NewIssueAPI()
+	start := time.Now()
+	is, err := api.CreateIssue(ctx, OwnToken, "octo/issues", "One", "first")
+	if err != nil || is.Number != 101 || is.URL != "https://github.com/octo/issues/issues/101" {
+		t.Fatalf("CreateIssue = %+v, %v", is, err)
+	}
+	api.LoseCreate = true
+	if _, err := api.CreateIssue(ctx, OwnToken, "octo/issues", "Two", "second"); !unreadable(err, gitsrc.ReasonNetwork) {
+		t.Fatalf("a lost create = %v", err)
+	}
+	boom := errors.New("boom")
+	api.FailCreate = boom
+	if _, err := api.CreateIssue(ctx, OwnToken, "octo/issues", "Three", "third"); err != boom {
+		t.Fatalf("a failed create = %v", err)
+	}
+	got, err := api.IssuesCreatedSince(ctx, OwnToken, "octo/issues", start)
+	if err != nil || len(got) != 2 || got[0].Body != "first" || got[1].Number != 102 || got[1].Body != "second" {
+		t.Fatalf("IssuesCreatedSince = %+v, %v", got, err)
+	}
+	if got, err := api.IssuesCreatedSince(ctx, OwnToken, "octo/issues", time.Now().Add(time.Hour)); err != nil || len(got) != 0 {
+		t.Fatalf("IssuesCreatedSince later = %+v, %v", got, err)
+	}
+	want := "create One|create Two|create Three|list issues|list issues"
+	if got := strings.Join(api.Take(), "|"); got != want {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+	if _, err := api.CreateIssue(ctx, "other", "octo/issues", "x", ""); err == nil {
+		t.Fatal("a create with another token passed")
+	}
+	api.Fail = boom
+	if _, err := api.IssuesCreatedSince(ctx, OwnToken, "octo/issues", start); err != boom {
+		t.Fatalf("IssuesCreatedSince failing = %v", err)
+	}
+}
+
 // The endpoint spends each refresh token as it answers, and refuses any other.
 func TestRefresh(t *testing.T) {
 	ctx := context.Background()

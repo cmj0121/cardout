@@ -112,12 +112,15 @@ func (*App) InstallationRepos(_ context.Context, token string) ([]string, error)
 }
 
 // IssueAPI records the issue writes of the sync; issues are open unless Closed says otherwise,
-// and each call fails with Fail while it is set. Writes must carry OwnToken to octo/issues.
+// and each call fails with Fail while it is set. Calls must carry OwnToken to octo/issues.
 type IssueAPI struct {
-	gitsrc.GitHubAPI // nil: the sync calls only the three issue writes
+	gitsrc.GitHubAPI // nil: the sync calls only the issue methods below
 	Mu               sync.Mutex
 	Closed           map[int]bool
 	Fail             error
+	FailCreate       error          // fails CreateIssue alone, which then makes no issue
+	LoseCreate       bool           // CreateIssue makes the issue, but answers a network error
+	Created          []gitsrc.Issue // what CreateIssue made, numbered from 101, and IssuesCreatedSince lists
 	Calls            []string
 }
 
@@ -161,6 +164,45 @@ func (f *IssueAPI) CloseIssue(_ context.Context, token, fullName string, number 
 	defer f.Mu.Unlock()
 	f.Closed[number] = true
 	return nil
+}
+
+// CreateIssue makes the issue after the last one in Created.
+func (f *IssueAPI) CreateIssue(_ context.Context, token, fullName, title, body string) (gitsrc.Issue, error) {
+	if err := f.record(token, fullName, "create "+title); err != nil {
+		return gitsrc.Issue{}, err
+	}
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	if f.FailCreate != nil {
+		return gitsrc.Issue{}, f.FailCreate
+	}
+	number := 101
+	for _, c := range f.Created {
+		number = max(number, c.Number+1)
+	}
+	is := gitsrc.Issue{Number: number, Title: title, Body: body, Labels: []string{}, CreatedAt: time.Now(),
+		URL: fmt.Sprintf("https://github.com/%s/issues/%d", fullName, number)}
+	f.Created = append(f.Created, is)
+	if f.LoseCreate {
+		return gitsrc.Issue{}, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
+	}
+	return is, nil
+}
+
+// IssuesCreatedSince lists the issues in Created made since since.
+func (f *IssueAPI) IssuesCreatedSince(_ context.Context, token, fullName string, since time.Time) ([]gitsrc.Issue, error) {
+	if err := f.record(token, fullName, "list issues"); err != nil {
+		return nil, err
+	}
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	out := []gitsrc.Issue{}
+	for _, c := range f.Created {
+		if !c.CreatedAt.Before(since) {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 // Take returns the calls so far and forgets them.

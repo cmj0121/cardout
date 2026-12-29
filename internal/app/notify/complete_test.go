@@ -201,6 +201,18 @@ func worked(to string) func(*seeded) core.Actor {
 	return func(e *seeded) core.Actor { return e.work(task, to) }
 }
 
+var issue4 = core.Issue{Number: 4, URL: "https://github.com/cmj/cardout/issues/4"}
+
+// waits preps a row with a card filed last that waits for its GitHub issue.
+func waits(e *seeded) core.Actor {
+	e.t.Helper()
+	if _, _, err := e.st.SyncRules(e.ctx, apptest.RepoA, []byte("version: 1\ngithub:\n  issue_sync: all\n"), core.SourceRemote, core.System); err != nil {
+		e.t.Fatal(err)
+	}
+	e.must(e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "waiting"}, apptest.Ada))
+	return apptest.Ada
+}
+
 var writes = []write{
 	{name: "CreateCard", run: func(e *seeded, by core.Actor) error {
 		return one(e.st.CreateCard(e.ctx, core.NewCard{Repo: apptest.RepoA, Type: "task", Subject: "new", Parent: new(k(story)), DependsOn: []string{k(task)}}, by))
@@ -227,6 +239,34 @@ var writes = []write{
 			{Issue: core.Issue{Number: 4, URL: "https://github.com/cmj/cardout/issues/4"}, Type: "bug", Subject: "four"},
 			{Issue: core.Issue{Number: 5, URL: "https://github.com/cmj/cardout/issues/5"}, Type: "task", Subject: "five"}}, by)
 		return err
+	}},
+	{name: "ImportIssues, which links the card waiting for one", prep: waits, run: func(e *seeded, by core.Actor) error {
+		due, err := e.st.IssueCreateDue(e.ctx, "", 1, 1)
+		if err != nil {
+			return err
+		}
+		_, err = e.st.ImportIssues(e.ctx, apptest.RepoA, []core.NewIssue{{Issue: issue4, Type: "task", Subject: "four",
+			MarkerKey: due[0].Key, MarkerNonce: due[0].Nonce, CreatedAt: time.Now()}}, by)
+		return err
+	}},
+	{name: "IssueCreated", want: unflagged, prep: waits, run: func(e *seeded, by core.Actor) error {
+		return e.st.IssueCreated(e.ctx, k(lonely+1), issue4)
+	}},
+	{name: "IssueCreated for a number another card holds", want: unflagged,
+		prep: func(e *seeded) core.Actor {
+			if _, err := e.st.ImportIssues(e.ctx, apptest.RepoA, []core.NewIssue{{Issue: issue4, Type: "task", Subject: "four"}}, apptest.Ada); err != nil {
+				e.t.Fatal(err)
+			}
+			return waits(e)
+		},
+		run: func(e *seeded, by core.Actor) error {
+			if err := e.st.IssueCreated(e.ctx, k(lonely+2), issue4); core.CodeOf(err) != core.Conflict {
+				e.t.Errorf("IssueCreated = %v, want conflict", err)
+			}
+			return nil
+		}},
+	{name: "IssueCreateFailed", want: unflagged, prep: waits, run: func(e *seeded, by core.Actor) error {
+		return e.st.IssueCreateFailed(e.ctx, k(lonely+1), "no answer", time.Now(), true)
 	}},
 	{name: "Comment", run: func(e *seeded, by core.Actor) error { return one(e.st.Comment(e.ctx, k(task), "a note", by)) }},
 	{name: "UpdateCard text", run: func(e *seeded, by core.Actor) error {

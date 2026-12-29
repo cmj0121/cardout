@@ -118,6 +118,7 @@ the server's MCP endpoint can send them, and only a repository with `inherit: fa
 | **Card language**        | The language agents write card text and comments in, such as `zh-TW`. Unset by default.   |
 | **Required skills**      | The skills every sub-agent invokes, in order, to work a card. None by default.            |
 | **Steps**                | Which agent and model plans, builds and verifies a card, and the skills each must run.    |
+| **GitHub issue sync**    | What CardOut writes to the repository's GitHub issues. Only on linked ones by default.    |
 
 The server generates the repository hash when the repository is registered, and it never changes. A card that
 lacks required acceptance criteria is blocked before any work starts. When the handle time runs out, the card keeps
@@ -155,6 +156,8 @@ agents:
   auto_merge: false
   merge_method: merge
   auto_queued_by: human
+github:
+  issue_sync: linked
 ```
 
 | Key                          | Default   | Accepted values                                                          |
@@ -183,6 +186,7 @@ agents:
 | `agents.steps.<step>.agent`  | any       | The agent's name prefix: a letter, then letters, digits, `-`; up to 40.  |
 | `agents.steps.<step>.model`  | any       | A letter or digit, then letters, digits, `. _ : / @ [ ] -`; up to 100.   |
 | `agents.steps.<step>.skills` | none      | As `agents.skills`; `[]` means no skills.                                |
+| `github.issue_sync`          | `linked`  | `off`, `linked` or `all`; see [GitHub issue sync](#github-issue-sync).   |
 
 A commit delivering a card carries the trailer `<trailer>: <key>`, such as `Cardout: CO-3F9A1B2C-42`. Durations are
 written like `45m` or `1h30m`.
@@ -202,12 +206,14 @@ every key stays well below these limits; a deeply nested one exceeds them.
 
 ## Issue references
 
-A card imported from a GitHub issue (its `issue` is set) is referenced from both sides. Each of its commits also
+A card linked to a GitHub issue (its `issue` is set), imported from it or [created for the card](#github-issue-sync), is
+referenced from both sides. Each of its commits also
 carries `Refs: #<number>` in the same trailer block, or `Refs: <owner>/<repo>#<number>` when the issue lives in
 another repository, and its pull request body names the card key and links the issue, so GitHub shows the commits
 and the pull request on the issue. The colon matters: a bare `Refs #12` line in the block is not a trailer, and git
 then reads no trailer from it at all. The merge check still looks only for `<trailer>: <key>`; `Refs:` does not
-change when a card is `merged`. A card without an issue keeps the trailer alone.
+change when a card is `merged`. A card without an issue, or still waiting for one (`issuePending`), keeps the trailer
+alone.
 
 ```text
 feat(api): retry failed webhooks
@@ -217,6 +223,56 @@ Retry a failed delivery three times before giving up.
 Refs: #12
 Cardout: CO-3F9A1B2C-42
 ```
+
+## GitHub issue sync
+
+`github.issue_sync` decides what CardOut writes to the GitHub issues of a `github.com` repository:
+
+```yaml
+github:
+  issue_sync: all
+```
+
+| Value              | What the server writes to GitHub                                                              |
+| ------------------ | --------------------------------------------------------------------------------------------- |
+| `off`              | Nothing.                                                                                      |
+| `linked` (default) | The comments and the end (`merged` or `closed`) of each card linked to an issue, to that one. |
+| `all`              | As `linked`, and an issue for each newly filed card, which is then linked to it.              |
+
+Any other value is rejected as `invalid`. A repository without the key keeps `linked`, so upgrading changes nothing. The
+sync goes one way: nothing on an issue ever changes a card. [Importing issues](api.md#github-issues) works in every mode.
+
+**Before you turn on `all`:**
+
+- **It publishes the card.** The issue holds the card's subject, summary and acceptance criteria, with its key and type,
+  and its comments follow. On a public repository anyone can read them, so keep anything private out of its cards.
+- **The token needs write access to issues**: the repository's own token, the sign-in it borrows, or the GitHub App.
+- **Upgrade every server that reads the file first.** An older one refuses a file with the key (see
+  [going back to a release before version 43](modes.md#storage)).
+
+**Which cards get an issue.** Every card filed on the board, with the API or by an agent while `all` is in force, epics
+and stories included. There is no backfill: a card filed before gets none, nor does one that a conversion wraps around
+another, one imported from an issue (it has its own) or one brought in by a board or workspace import.
+
+**The issue is made once.** It is written in the background from the card as it then is; a later edit of the card does
+not change it. A very long text is cut, and the issue then says that the full text is on the card. Until the issue
+exists the card shows **Waiting to be created** under **GitHub issue**. For pacing, failures and retries, see
+[Creating issues](api.md#creating-issues).
+
+**Changing the mode.** What happens on a card while the mode is `off` is never sent, not even once you leave `off`.
+Leaving `all` drops the cards still waiting for an issue: they get none, also when you turn `all` on again. Issues already
+created stay linked.
+
+**Who can turn on `all`.** Only `.cardout.yaml` on the default branch, once the server reads it. Taking the key or the file
+off the default branch ends `all` at the next read. From anywhere else `all` counts as `linked`:
+
+- **The home defaults.** An `all` in the [home defaults](#home-defaults) never takes effect.
+- **An agent's copy.** The text an agent sends, because the default branch has no file ([kept
+  local](#rules-kept-local)) or the server cannot read the repository, never turns `all` on. It can keep an `all`
+  already in force while the server cannot read the repository; once a read finds no file on the default branch, the
+  mode falls back to `linked`.
+- **An imported board.** A board or workspace import brings `all` in as `linked`, until the server next reads the file on
+  the default branch.
 
 ## Auto merge
 
@@ -402,9 +458,9 @@ generates the repository hash, reads the repository, and from then on every card
 clone and on every machine.
 
 A private GitHub repository needs a GitHub access token (a personal access token that can read the repository's
-contents). Enter it when you register, or later in **Repo setup**. The server stores it encrypted with
-`CARDOUT_SECRET` (see [Modes](modes.md#credentials)) and the board only shows whether one is set. Tokens are
-accepted for `github.com` only.
+contents, and write its issues for the [issue sync](#github-issue-sync)). Enter it when you register, or later in
+**Repo setup**. The server stores it encrypted with `CARDOUT_SECRET` (see [Modes](modes.md#credentials)) and the board
+only shows whether one is set. Tokens are accepted for `github.com` only.
 
 A fork that wants its own cards registers its own URL and gets its own repository hash, so its cards never collide
 with the original's.

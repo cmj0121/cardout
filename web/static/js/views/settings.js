@@ -288,6 +288,11 @@ export function rulesRows(rules, hash) {
       value:
         rules.visibility === "public" ? t("setup.public") : t("setup.private"),
     },
+    {
+      label: t("rules.issueSync"),
+      key: "github.issue_sync",
+      value: t(`rules.issueSync.${issueSync(rules.issueSync)}`),
+    },
   ];
 }
 
@@ -303,6 +308,9 @@ function verifyList(commands) {
 
 // mergeMethod reads an older board's missing value, or any other, as the default merge.
 const mergeMethod = (m) => (m === "rebase" || m === "squash" ? m : "merge");
+
+// issueSync reads an older board's missing value, or any other, as the default linked.
+const issueSync = (m) => (m === "off" || m === "all" ? m : "linked");
 
 // The skills every agent invokes, in order, to work a card.
 function skillList(skills, none = t("rules.skills.none")) {

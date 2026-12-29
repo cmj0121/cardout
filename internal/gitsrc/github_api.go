@@ -40,6 +40,12 @@ type GitHubAPI interface {
 	// included and marked, oldest first; not_found when it is missing or token has no access, and
 	// too_large past maxIssuePages pages.
 	RepoIssues(ctx context.Context, token, fullName string) ([]Issue, error)
+	// CreateIssue opens an issue. rate_limited, auth, not_found (404, 410: issues are off) and unsupported (422) mean
+	// none was made; network (no answer, 5xx, an unreadable or oversized 2xx) means one may have been.
+	CreateIssue(ctx context.Context, token, fullName, title, body string) (Issue, error)
+	// IssuesCreatedSince returns the issues, open and closed, created at or after since, newest first,
+	// pull requests marked; too_large past 20 pages of 30.
+	IssuesCreatedSince(ctx context.Context, token, fullName string, since time.Time) ([]Issue, error)
 	// UserInstallations returns the GitHub App installations token's user can reach
 	// (GET /user/installations, a GitHub App user token); too_large past 50 pages.
 	UserInstallations(ctx context.Context, token string) ([]UserInstallation, error)

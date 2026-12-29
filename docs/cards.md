@@ -149,7 +149,7 @@ Alongside its fields, every card keeps:
 | Record           | What it shows                                                                |
 | ---------------- | ---------------------------------------------------------------------------- |
 | **Branch or PR** | Where the work for the card lives while it is being built.                   |
-| **GitHub issue** | The issue the card was imported from, when it was.                           |
+| **GitHub issue** | The issue the card is linked to, imported from it or created for the card.   |
 | **Dependencies** | The cards it [waits on](lifecycle.md#dependencies) before an agent picks it. |
 | **Activity log** | Every change to the card: who filed it, each status, each note left.         |
 
@@ -246,7 +246,12 @@ is ready to be worked.
 An imported issue becomes an `initial` card linked to its issue: the title is its subject, the body its summary,
 and a `bug` label makes it a bug, anything else a task. It has no acceptance criteria yet, so add them before you
 queue it. Importing again skips every issue a card already links to. From then on the card's comments, and its
-move to `merged` or `closed`, are written back to the issue. See [Card API](api.md#github-issues).
+move to `merged` or `closed`, are written back to the issue, unless the repository turns that off. See
+[Card API](api.md#github-issues).
+
+The other way round, a repository can have CardOut create a GitHub issue for every new card, with
+`github.issue_sync: all`. On a public repository that publishes the card's text; see
+[GitHub issue sync](repo-rules.md#github-issue-sync).
 
 ## Priority by ordering
 

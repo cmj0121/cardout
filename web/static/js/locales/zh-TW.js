@@ -408,6 +408,8 @@ export default {
   "card.sync.attempts.other": "已嘗試 {n} 次",
   "card.sync.failing": "同步失敗（{tries}）：{error}",
   "card.sync.next": " · 下次嘗試 ",
+  "card.issue.waiting": "等待建立",
+  "card.issue.failing": "尚未建立（{tries}）：{error}",
   "card.edit": "編輯卡片",
   "card.addChild": "新增子卡片",
   "card.unblock": "解除阻擋",
@@ -996,6 +998,10 @@ export default {
   "rules.mergeInterval": "合併檢查間隔",
   "rules.mergeLimit": "阻擋前的合併檢查次數",
   "rules.visibility": "搜尋可見度",
+  "rules.issueSync": "GitHub issue 同步",
+  "rules.issueSync.off": "關閉，不寫入 GitHub",
+  "rules.issueSync.linked": "留言與關閉會同步到已連結的 issue",
+  "rules.issueSync.all": "另外為每張新卡片建立 issue",
 
   // GitHub issues import
   "issues.title": "匯入 GitHub issue",

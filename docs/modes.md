@@ -590,7 +590,8 @@ sign-in link expired; start it again.
 `repo` is broader than reading, but on an OAuth App nothing narrower reads a private repository: GitHub has no
 read-only scope for them, and `public_repo` covers public repositories only (with write access too). The server
 needs it to read the contents, branches and commits of the private repositories you import, and **From GitHub**
-needs it to list them; its only writes with it are the comments and closes of the [issue sync](api.md#issue-sync).
+needs it to list them; its only writes with it are those of the [issue sync](api.md#issue-sync): comments, closes and,
+where a repository sets [`github.issue_sync: all`](repo-rules.md#github-issue-sync), new issues.
 
 `CARDOUT_GITHUB_SCOPE=public_repo` asks for `public_repo` instead of `repo`. A sign-in then reads no private
 repository, so give each private one a token of its own or a GitHub App installation. It changes new sign-ins only: a
@@ -875,7 +876,8 @@ the card `merged` on its own (see [A rules change waits for a human](lifecycle.m
 #### Fair background work
 
 The merge check and the issue sync run each workspace's repositories side by side, at most
-`CARDOUT_WORKER_SHARE` (default `2`, at least `1`) merge checks and as many issue syncs per workspace at a time, so
+`CARDOUT_WORKER_SHARE` (default `2`, at least `1`) merge checks, as many issue syncs and as many
+[issue creations](api.md#creating-issues) per workspace at a time, so
 a workspace with many or slow repositories holds only its own share and another's checks still run on time. A
 check already running is not started twice; a webhook for it runs it once more afterwards. When GitHub answers an
 installation token with its rate limit, that installation's repositories pause until the limit's
@@ -1004,11 +1006,11 @@ bin/cardout migrate down-to 3
 Going down to 3 drops the GitHub accounts, the sessions and the link from imported repositories to the account, so
 repositories imported from GitHub lose their token. Add a token again in **Repo setup** for each private one.
 
-The current table version is 42. Versions from 8 on each add columns, a table or a policy, or rewrite stored values;
+The current table version is 44. Versions from 8 on each add columns, a table or a policy, or rewrite stored values;
 going down past one drops what it added, with its values. For a release from before version N, go down to N − 1. The
 table names the versions up to 25 (see also [Workspaces](#workspaces)), 40, which takes the deactivations with it: a
 deactivated user may sign in again after `down-to 39`, 41: `down-to 40` drops every repository's review, so follow
-the order in [Reviewing new repositories](#reviewing-new-repositories) first, and 42, whose order is below. On
+the order in [Reviewing new repositories](#reviewing-new-repositories) first, and 42 to 44, whose orders are below. On
 a PostgreSQL that is not the bundled one, back the database up (`pg_dump`, see
 [Backup and restore](#backup-and-restore)) before every upgrade, since `make up` does not dump it.
 
@@ -1035,6 +1037,8 @@ a PostgreSQL that is not the bundled one, back the database up (`pg_dump`, see
 | 40      | Everyone who signed in, whether they are deactivated, and the admins' user ids.    |
 | 41      | Whether a CardOut admin approved each repository; every existing one is approved.  |
 | 42      | A card's own agent, model and skills per step.                                     |
+| 43      | Each repository's GitHub issue sync mode; every existing one is `linked`.          |
+| 44      | Which cards wait for a GitHub issue to be created.                                 |
 
 ```sh
 bin/cardout migrate down-to 7
@@ -1042,15 +1046,32 @@ bin/cardout migrate down-to 7
 
 **Upgrading to version 42, and going back.** Version 42 comes with [steps](repo-rules.md#steps). An older release does
 not know `agents.steps` and refuses a file that has it, so upgrade every server that reads the file first, and only then
-set steps in a repository's `.cardout.yaml` or in a home file. To go back to a release before version 42:
+set steps in a repository's `.cardout.yaml` or in a home file. To go back to a release before version 42, follow the
+order for version 43 below too:
 
 1. While this release still runs, take `agents.steps` out of every repository's `.cardout.yaml` and every home file.
    Left in either, it fails every `repo_sync` on the older release.
 2. Run `repo_sync` for each repository, so the server stores the rules and the home defaults without it.
 3. Stop the server and run `cardout migrate down-to 41` with this release's binary. It drops the steps set on the cards
    themselves.
-4. Start the older release. It refuses a board file exported by this one in which a card or a repository's rules
-   have steps; export again with the older release instead.
+4. Start the older release. It refuses a board file exported by this one in which a card has steps or a repository has
+   rules; export again with the older release instead.
+
+**Upgrading to version 43 or 44, and going back.** These versions come with the
+[GitHub issue sync modes](repo-rules.md#github-issue-sync). An older release does not know `github.issue_sync` and refuses
+a file that has it, so upgrade every server that reads the file first, and only then set the key. To go back to a release
+before version 43:
+
+1. While this release still runs, take `github` out of every repository's `.cardout.yaml` and every home file. Left in
+   either, it fails every `repo_sync` on the older release.
+2. Run `repo_sync` for each repository, so the server stores the rules and the home defaults without it. That puts each
+   repository back on `linked`, the only mode the older release has: cards waiting for an issue get none, and what
+   happened while a repository was `off` is not sent.
+3. Stop the server and run `cardout migrate down-to 42` with this release's binary, or lower for an older release, once
+   you have followed its order too. For a repository step 2 did not reach it does the same: waiting cards get no issue,
+   and what happened while it was `off` is passed over. Issues already created stay linked to their cards.
+4. Start the older release. It refuses a board file exported by this one in which a repository has rules; export again
+   with the older release instead.
 
 ### A non-superuser role
 
@@ -1617,7 +1638,9 @@ admin panel. With no alert channel set, only the admin panel shows what waits.
 
 **Before moving a server.** `cardout import` starts each card's issue sync after its last event, so comments and
 closes that still wait for an approval never reach GitHub from the new server. Approve those repositories, or finish
-their cards, before the export.
+their cards, before the export. The file does not say which cards wait for a GitHub issue
+([`github.issue_sync: all`](repo-rules.md#github-issue-sync)) either, so let those be created first: on the new server
+they get none.
 
 **Going back to a release before version 41.** `down-to 40` drops every state, and `migrate down-to` does not warn
 of it. The older release then treats a repository that waited or was rejected like any other: it reads it, queues
@@ -1710,7 +1733,9 @@ replace, and the message does not say that another workspace holds it, let alone
   members, grants or installations. A read-only workspace is still exported, so it can move.
 - **Dropped.** An import does not carry a card's pick, as the file has no pick token to release it with, nor its
   GitHub issue link, so the [issue sync](api.md#issue-sync) never comments on or closes an issue a file names: the
-  cards keep their status, unheld and unlinked. Rules that make a repository public come in public, with a
+  cards keep their status, unheld and unlinked, and get no new issue. Rules that ask for an issue for each new card
+  (`github.issue_sync: all`) come in as `linked` until the server reads the repository's `.cardout.yaml` on its default
+  branch. Rules that make a repository public come in public, with a
   `repo.visibility` row (`source` `import`) naming the importer in the audit log.
 - **Preview.** Picking a file runs a dry run (`dry_run=true`) that writes nothing: the repositories it adds and
   replaces with their card counts, the workspace's totals afterwards, or every reason it is refused. **Import** stays
@@ -1824,6 +1849,8 @@ not handed over. A restart and a failover lose the same things, and none needs r
 |                           | repositories it covers.                                                                  |
 | GitHub cache and pauses   | The first read of each resource is a full request, not a conditional one, and a token    |
 |                           | or installation paused by GitHub's rate limit asks GitHub again at once.                 |
+| Issue create budget       | The count of [new issues](api.md#creating-issues) per token or installation starts at    |
+|                           | zero. Cards already put off keep waiting until their time.                               |
 | Rate-limit buckets        | Every bucket starts full.                                                                |
 | `card_wait` slots         | Waiting calls end and the counts start at zero; the agent calls again.                   |
 | Background work           | Queued and running jobs are dropped. The merge check and the issue sync start again at   |
@@ -1859,6 +1886,12 @@ In [service mode](#service-mode) it answers any client that sends the bearer tok
 |                                          | `not_found`, `server`, `network`, `other`.                              |
 | `cardout_github_rate_limit_pauses_total` | Pauses begun on a GitHub rate limit.                                    |
 | `cardout_admin_alert_failures_total`     | [Alerts](#alerts) given up, by `channel`: `slack`, `telegram`.          |
+| `cardout_issue_creates_total`            | [Issue creates](api.md#creating-issues) by `result`: `created`, `found` |
+|                                          | (an earlier try had worked), `failed` (one per card that records a      |
+|                                          | failure), `held` (one each time a rate limit or the spent create        |
+|                                          | budget puts a repository off).                                          |
+| `cardout_issues_waiting`                 | Cards waiting for their issue where `github.issue_sync` is `all`; read  |
+|                                          | at least once a minute.                                                 |
 
 Requests refused by the loopback or `Host` checks are not counted, and neither is `/metrics` itself.
 

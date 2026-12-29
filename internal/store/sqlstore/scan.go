@@ -16,7 +16,7 @@ import (
 // cardCols is the columns scanCards reads, in its order.
 const cardCols = "key, repo, id, type, status, subject, summary, ac, parent, rank, pick_at, pick_agent, branch, pr, created_at, updated_at, " +
 	"lease_at, passed_at, verify_failures, review_rounds, merge_checks, merge_due_at, verify_base, agent, model, issue_number, issue_url, " +
-	"issue_sync_error, issue_sync_attempts, issue_sync_at, stacked_on, depends_on, block_cause, pick_model, routine, round, " +
+	"issue_sync_error, issue_sync_attempts, issue_sync_at, issue_nonce IS NOT NULL, stacked_on, depends_on, block_cause, pick_model, routine, round, " +
 	"queue_at, queue_actor_kind, queue_actor_name, block_at, block_actor_kind, block_actor_name, block_text, steps"
 
 func (s *SQL) mustFind(ctx context.Context, q querier, key string) (core.Card, error) {
@@ -117,12 +117,13 @@ func (s *SQL) scanCards(ctx context.Context, q querier, rules func(repo string) 
 		var issueNumber sql.NullInt64
 		var syncError, syncAt sql.NullString
 		var syncAttempts int
+		var wantsIssue bool
 		var deps, parentType sql.NullString
 		var queueAt, queueKind, queueName, blockAt, blockKind, blockName, blockText, steps sql.NullString
 		if err := rows.Scan(&c.Key, &c.Repo, &c.ID, &c.Type, &c.Status, &c.Subject, &c.Summary, &ac,
 			&c.Parent, &c.Rank, &pickAt, &pickAgent, &c.Branch, &c.PR, &c.CreatedAt, &c.UpdatedAt,
 			&leaseAt, &c.PassedAt, &c.VerifyFailures, &c.ReviewRounds, &c.MergeChecks, &c.MergeDueAt, &c.VerifyBase, &c.Agent, &c.Model,
-			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &c.StackedOn, &deps, &c.BlockCause, &pickModel, &c.Routine, &c.Round,
+			&issueNumber, &issueURL, &syncError, &syncAttempts, &syncAt, &wantsIssue, &c.StackedOn, &deps, &c.BlockCause, &pickModel, &c.Routine, &c.Round,
 			&queueAt, &queueKind, &queueName, &blockAt, &blockKind, &blockName, &blockText, &steps, &parentType); err != nil {
 			return nil, err
 		}
@@ -141,11 +142,14 @@ func (s *SQL) scanCards(ctx context.Context, q querier, rules func(repo string) 
 				return nil, fmt.Errorf("card %s steps: %w", c.Key, err)
 			}
 		}
+		var sync *core.SyncState
+		if syncError.Valid {
+			sync = &core.SyncState{Error: syncError.String, Attempts: syncAttempts, NextAt: syncAt.String}
+		}
 		if issueNumber.Valid {
-			c.Issue = &core.Issue{Number: int(issueNumber.Int64), URL: issueURL.String}
-			if syncError.Valid {
-				c.Issue.Sync = &core.SyncState{Error: syncError.String, Attempts: syncAttempts, NextAt: syncAt.String}
-			}
+			c.Issue = &core.Issue{Number: int(issueNumber.Int64), URL: issueURL.String, Sync: sync}
+		} else if wantsIssue {
+			c.IssuePending = &core.IssuePending{Sync: sync}
 		}
 		if err := json.Unmarshal([]byte(ac), &c.AC); err != nil {
 			return nil, fmt.Errorf("card %s ac: %w", c.Key, err)
