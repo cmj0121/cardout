@@ -109,6 +109,7 @@ Home 全域預設與[只留在本機的規則](#只留在本機的規則)有相�
 | **Card 語言**                | agent 撰寫 card 內容與留言所用的語言，例如 `zh-TW`。預設不設定。                    |
 | **必用 skill**               | 每個 sub-agent 處理 card 時依序呼叫的 skill。預設沒有。                             |
 | **步驟**                     | 由哪個 agent、哪個 model 規劃、實作與驗證 card，以及各自必須執行的 skill。          |
+| **GitHub issue 同步**        | CardOut 會在儲存庫的 GitHub issue 寫入什麼。預設只寫入已連結的 issue。              |
 
 儲存庫 hash 由伺服器在儲存庫註冊時產生，永不變更。缺少必要 acceptance criteria 的 card 會在開始工作前就被設為 `blocked`。
 處理期限到期時，card 保持原本的狀態，它適用的任何 agent 都能再次認領它。
@@ -145,6 +146,8 @@ agents:
   auto_merge: false
   merge_method: merge
   auto_queued_by: human
+github:
+  issue_sync: linked
 ```
 
 | 鍵                           | 預設值    | 可接受的值                                                              |
@@ -173,6 +176,7 @@ agents:
 | `agents.steps.<step>.agent`  | 不限      | agent 名稱的前綴：字母開頭，其後為字母、數字與 `-`，最多 40 個字元。    |
 | `agents.steps.<step>.model`  | 不限      | 字母或數字開頭，其後為字母、數字與 `. _ : / @ [ ] -`，最多 100 個字元。 |
 | `agents.steps.<step>.skills` | 無        | 與 `agents.skills` 相同；`[]` 表示不需要任何 skill。                    |
+| `github.issue_sync`          | `linked`  | `off`、`linked` 或 `all`；見 [GitHub issue 同步](#github-issue-同步)。  |
 
 交付 card 的 commit 帶有 trailer `<trailer>: <key>`，例如 `Cardout: CO-3F9A1B2C-42`。時間長度寫成 `45m` 或
 `1h30m` 這樣的形式。
@@ -189,11 +193,13 @@ agents:
 
 ## 引用 issue
 
-從 GitHub issue 匯入的 card（`issue` 有值）會從兩邊互相引用。它的每個 commit 在同一個 trailer 區塊另帶
+連結 GitHub issue 的 card（`issue` 有值），不論是從 issue 匯入，或 issue 是[為 card 建立的](#github-issue-同步)，都會從兩邊
+互相引用。它的每個 commit 在同一個 trailer 區塊另帶
 `Refs: #<number>`；issue 在其他儲存庫時寫成 `Refs: <owner>/<repo>#<number>`。它的 pull request 內文列出 card
 鍵值並連結 issue，讓 GitHub 在 issue 上顯示這些 commit 與 pull request。冒號不能省略：區塊中一行沒有冒號的
 `Refs #12` 不是 trailer，git 便完全讀不到該區塊的 trailer。merge check 仍只找 `<trailer>: <key>`；`Refs:` 不影響
-card 何時成為 `merged`。沒有 issue 的 card 只帶原本的 trailer。
+card 何時成為 `merged`。沒有 issue 或仍在等待建立 issue（`issuePending`）的 card 只帶
+原本的 trailer。
 
 ```text
 feat(api): retry failed webhooks
@@ -203,6 +209,51 @@ Retry a failed delivery three times before giving up.
 Refs: #12
 Cardout: CO-3F9A1B2C-42
 ```
+
+## GitHub issue 同步
+
+`github.issue_sync` 決定 CardOut 會在 `github.com` 儲存庫的 GitHub issue 寫入什麼：
+
+```yaml
+github:
+  issue_sync: all
+```
+
+| 值               | 伺服器寫入 GitHub 的內容                                                       |
+| ---------------- | ------------------------------------------------------------------------------ |
+| `off`            | 不寫入任何東西。                                                               |
+| `linked`（預設） | 已連結 issue 的 card，把留言與結束（`merged` 或 `closed`）寫入它的 issue。     |
+| `all`            | 與 `linked` 相同，另外為每張新建立的 card 建立一個 issue，並把 card 連結到它。 |
+
+其他值會以 `invalid` 拒絕。沒有這個鍵的儲存庫維持 `linked`，因此升級不會改變任何事。同步是單向的：issue 上的任何變更都不會
+改變 card。不論哪個模式，都可以[匯入 issue](api.zh-TW.md#github-issue)。
+
+**開啟 `all` 之前：**
+
+- **它會公開 card 的內容。** Issue 會包含 card 的 subject、summary 與 acceptance criteria，以及它的鍵值與類型，之後的留言
+  也會寫上去。在公開儲存庫中任何人都讀得到，所以請不要把不能公開的內容寫進它的 card。
+- **Token 需要 issue 的寫入權限**：不論用的是儲存庫自己的 token、借用的登入，還是 GitHub App。
+- **先升級每一台會讀這個檔案的伺服器。** 較舊的版本會拒絕帶有這個鍵的檔案（見
+  [退回版本 43 之前的版本](modes.zh-TW.md#儲存)）。
+
+**哪些 card 會有 issue。** `all` 生效期間，在看板上、以 API 或由 agent 建立的每張 card，包括 epic 與 story。既有的 card 不會
+補建；轉換時用來包住其他 card 的新 card、從 issue 匯入的 card（它已經有 issue），以及由看板或 workspace 匯入帶進來的 card，
+也都不會建立 issue。
+
+**Issue 只建立一次。** 它在背景依 card 當時的內容寫成，之後再編輯 card 也不會改變它。過長的內容會被截斷，issue 會註明
+全文在 card 上。Issue 建立之前，card 的 **GitHub issue** 欄位顯示「等待建立」。建立的速度、失敗與重試見
+[建立 issue](api.zh-TW.md#建立-issue)。
+
+**變更模式。** 模式為 `off` 期間 card 上發生的事永遠不會送出，離開 `off` 之後也不會補送。離開 `all` 會放棄仍在等待 issue 的
+card：它們不會有 issue，之後再開啟 `all` 也一樣。已經建立的 issue 仍保持連結。
+
+**誰能開啟 `all`。** 只有預設分支上的 `.cardout.yaml`，並在伺服器讀取之後生效。從預設分支移除這個鍵或整個檔案，下一次讀取時
+`all` 就會結束。來自其他地方的 `all` 一律視為 `linked`：
+
+- **Home 全域預設。** [Home 全域預設](#home-全域預設)中的 `all` 永遠不會生效。
+- **Agent 的版本。** 因預設分支上沒有檔案（[只留在本機](#只留在本機的規則)），或伺服器讀不到儲存庫，而由 agent 送出的內容，都
+  不能開啟 `all`。伺服器讀不到儲存庫期間，它可以維持已生效的 `all`；一旦讀取後確認預設分支上沒有檔案，模式就會退回 `linked`。
+- **匯入的看板。** 看板或 workspace 匯入會把 `all` 存成 `linked`，直到伺服器下一次讀取預設分支上的檔案。
 
 ## 自動 merge
 
@@ -373,7 +424,8 @@ URL 可以是 `https://`、`ssh://` 或 `git@host:owner/repo`；本機路徑與 
 伺服器會以 `https://<host>/<path>` 的形式儲存它。看板上已有的 URL 會回應 `conflict`，並指出它的 hash。
 伺服器產生儲存庫 hash 並讀取儲存庫，從此以後，這個儲存庫的每張 card 都帶著這個 hash，無論在哪個 clone、哪台電腦上。
 
-私有的 GitHub 儲存庫需要 GitHub access token（能讀取儲存庫內容的 personal access token）。
+私有的 GitHub 儲存庫需要 GitHub access token（能讀取儲存庫內容的 personal access token；要用
+[issue 同步](#github-issue-同步)時還要能寫入 issue）。
 可以在註冊時輸入，或之後在 **Repo setup** 中設定。伺服器以 `CARDOUT_SECRET` 加密儲存它
 （見[模式](modes.zh-TW.md#憑證)），看板只顯示是否已設定。只有 `github.com` 接受 token。
 

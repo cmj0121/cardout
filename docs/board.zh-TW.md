@@ -203,9 +203,11 @@
 - 開啟 GitHub 登入時，`github.com` 儲存庫的 **Repo setup** 有 **Import GitHub issues**：以該 repo 的 token
   把它的 open issue 建成 `initial` card，並說明匯入了幾個、因已有 card 連結而跳過了幾個；未登入時則改為顯示
   **Sign in to import**。repo 沒有 token 或 GitHub 拒絕時，會說明原因且不建立任何 card
-  （見 [Card API](api.zh-TW.md#github-issue)）。從 issue 建立的 card 在詳細頁顯示 **GitHub issue**，以 `#12` 連到該 issue；
+  （見 [Card API](api.zh-TW.md#github-issue)）。連結 issue 的 card 在詳細頁顯示 **GitHub issue**，以 `#12` 連到該 issue；
   它的留言與結束（`merged` 或 `closed`）會寫回該 issue，同步失敗時這個欄位會說明原因與下次重試的時間
-  （見 [Card API](api.zh-TW.md#同步到-issue)）。
+  （見 [Card API](api.zh-TW.md#同步到-issue)）。repo 的 `github.issue_sync` 為 `all` 時，新 card 的這個欄位在 issue 建立之前
+  顯示「等待建立」，或說明尚未建立的原因與下次嘗試的時間（見 [Card API](api.zh-TW.md#建立-issue)）。**Rules** 在
+  「GitHub issue 同步」顯示目前的模式。
 
 ## 相依檢視
 

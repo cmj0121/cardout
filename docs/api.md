@@ -183,6 +183,7 @@ Every endpoint that returns a card returns the same fields:
 | `steps`                                | Its own agent, model and skills per step; left out when it sets none.       |
 | `step`                                 | The step it is in and who works it (below), or `null` when in none.         |
 | `issue`                                | The linked GitHub issue, else `null` (see [GitHub issues](#github-issues)). |
+| `issuePending`                         | Set while it waits for [its issue](#creating-issues), else left out.        |
 | `dependsOn`, `waitingOn`, `closedDeps` | Its [dependencies](lifecycle.md#dependencies): all, waiting, closed undone. |
 | `stackedOn`                            | The card its branch is [stacked on](lifecycle.md#stacked-cards), or `null`. |
 | `routine`, `round`                     | A [routine task](lifecycle.md#routine-tasks), and the rounds it finished.   |
@@ -243,16 +244,19 @@ sign-in it answers `not_found`, without a session `unauthorized`, and for a repo
 answers `conflict`, and when GitHub refuses or cannot be reached `unavailable` (502), each with a plain-language
 `message` and no card filed. It returns
 `{"imported": [cards], "skipped": n}`, where `skipped` counts the issues a card of the repository already links to,
-so importing again files only the new ones. A repository that is not [approved](#repositories) answers
-`not_approved` before GitHub is asked.
+so importing again files only the new ones. An issue CardOut [created for a card](#creating-issues) files no second card:
+it counts as skipped, and is linked to its card if that still waits for it. A repository that is not
+[approved](#repositories) answers `not_approved` before GitHub is asked.
 
-Every card carries `issue`: `{"number": 12, "url": "https://github.com/owner/repo/issues/12"}` for a card filed from
-an issue, `null` otherwise. MCP's `card_get` and `card_wait` return the same field, and an agent working the card
-references the issue from its commits and pull request (see [repository rules](repo-rules.md#issue-references)).
+Every card carries `issue`: `{"number": 12, "url": "https://github.com/owner/repo/issues/12"}` for a card linked to
+an issue, imported from it or created for it, `null` otherwise. MCP's `card_get` and `card_wait` return the same field,
+and an agent working the card references the issue from its commits and pull request (see
+[repository rules](repo-rules.md#issue-references)).
 
 ### Issue sync
 
-The server writes what happens on a linked card back to its issue, one way, in the background:
+The server writes what happens on a linked card back to its issue, one way, in the background, unless the repository's
+[`github.issue_sync`](repo-rules.md#github-issue-sync) is `off`:
 
 | On the card                     | On the issue                                                 |
 | ------------------------------- | ------------------------------------------------------------ |
@@ -263,7 +267,9 @@ The server writes what happens on a linked card back to its issue, one way, in t
 
 An issue that is already closed is not closed again. Comments on the issue never reach the card. Only comments and
 moves after the card is linked (or after the server is upgraded) are written, each once: the card's activity log is
-the queue, so a restart carries on where it stopped. A card with no linked issue makes no GitHub request.
+the queue, so a restart carries on where it stopped. For an issue [created for the card](#creating-issues), the comments
+and the end from before it existed follow once it does. What happens while the mode is `off` is never sent, also not
+later. A card with no linked issue, and not waiting for one, makes no GitHub request.
 
 The sync writes with the repository's token, its own or the one it borrows from a GitHub sign-in, so that token needs
 write access to issues. A failure (no token, refused, rate limit, GitHub down) never fails the card write: the sync
@@ -275,6 +281,42 @@ The board shows it under **GitHub issue**. A crash between GitHub taking a write
 write that one event again. Before a comment or close reason goes out, a zero-width joiner goes after each `@`, `#`
 and `GH-` that would mention someone or link an issue, and the writer's name is a code span no backtick in it can
 close, so a card's text never notifies anyone under the repository's token or App.
+
+### Creating issues
+
+With `github.issue_sync: all`, each newly filed card gets a GitHub issue (see
+[GitHub issue sync](repo-rules.md#github-issue-sync) for which cards, and who can turn it on). On a public repository
+that publishes the card's subject, summary and acceptance criteria. The issue is created in the background, so filing
+a card never waits for GitHub or fails with it. Until it exists, `issue` is `null` and the card carries
+`issuePending`: `{}` at first, and after a failed attempt `{"sync": {"error": "…", "attempts": n, "nextAt": "…"}}`.
+Once it exists, `issuePending` is gone, `issue` is set and the [issue sync](#issue-sync) takes over. A card that ends
+while it waits still gets its issue, which is then closed.
+
+The title is the card's subject. The body holds the card's key and type, its summary and its acceptance criteria, and
+ends in a hidden mark, `<!-- cardout:<key>:<random> -->`. A body over 60,000 bytes is cut before the mark and says that
+the full text is on the card. Mentions and issue references are broken as in a comment. A later edit of the card does
+not change the issue.
+
+- **Pacing.** A repository's issues are created one at a time, at least a second apart. All repositories that use the same
+  token or GitHub App installation share a budget of 30 new issues a minute and 300 an hour, so the issues of a large
+  batch appear over time, over hours for a very large one.
+- **Rate limit.** When that budget is spent, or GitHub answers with its own rate limit, all waiting cards of the repository
+  wait until it ends. That counts as no failed attempt, and `issuePending` does not show it.
+- **Failures.** The server tries again after a minute, doubling the wait up to an hour. When GitHub finds no repository
+  or its issues are turned off, the next try is an hour later; when it refuses the issue itself, a day later. A failure
+  that concerns the whole repository, such as a refused token, also puts off its other waiting cards until the next
+  try, at most an hour. The cards that were tried carry the reason in `sync`; the others only show as waiting.
+- **Lost answers.** When GitHub may have created an issue but its answer never came, the server waits at least a
+  minute, then looks for the mark among the issues opened since, and creates another only when it finds none. A small
+  chance of a duplicate remains: GitHub's list may still lack the first issue by then. When about 600 issues and pull
+  requests or more were opened since, the server cannot tell, creates none and says so in `sync`; importing the
+  repository's issues links the issue if it is there and open. This, or a look that times out, puts off no other card.
+
+The mark also tells the [import](#github-issues) which card an issue was created for. For a card still waiting, it
+counts only on an issue opened after the server began to create the card's issue, give or take five minutes; on an
+older one it is ignored, and the import files that issue as a card of its own. For a card that has its issue, the
+import skips every other issue with the card's mark, such as one you opened by copying the body: remove that last line
+to import it as a card.
 
 ## Repositories
 
@@ -623,7 +665,7 @@ from the board, the API, MCP (`card_pick` included) and OAuth's token grant alik
 still go through:
 
 - the merge check, which still marks cards `merged`, whatever starts it (its schedule, a webhook or a refresh), and
-  the issue sync that mirrors it;
+  the issue sync that mirrors it and creates the issues cards still wait for;
 - an owner or admin removing a repository (`DELETE /repos/:hash`) or a member (`DELETE /members/:id`), and revoking an
   agent token (`DELETE /tokens/:id`); deleting the workspace;
 - a CardOut admin changing a plan (`PUT /admin/plans/:name`, `PUT /admin/w/:slug/plan`).

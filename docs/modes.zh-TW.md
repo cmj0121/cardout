@@ -544,7 +544,8 @@ port 取自 `--listen`（伺服器監聽 `[::1]` 時為 `http://[::1]:<port>/…
 
 `repo` 的權限比讀取更大，但在 OAuth App 上沒有更窄、又能讀取私有儲存庫的 scope：GitHub 沒有針對私有儲存庫的唯讀 scope，
 `public_repo` 只涵蓋公開儲存庫（而且同樣可寫入）。伺服器需要它讀取你匯入的私有儲存庫的內容、分支與 commit，
-**From GitHub** 需要它列出這些儲存庫；伺服器只用它寫入 [issue 同步](api.zh-TW.md#同步到-issue)的留言與關閉。
+**From GitHub** 需要它列出這些儲存庫；伺服器只用它寫入 [issue 同步](api.zh-TW.md#同步到-issue)的內容：留言、關閉，以及
+在設定了 [`github.issue_sync: all`](repo-rules.zh-TW.md#github-issue-同步) 的儲存庫建立新的 issue。
 
 `CARDOUT_GITHUB_SCOPE=public_repo` 以 `public_repo` 取代 `repo`。登入便無法讀取私有儲存庫，所以請為每個私有儲存庫設定
 自己的 token，或連結 GitHub App installation。它只影響新的登入：先前儲存的 token 會保有 `repo`，直到該使用者再次登入。
@@ -793,8 +794,9 @@ review 該 pull request 後在 GitHub 上 merge（使用 bypass），merge check
 #### 背景工作公平分配
 
 merge check 與 issue sync 會並行處理各 workspace 的 repo，每個 workspace 同時最多 `CARDOUT_WORKER_SHARE`（預設
-`2`，至少 `1`）個 merge check，issue sync 亦同；repo 很多或很慢的 workspace 只佔用自己的名額，其他 workspace 的
-merge check 仍會按時執行。正在執行的 check 不會重複啟動；執行期間收到該 repo 的 webhook 時，結束後會再執行一次。
+`2`，至少 `1`）個 merge check，issue sync 與[建立 issue](api.zh-TW.md#建立-issue) 也各有同樣的名額；
+repo 很多或很慢的 workspace 只佔用自己的名額，其他 workspace 的 merge check 仍會按時執行。
+正在執行的 check 不會重複啟動；執行期間收到該 repo 的 webhook 時，結束後會再執行一次。
 GitHub 對某個 installation token 回 rate limit 時，只有該 installation 的 repo 暫停到 `Retry-After` 或
 `X-RateLimit-Reset` 指定的時間，期間不呼叫 GitHub；其他 installation 與 token 照常進行。
 
@@ -909,10 +911,10 @@ bin/cardout migrate down-to 3
 降到 3 會刪除 GitHub 帳號、session，以及匯入的儲存庫與帳號之間的連結，因此由 GitHub 匯入的儲存庫會失去 token。
 請在 **Repo setup** 為每個私有儲存庫重新加上 token。
 
-目前的資料表版本為 42。版本 8 起各自加入欄位、資料表或 policy，或改寫已儲存的值；降到它之前，會連同其值刪除它加入的
-內容。要退回版本 N 之前的版本，請降到 N − 1。下表列出到 25 為止的版本（另見 [Workspace](#workspace)），以及 40 到 42；
+目前的資料表版本為 44。版本 8 起各自加入欄位、資料表或 policy，或改寫已儲存的值；降到它之前，會連同其值刪除它加入的
+內容。要退回版本 N 之前的版本，請降到 N − 1。下表列出到 25 為止的版本（另見 [Workspace](#workspace)），以及 40 到 44；
 降到 40 之前會一併刪除停用紀錄：`down-to 39` 之後，已停用的使用者可以再次登入；`down-to 40` 則會刪除每個儲存庫的審核狀態，
-請先依照[審核新的儲存庫](#審核新的儲存庫)中的順序處理；版本 42 的順序見下方。使用的 PostgreSQL 不是內附的那一個時，每次升級前請先備份
+請先依照[審核新的儲存庫](#審核新的儲存庫)中的順序處理；版本 42 到 44 的順序見下方。使用的 PostgreSQL 不是內附的那一個時，每次升級前請先備份
 資料庫（`pg_dump`，見[備份與還原](#備份與還原)），因為 `make up` 不會 dump 它。
 
 | 版本 | 加入的內容                                             |
@@ -938,6 +940,8 @@ bin/cardout migrate down-to 3
 | 40   | 所有登入過的人、他們是否停用，以及管理員的 user id。   |
 | 41   | CardOut 管理員是否核准了每個儲存庫；既有的都是已核准。 |
 | 42   | Card 自己在各步驟的 agent、model 與 skill。            |
+| 43   | 儲存庫的 GitHub issue 同步模式；既有的為 `linked`。    |
+| 44   | 哪些 card 正在等待建立 GitHub issue。                  |
 
 ```sh
 bin/cardout migrate down-to 7
@@ -945,14 +949,27 @@ bin/cardout migrate down-to 7
 
 **升級到版本 42，以及退回。** 版本 42 加入了[步驟](repo-rules.zh-TW.md#步驟)。舊版本不認得 `agents.steps`，會拒絕含有它的
 檔案，所以請先升級每一台會讀這個檔案的伺服器，再到儲存庫的 `.cardout.yaml` 或 home 檔案設定步驟。要退回版本 42 之前的
-版本時：
+版本時，也要依照下方版本 43 的順序：
 
 1. 這個版本仍在運作時，把 `agents.steps` 從每個儲存庫的 `.cardout.yaml` 與每個 home 檔案中移除。只要其中一處還留著，
    舊版本的每次 `repo_sync` 都會失敗。
 2. 對每個儲存庫執行一次 `repo_sync`，讓伺服器存下不含它的規則與 home 全域預設。
 3. 停止伺服器，用這個版本的執行檔執行 `cardout migrate down-to 41`。這會刪除 card 自己的步驟設定。
-4. 啟動舊版本。這個版本匯出的 board 檔案，只要其中的 card 或儲存庫規則帶有步驟設定，舊版本就會拒絕匯入；請改用
+4. 啟動舊版本。這個版本匯出的 board 檔案，只要其中有 card 帶有步驟設定，或有儲存庫帶有規則，舊版本就會拒絕匯入；請改用
    舊版本重新匯出。
+
+**升級到版本 43 或 44，以及退回。** 這兩個版本加入了 [GitHub issue 同步模式](repo-rules.zh-TW.md#github-issue-同步)。舊版本
+不認得 `github.issue_sync`，會拒絕含有它的檔案，所以請先升級每一台會讀這個檔案的伺服器，再設定這個鍵。要退回版本 43 之前的
+版本時：
+
+1. 這個版本仍在運作時，把 `github` 從每個儲存庫的 `.cardout.yaml` 與每個 home 檔案中移除。只要其中一處還留著，舊版本的每次
+   `repo_sync` 都會失敗。
+2. 對每個儲存庫執行一次 `repo_sync`，讓伺服器存下不含它的規則與 home 全域預設。這會讓每個儲存庫回到 `linked`，也就是舊版本
+   唯一的模式：等待 issue 的 card 不會有 issue，儲存庫為 `off` 期間發生的事也不會送出。
+3. 停止伺服器，用這個版本的執行檔執行 `cardout migrate down-to 42`；要退回更舊的版本時，請一併依照它的順序，再降到更低的
+   版本。對步驟 2 沒有處理到的儲存庫，它的效果相同：等待中的 card 不會有 issue，`off` 期間發生的事也會略過。已經建立的
+   issue 仍與 card 保持連結。
+4. 啟動舊版本。這個版本匯出的 board 檔案，只要其中有儲存庫帶有規則，舊版本就會拒絕匯入；請改用舊版本重新匯出。
 
 ### 非 superuser 的 role
 
@@ -1446,7 +1463,9 @@ repository review is on but CARDOUT_ADMINS is empty: no one could approve a repo
 通知頻道時，只有管理面板會顯示有哪些儲存庫在等待。
 
 **搬移伺服器之前。** `cardout import` 會讓每張 card 的 issue 同步從它最後一個事件之後開始，所以還在等待核准的留言與
-關閉，永遠不會從新伺服器送到 GitHub。請在匯出之前核准那些儲存庫，或先完成它們的 card。
+關閉，永遠不會從新伺服器送到 GitHub。請在匯出之前核准那些儲存庫，或先完成它們的 card。檔案也不會記錄哪些 card 正在等待
+GitHub issue（[`github.issue_sync: all`](repo-rules.zh-TW.md#github-issue-同步)），所以請先等它們建立完成：到了新伺服器，
+它們就不會有 issue。
 
 **退回版本 41 之前的版本。** `down-to 40` 會刪除所有狀態，而 `migrate down-to` 不會為此提出警告。之後舊版本會像對待
 其他儲存庫一樣對待原本在等待或已被拒絕的儲存庫：讀取它、把它的 card 排入佇列並讓人認領、送出先前被擋下的 issue 同步，
@@ -1526,7 +1545,8 @@ hash 若已由同一台伺服器上的另一個 workspace 持有，不論是否 
   workspace 仍可匯出，方便搬走。
 - **不帶入。** 匯入不會帶入 card 的 pick（檔案沒有可釋放它的 pick token），也不會帶入它的 GitHub issue 連結，因此
   [issue 同步](api.zh-TW.md#同步到-issue)絕不會對檔案指定的 issue 留言或關閉它：card 保留原本的狀態，但沒有持有者、
-  也沒有連結。讓 repository 公開的規則會照樣以公開匯入，並在稽核紀錄寫一筆以匯入者為 actor 的 `repo.visibility`
+  也沒有連結，也不會為它建立新的 issue。要求為每張新 card 建立 issue 的規則（`github.issue_sync: all`）會以 `linked` 匯入，
+  直到伺服器讀取 repository 預設分支上的 `.cardout.yaml`。讓 repository 公開的規則會照樣以公開匯入，並在稽核紀錄寫一筆以匯入者為 actor 的 `repo.visibility`
   （`source` 為 `import`）。
 - **預覽。** 選擇檔案後會先 dry run（`dry_run=true`），不寫入任何東西：列出會新增與取代的 repository 及其 card 數、
   匯入後 workspace 的總數，或所有拒絕的原因。只要有任何拒絕原因，**Import** 就無法按下。
@@ -1627,6 +1647,8 @@ Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助；映像檔每
 | Installation token       | 每個 installation 的下一次讀取會向 GitHub 取得新的 token 與它涵蓋的儲存庫。          |
 | GitHub 回應快取與暫停    | 每項資源的第一次讀取是完整請求而非條件式請求；因 GitHub rate limit 而暫停的 token 或 |
 |                          | installation 會立即再次詢問 GitHub。                                                 |
+| 建立 issue 的額度        | 每個 token 或 installation 的[新 issue](api.zh-TW.md#建立-issue) 計數從零開始。      |
+|                          | 已延後的 card 仍會等到原定時間。                                                     |
 | Rate limit 的 bucket     | 每個 bucket 從全滿開始。                                                             |
 | `card_wait` 名額         | 等待中的呼叫結束，計數從零開始；agent 再呼叫一次即可。                               |
 | 背景工作                 | 排隊中與執行中的工作直接捨棄。Merge check 與 issue sync 在下一個 tick 重新開始。     |
@@ -1660,6 +1682,12 @@ loopback 用戶端，且僅限 loopback 是擁有者時（見[公開模式](#公
 |                                          | `not_found`、`server`、`network`、`other`。                          |
 | `cardout_github_rate_limit_pauses_total` | 因 GitHub rate limit 而開始的暫停次數。                              |
 | `cardout_admin_alert_failures_total`     | 放棄送出的[通知](#通知)，依 `channel`：`slack`、`telegram`。         |
+| `cardout_issue_creates_total`            | [建立 issue](api.zh-TW.md#建立-issue) 的結果，依 `result`：          |
+|                                          | `created`、`found`（先前那次已成功）、                               |
+|                                          | `failed`（每張記錄失敗的 card 計一次）、                             |
+|                                          | `held`（儲存庫每次因 rate limit 或額度用完而延後計一次）。           |
+| `cardout_issues_waiting`                 | `github.issue_sync` 為 `all` 的儲存庫中等待 issue 的 card 數；       |
+|                                          | 至少每分鐘讀取一次。                                                 |
 
 被 loopback 或 `Host` 檢查拒絕的請求不會計入，`/metrics` 本身也不計入。
 

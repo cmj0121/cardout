@@ -252,9 +252,11 @@ repository first.
   repo's open issues as `initial` cards, read with the repo's token, and says how many it imported and how many it
   skipped because a card already links to them; signed out, it offers **Sign in to import** instead. When the repo
   has no token or GitHub refuses, it says why and files nothing (see [Card API](api.md#github-issues)). A card
-  filed from an issue shows **GitHub issue**, `#12` linking to it, in its detail; its comments and its end
+  linked to an issue shows **GitHub issue**, `#12` linking to it, in its detail; its comments and its end
   (`merged` or `closed`) are written back to the issue, and while that sync fails the field says why and when it
-  tries again (see [Card API](api.md#issue-sync)).
+  tries again (see [Card API](api.md#issue-sync)). In a repo whose `github.issue_sync` is `all`, a new card's field
+  says **Waiting to be created** until its issue exists, or why it is not created yet and when the next try is (see
+  [Card API](api.md#creating-issues)). **Rules** shows the mode under **GitHub issue sync**.
 
 ## Dependencies view
 

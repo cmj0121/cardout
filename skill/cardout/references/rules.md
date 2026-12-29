@@ -99,6 +99,7 @@ Use `rules` for the rest of the run:
 | `language`             | Empty: unset; a tag such as `zh-TW`: the language of card text.  |
 | `skills`               | Empty: none; else skills every sub-agent invokes, in order.      |
 | `steps`                | Who works each step, on which model, with which skills.          |
+| `issueSync`            | `off`, `linked` (default) or `all`; only the server acts on it.  |
 
 `language` follows the protocol's [Card text](protocol.md#card-text) and `skills` its
 [Repository and rules](protocol.md#repository-and-rules), step 4. Never resolve `steps` yourself: go by each card's
@@ -143,10 +144,18 @@ agents:
     verify:
       agent: codex
       skills: [wisdom:review, wisdom:test] # the card cannot leave the step until the agent reports them
+github:
+  issue_sync: linked # default linked, comments and ends go to a card's issue; off: nothing; all: new cards get one too
 ```
 
 Write `steps` in this block form: inside `{ }` an unquoted skill name with a colon is refused. Add them only when the
 user asks: a step for an agent nobody runs leaves its cards waiting.
+
+Set `github.issue_sync: all` only when the user asks, and tell them first that on a public repository it publishes each
+new card's subject, summary and acceptance criteria. Only the file on the default branch turns it on: in
+`defaults_yaml` it always counts as `linked`, and in `rules_yaml` too unless `all` is already in force and the server
+cannot read the repository. A card waiting for its issue has `issuePending` and no `issue`: commit without `Refs:`, and
+never create the issue yourself.
 
 For a new file write `version` and `repo.name`, plus any rule the user asked for; leave the rest to the
 defaults. Add the repository's own test command under `verify` when there is an obvious one.
