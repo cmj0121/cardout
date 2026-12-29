@@ -46,8 +46,8 @@ type SyncEvent struct {
 
 // IssueCreate is a card waiting for its GitHub issue.
 type IssueCreate struct {
-	Card      Card
-	Workspace int64 // the id of the workspace owning the card's repository
+	Key, Repo string
+	Workspace int64 // the id of the workspace owning Repo
 	Nonce     string
 	TriedAt   *time.Time // set when an earlier create may have succeeded
 	Attempts  int        // failed attempts in a row so far

@@ -241,12 +241,12 @@ var writes = []write{
 		return err
 	}},
 	{name: "ImportIssues, which links the card waiting for one", prep: waits, run: func(e *seeded, by core.Actor) error {
-		due, err := e.st.IssueCreateDue(e.ctx, 1, 1)
+		due, err := e.st.IssueCreateDue(e.ctx, "", 1, 1)
 		if err != nil {
 			return err
 		}
 		_, err = e.st.ImportIssues(e.ctx, apptest.RepoA, []core.NewIssue{{Issue: issue4, Type: "task", Subject: "four",
-			MarkerKey: due[0].Card.Key, MarkerNonce: due[0].Nonce, CreatedAt: time.Now()}}, by)
+			MarkerKey: due[0].Key, MarkerNonce: due[0].Nonce, CreatedAt: time.Now()}}, by)
 		return err
 	}},
 	{name: "IssueCreated", want: unflagged, prep: waits, run: func(e *seeded, by core.Actor) error {

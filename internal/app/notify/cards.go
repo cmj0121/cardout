@@ -264,8 +264,8 @@ func (n *notifying) IssueSyncFailed(ctx context.Context, key, msg string, next t
 	return nil
 }
 
-func (n *notifying) IssueCreateDue(ctx context.Context, perRepo, limit int) ([]core.IssueCreate, error) {
-	return n.st.IssueCreateDue(ctx, perRepo, limit)
+func (n *notifying) IssueCreateDue(ctx context.Context, repo string, perRepo, limit int) ([]core.IssueCreate, error) {
+	return n.st.IssueCreateDue(ctx, repo, perRepo, limit)
 }
 
 func (n *notifying) IssueCreating(ctx context.Context, key string) (bool, error) {

@@ -395,7 +395,7 @@ func TestMigrationQueued(t *testing.T) {
 		t.Fatalf("foreign_keys = %d, %v", on, err)
 	}
 	idx := dumpRows(t, s.db, "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'cards' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-	if !slices.Equal(idx, []string{"[cards_parent]", "[cards_repo_issue]", "[cards_repo_rank]"}) {
+	if !slices.Equal(idx, []string{"[cards_issue_waiting]", "[cards_parent]", "[cards_repo_issue]", "[cards_repo_rank]"}) {
 		t.Fatalf("cards indexes = %v", idx)
 	}
 	if _, err := s.db.Exec("INSERT INTO cards (key, repo, id, type, status, subject, parent, rank, created_at, updated_at) VALUES ('" + ka(9) + "', '" + repoA + "', 9, 'task', 'initial', 'x', 'CO-00000000-1', 3, 'a', 'b')"); err == nil {

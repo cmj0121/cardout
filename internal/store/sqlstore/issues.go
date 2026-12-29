@@ -289,51 +289,49 @@ func (s *SQL) filesIssues(ctx context.Context, tx *sql.Tx, repo string) (bool, e
 	return mode == core.IssueSyncAll, err
 }
 
-func (s *SQL) IssueCreateDue(ctx context.Context, perRepo, limit int) ([]core.IssueCreate, error) {
+// issueWaiting selects the cards c waiting for an issue in repositories in mode all, whose rules are
+// rr. It names the condition of the index cards_issue_waiting, so that no other card is read.
+const issueWaiting = "rr.issue_sync = 'all' AND c.issue_nonce IS NOT NULL AND c.issue_number IS NULL"
+
+// issueCreateDue is the statement of IssueCreateDue, scope a condition on c.repo starting with AND.
+func issueCreateDue(scope string) string {
+	return `
+		SELECT key, repo, workspace_id, issue_nonce, issue_tried_at, issue_sync_attempts FROM (
+			SELECT c.key, c.repo, r.workspace_id, c.issue_nonce, c.issue_tried_at, c.issue_sync_attempts,
+				ROW_NUMBER() OVER (PARTITION BY c.repo ORDER BY c.id) AS place
+			FROM cards c JOIN repos r ON r.hash = c.repo JOIN repo_rules rr ON rr.repo = c.repo
+			WHERE ` + issueWaiting + ` AND r.review = 'approved'
+				AND (c.issue_sync_at IS NULL OR c.issue_sync_at <= ?)` + scope + `
+		) AS due WHERE place <= ? ORDER BY place, repo LIMIT ?`
+}
+
+func (s *SQL) IssueCreateDue(ctx context.Context, repo string, perRepo, limit int) ([]core.IssueCreate, error) {
 	out := []core.IssueCreate{}
+	scope, args := hashScope(ctx, "c.repo"), []any{s.stamp()}
+	if repo != "" {
+		scope += " AND c.repo = ?"
+		args = append(args, repo)
+	}
+	args = append(args, perRepo, limit)
 	err := s.read(ctx, func(q querier) error {
 		out = out[:0]
-		rows, err := q.QueryContext(ctx, s.q(`
-			SELECT key, workspace_id, issue_nonce, issue_tried_at, issue_sync_attempts FROM (
-				SELECT c.key, c.repo, c.id, r.workspace_id, c.issue_nonce, c.issue_tried_at, c.issue_sync_attempts,
-					ROW_NUMBER() OVER (PARTITION BY c.repo ORDER BY c.id) AS place
-				FROM cards c JOIN repos r ON r.hash = c.repo JOIN repo_rules rr ON rr.repo = c.repo
-				WHERE rr.issue_sync = 'all' AND r.review = 'approved' AND c.issue_nonce IS NOT NULL AND c.issue_number IS NULL
-					AND (c.issue_sync_at IS NULL OR c.issue_sync_at <= ?)`+hashScope(ctx, "c.repo")+`
-			) AS due WHERE place <= ? ORDER BY repo, id LIMIT ?`), s.stamp(), perRepo, limit)
+		rows, err := q.QueryContext(ctx, s.q(issueCreateDue(scope)), args...)
 		if err != nil {
 			return err
 		}
 		defer closeQuietly(rows)
-		at := map[string]int{}
-		var keys []any
 		for rows.Next() {
 			var c core.IssueCreate
 			var tried sql.NullString
-			if err := rows.Scan(&c.Card.Key, &c.Workspace, &c.Nonce, &tried, &c.Attempts); err != nil {
+			if err := rows.Scan(&c.Key, &c.Repo, &c.Workspace, &c.Nonce, &tried, &c.Attempts); err != nil {
 				return err
 			}
-			if c.TriedAt, err = triedAt(c.Card.Key, tried); err != nil {
+			if c.TriedAt, err = triedAt(c.Key, tried); err != nil {
 				return err
 			}
-			at[c.Card.Key] = len(out)
-			keys = append(keys, c.Card.Key)
 			out = append(out, c)
 		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if err := rows.Close(); err != nil || len(keys) == 0 {
-			return err
-		}
-		cards, err := s.loadCards(ctx, q, "key IN (?"+strings.Repeat(", ?", len(keys)-1)+")", keys...)
-		if err != nil {
-			return err
-		}
-		for _, c := range cards {
-			out[at[c.Key]].Card = c
-		}
-		return nil
+		return rows.Err()
 	})
 	return out, err
 }

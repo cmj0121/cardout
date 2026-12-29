@@ -55,8 +55,11 @@ type Syncer struct {
 	now    func() time.Time
 	tick   time.Duration
 
+	creates chan struct{} // asks for another creation pass; one signal waiting stands for all
+
 	mu         sync.Mutex
-	lastCreate map[string]time.Time // repository hash -> when its last create ended
+	lastCreate map[string]time.Time       // repository hash -> when its last create ended
+	spent      map[credential][]time.Time // when each credential's creates of the last hour began
 }
 
 // New returns a sync over st (which should publish its changes) writing through gh with the
@@ -64,7 +67,8 @@ type Syncer struct {
 // below 1) for the creates and as many for the rest, woken by every signal on wake: a card changed.
 func New(st Store, gh gitsrc.GitHubAPI, creds *repocreds.Picker, share int, wake <-chan struct{}, logger zerolog.Logger) *Syncer {
 	return &Syncer{st: st, gh: gh, creds: creds, pool: fairpool.New(share), makers: fairpool.New(share),
-		wake: wake, logger: logger, now: time.Now, tick: tick, lastCreate: map[string]time.Time{}}
+		wake: wake, logger: logger, now: time.Now, tick: tick, creates: make(chan struct{}, 1),
+		lastCreate: map[string]time.Time{}, spent: map[credential][]time.Time{}}
 }
 
 // Run creates the due issues and syncs the due cards, each in a loop of its own so that neither
@@ -75,10 +79,13 @@ func (s *Syncer) Run(ctx context.Context) {
 	defer t.Stop()
 	// one signal waiting for a busy loop stands for all that come meanwhile: its next turn reads
 	// every due card
-	creates, syncs := make(chan struct{}, 1), make(chan struct{}, 1)
+	syncs := make(chan struct{}, 1)
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	wg.Go(func() { s.loop(ctx, "issue create", creates, s.createAll) })
+	wg.Go(func() {
+		defer s.makers.Wait() // no pass waits for the creates it starts
+		s.loop(ctx, "issue create", s.creates, s.createAll)
+	})
 	wg.Go(func() { s.loop(ctx, "issue sync", syncs, s.syncAll) })
 	for {
 		select {
@@ -87,12 +94,16 @@ func (s *Syncer) Run(ctx context.Context) {
 		case <-t.C:
 		case <-s.wake:
 		}
-		for _, c := range []chan struct{}{creates, syncs} {
-			select {
-			case c <- struct{}{}:
-			default:
-			}
-		}
+		signal(s.creates)
+		signal(syncs)
+	}
+}
+
+// signal asks for another turn of the loop reading c, unless one is asked for already.
+func signal(c chan<- struct{}) {
+	select {
+	case c <- struct{}{}:
+	default:
 	}
 }
 
@@ -129,7 +140,7 @@ func (s *Syncer) syncAll(ctx context.Context) {
 		}
 		for _, hash := range repos {
 			cards := byRepo[hash]
-			s.inRepo(ctx, "issue sync", s.pool, cards[0].Workspace, hash, func(ctx context.Context) { s.syncRepo(ctx, hash, cards) })
+			s.inRepo(ctx, "issue sync", s.pool, cards[0].Workspace, hash, false, func(ctx context.Context) { s.syncRepo(ctx, hash, cards) })
 		}
 		s.pool.Wait()
 		if len(due) < batch {
@@ -138,12 +149,12 @@ func (s *Syncer) syncAll(ctx context.Context) {
 	}
 }
 
-// inRepo runs fn, a job of the loop name, for repository hash of workspace ws through pool. The due cards are listed
-// across workspaces, and fn's ctx is within the repository's own; a read-only workspace still
-// mirrors its merge check's events.
-func (s *Syncer) inRepo(ctx context.Context, name string, pool *fairpool.Pool, ws int64, hash string, fn func(context.Context)) {
+// inRepo runs fn, a job of the loop name, for repository hash of workspace ws through pool, once more
+// with rerun when the repository was still busy. The due cards are listed across workspaces, and fn's
+// ctx is within the repository's own; a read-only workspace still mirrors its merge check's events.
+func (s *Syncer) inRepo(ctx context.Context, name string, pool *fairpool.Pool, ws int64, hash string, rerun bool, fn func(context.Context)) {
 	wctx := store.AllowReadOnly(store.InWorkspace(ctx, ws))
-	pool.Run(ctx, ws, hash, false, func() {
+	pool.Run(ctx, ws, hash, rerun, func() {
 		safego.Do(s.logger, name, func() { fn(wctx) })
 	})
 }
@@ -279,13 +290,16 @@ func (s *Syncer) call(ctx context.Context, fn func(context.Context) error) error
 	return callWithin(context.WithoutCancel(ctx), timeout, fn)
 }
 
+// errTimeout is a request to GitHub that ran out of time.
+var errTimeout = errors.New("GitHub did not answer in time")
+
 // callWithin runs fn, a request to GitHub, until limit or the end of ctx.
 func callWithin(ctx context.Context, limit time.Duration, fn func(context.Context) error) error {
 	c, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	err := fn(c)
 	if err != nil && errors.Is(c.Err(), context.DeadlineExceeded) {
-		return errors.New("GitHub did not answer in time")
+		return errTimeout
 	}
 	return err
 }

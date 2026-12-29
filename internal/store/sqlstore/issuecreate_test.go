@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -17,7 +18,7 @@ import (
 // createDue returns the cards IssueCreateDue lists, at most 100 a repository.
 func createDue(t *testing.T, s *SQL) []core.IssueCreate {
 	t.Helper()
-	due, err := s.IssueCreateDue(context.Background(), 100, 1000)
+	due, err := s.IssueCreateDue(context.Background(), "", 100, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +28,7 @@ func createDue(t *testing.T, s *SQL) []core.IssueCreate {
 func createKeys(due []core.IssueCreate) []string {
 	out := []string{}
 	for _, d := range due {
-		out = append(out, d.Card.Key)
+		out = append(out, d.Key)
 	}
 	return out
 }
@@ -52,7 +53,7 @@ func waitingCard(t *testing.T, s *SQL, subject string) core.Card {
 func markedIssue(n int, d core.IssueCreate, at time.Time) core.NewIssue {
 	in := newIssue(n, "task", "marked")
 	in.CreatedAt = at
-	in.MarkerKey, in.MarkerNonce = d.Card.Key, d.Nonce
+	in.MarkerKey, in.MarkerNonce = d.Key, d.Nonce
 	return in
 }
 
@@ -108,11 +109,11 @@ func TestOnlyCardsFiledUnderAllWait(t *testing.T) {
 	}
 	nonces := map[string]bool{}
 	for _, d := range due {
-		if _, _, ok := core.ParseIssueMarker(core.IssueMarker(d.Card.Key, d.Nonce)); !ok || nonces[d.Nonce] {
-			t.Errorf("%s nonce = %q", d.Card.Key, d.Nonce)
+		if _, _, ok := core.ParseIssueMarker(core.IssueMarker(d.Key, d.Nonce)); !ok || nonces[d.Nonce] {
+			t.Errorf("%s nonce = %q", d.Key, d.Nonce)
 		}
 		nonces[d.Nonce] = true
-		if d.Workspace != core.DefaultWorkspace || d.TriedAt != nil || d.Attempts != 0 || d.Card.Subject == "" || d.Card.Repo != repoA {
+		if d.Workspace != core.DefaultWorkspace || d.TriedAt != nil || d.Attempts != 0 || d.Repo != repoA {
 			t.Errorf("due = %+v", d)
 		}
 	}
@@ -183,17 +184,21 @@ func TestIssueCreateDueBounds(t *testing.T) {
 		perRepo, limit int
 		want           []string
 	}{
-		{2, 10, []string{ka(9), ka(10), kb(2), kb(3)}}, // by id, not as text and not by rank
-		{2, 3, []string{ka(9), ka(10), kb(2)}},
+		{2, 10, []string{ka(9), kb(2), ka(10), kb(3)}}, // by id, not as text and not by rank
+		{2, 3, []string{ka(9), kb(2), ka(10)}},
+		{11, 2, []string{ka(9), kb(2)}}, // the limit shuts no repository out
 		{1, 10, []string{ka(9), kb(2)}},
 	} {
-		due, err := s.IssueCreateDue(ctx, tc.perRepo, tc.limit)
+		due, err := s.IssueCreateDue(ctx, "", tc.perRepo, tc.limit)
 		if got := createKeys(due); err != nil || !slices.Equal(got, tc.want) {
 			t.Errorf("IssueCreateDue(%d, %d) = %v, %v; want %v", tc.perRepo, tc.limit, got, err, tc.want)
 		}
 	}
+	if due, err := s.IssueCreateDue(ctx, repoB, 2, 10); err != nil || !slices.Equal(createKeys(due), []string{kb(2), kb(3)}) {
+		t.Errorf("due of repoB = %v, %v", createKeys(due), err)
+	}
 	setReview(t, s, repoA, core.ReviewPending)
-	if due, err := s.IssueCreateDue(ctx, 1, 10); err != nil || !slices.Equal(createKeys(due), []string{kb(2)}) {
+	if due, err := s.IssueCreateDue(ctx, "", 1, 10); err != nil || !slices.Equal(createKeys(due), []string{kb(2)}) {
 		t.Errorf("due while repoA is not approved = %v, %v", createKeys(due), err)
 	}
 	if ok, err := s.IssueCreating(ctx, ka(9)); err != nil || ok {
@@ -421,7 +426,7 @@ func TestImportLinksMarkedIssues(t *testing.T) {
 	key, still := waitingCard(t, s, "one").Key, waitingCard(t, s, "two").Key
 	mustCreate(t, s, core.NewCard{Repo: repoB, Type: "task", Subject: "other"})
 	due := createDue(t, s)
-	mine, two, theirs := due[0], due[1], due[2]
+	mine, theirs, two := due[0], due[1], due[2] // the first of each repository, then the second
 	if _, err := s.IssueCreating(ctx, key); err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +449,7 @@ func TestImportLinksMarkedIssues(t *testing.T) {
 	if c.IssuePending != nil || c.Issue == nil || *c.Issue != newIssue(5, "", "").Issue {
 		t.Fatalf("marked card: pending %+v, issue %+v", c.IssuePending, c.Issue)
 	}
-	if got := createKeys(createDue(t, s)); !slices.Equal(got, []string{still, theirs.Card.Key}) {
+	if got := createKeys(createDue(t, s)); !slices.Equal(got, []string{still, theirs.Key}) {
 		t.Fatalf("still waiting = %v", got)
 	}
 	// The create that made the issue records it only now.
@@ -500,6 +505,73 @@ func TestImportTrustsNoOlderMarker(t *testing.T) {
 	}
 }
 
+// TestWaitingCardsUseTheirIndex: finding the waiting cards reads cards only through the
+// index of them, so that a board with none reads none.
+func TestWaitingCardsUseTheirIndex(t *testing.T) {
+	s := fixture(t)
+	setMode(t, s, repoA, "all")
+	due := func(scope string) string {
+		return strings.NewReplacer("place <= ?", "place <= 5", "<= ?", "<= '3'", "LIMIT ?", "LIMIT 10").Replace(issueCreateDue(scope))
+	}
+	for name, q := range map[string]string{
+		"due":         due(""),
+		"due of repo": due(" AND c.repo = '" + repoA + "'"),
+	} {
+		explain := "EXPLAIN QUERY PLAN " + q
+		if s.d.name() == "postgres" {
+			explain = "EXPLAIN " + q
+		}
+		tx, err := s.db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if s.d.name() == "postgres" {
+			// a table this small is read faster whole: ask what the planner can do for a large one
+			if _, err := tx.Exec("SET LOCAL enable_seqscan = off"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rows, err := tx.Query(explain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cols, err := rows.Columns()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			cells := make([]any, len(cols))
+			for i := range cells {
+				cells[i] = new(any)
+			}
+			if err := rows.Scan(cells...); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, fmt.Sprint(*cells[len(cells)-1].(*any)))
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(plan, "\n")
+		if !strings.Contains(text, "cards_issue_waiting") || strings.Contains(text, "Seq Scan on cards") {
+			t.Errorf("%s: plan does not use the index:\n%s", name, text)
+		}
+		for _, line := range plan {
+			if (strings.HasPrefix(line, "SCAN c") || strings.HasPrefix(line, "SEARCH c ")) && !strings.Contains(line, "cards_issue_waiting") {
+				t.Errorf("%s: plan reads cards by %q", name, line)
+			}
+		}
+	}
+}
+
 // TestIssueCreatedRacesImport: whichever of a create's record, an import of its issue and a rules
 // change comes first, the issue ends up on one card and none is left waiting.
 func TestIssueCreatedRacesImport(t *testing.T) {
@@ -509,7 +581,7 @@ func TestIssueCreatedRacesImport(t *testing.T) {
 		setMode(t, s, repoA, "all")
 		key := waitingCard(t, s, "one").Key
 		due := createDue(t, s)
-		if len(due) != 1 || due[0].Card.Key != key {
+		if len(due) != 1 || due[0].Key != key {
 			t.Fatalf("round %d: due = %v", n, createKeys(due))
 		}
 		if ok, err := s.IssueCreating(ctx, key); err != nil || !ok {
@@ -554,7 +626,7 @@ func TestIssueCreatedRacesImport(t *testing.T) {
 }
 
 // TestMigrationIssueCreate: version 44 goes down and up with cards waiting: they stop waiting and
-// keep no failure, and the linked ones keep theirs.
+// keep no failure, and every other card keeps its own.
 func TestMigrationIssueCreate(t *testing.T) {
 	ctx := context.Background()
 	cfg := testDB(t)
@@ -574,6 +646,12 @@ func TestMigrationIssueCreate(t *testing.T) {
 	if err := s.IssueSyncFailed(ctx, linked, "kept", time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	setMode(t, s, repoA, "linked")
+	plain := mustCreate(t, s, core.NewCard{Repo: repoA, Type: "task", Subject: "plain"}).Key
+	setMode(t, s, repoA, "all")
+	if err := s.IssueSyncFailed(ctx, plain, "kept", time.Now()); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -587,7 +665,7 @@ func TestMigrationIssueCreate(t *testing.T) {
 		}
 	}
 	got := dumpRows(t, db, "SELECT issue_number, issue_sync_error, issue_sync_attempts FROM cards ORDER BY id")
-	if want := []string{"[<nil> <nil> 0]", "[7 kept 1]"}; !slices.Equal(got, want) {
+	if want := []string{"[<nil> <nil> 0]", "[7 kept 1]", "[<nil> kept 1]"}; !slices.Equal(got, want) {
 		t.Fatalf("cards after the down migration = %v, want %v", got, want)
 	}
 

@@ -157,9 +157,9 @@ type IssueSync interface {
 	IssueSyncFailed(ctx context.Context, key, msg string, next time.Time) error
 
 	// IssueCreateDue returns the cards waiting for a GitHub issue, in approved repositories in mode
-	// all, whose next attempt is due: by repository then card id, at most perRepo a repository and
-	// limit in all.
-	IssueCreateDue(ctx context.Context, perRepo, limit int) ([]core.IssueCreate, error)
+	// all, or of repo alone unless it is "", whose next attempt is due: at most perRepo a repository,
+	// in card id order, and limit in all, every repository's first card before any second one.
+	IssueCreateDue(ctx context.Context, repo string, perRepo, limit int) ([]core.IssueCreate, error)
 	// IssueCreating records that a create of key's issue starts now; ok is false, and nothing is
 	// written, when the card no longer waits for one or its repository is no longer approved or in
 	// mode all.

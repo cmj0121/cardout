@@ -55,8 +55,14 @@ func (e *syncEnv) file(t *testing.T, subject string) string {
 // turn is one turn of Run; it returns the GitHub calls made.
 func (e *syncEnv) turn(t *testing.T) []string {
 	t.Helper()
-	e.sync.createAll(context.Background())
+	e.pass(context.Background())
 	return e.run(t)
+}
+
+// pass is one creation pass, its creates included.
+func (e *syncEnv) pass(ctx context.Context) {
+	e.sync.createAll(ctx)
+	e.sync.makers.Wait()
 }
 
 // later makes every waiting card due, its last create started long enough ago to look for its issue.
@@ -70,7 +76,7 @@ func (e *syncEnv) later(t *testing.T) {
 // due returns the cards IssueCreateDue lists.
 func (e *syncEnv) due(t *testing.T) []core.IssueCreate {
 	t.Helper()
-	due, err := e.st.IssueCreateDue(context.Background(), createPerRepo, createLimit)
+	due, err := e.st.IssueCreateDue(context.Background(), "", createPerRepo, createLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +159,7 @@ func TestCreatesNothingUnlessAll(t *testing.T) {
 			}
 			e.setMode(t, core.IssueSyncAll)
 			e.file(t, "waiting")
-			due, err := e.st.IssueCreateDue(context.Background(), createPerRepo, createLimit)
+			due, err := e.st.IssueCreateDue(context.Background(), "", createPerRepo, createLimit)
 			if err != nil || len(due) != 1 {
 				t.Fatalf("due = %+v, %v", due, err)
 			}
@@ -251,7 +257,7 @@ func TestDrainRecordsTheCreatedIssue(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	e.sync.gh = drainAPI{e.api, cancel}
-	e.sync.createAll(ctx)
+	e.pass(ctx)
 	wantCalls(t, e.api.Take(), "create one")
 	e.wantLinked(t, first, 101)
 	e.wantWaiting(t, second)
@@ -270,11 +276,11 @@ func (b createStore) err(call string) error {
 	return nil
 }
 
-func (b createStore) IssueCreateDue(ctx context.Context, perRepo, limit int) ([]core.IssueCreate, error) {
+func (b createStore) IssueCreateDue(ctx context.Context, repo string, perRepo, limit int) ([]core.IssueCreate, error) {
 	if err := b.err("due"); err != nil {
 		return nil, err
 	}
-	return b.Store.IssueCreateDue(ctx, perRepo, limit)
+	return b.Store.IssueCreateDue(ctx, repo, perRepo, limit)
 }
 
 func (b createStore) GetCard(ctx context.Context, key string) (core.Card, error) {
@@ -396,7 +402,7 @@ func TestCreateFailures(t *testing.T) {
 		maybe       bool
 	}{
 		{gitsrc.ReasonNetwork, "GitHub is unavailable", time.Minute, true},
-		{gitsrc.ReasonNotFound, "its issues are turned off", 24 * time.Hour, false},
+		{gitsrc.ReasonNotFound, "its issues are turned off", time.Hour, false},
 		{gitsrc.ReasonUnsupported, "GitHub refused to create the issue; it is tried again once a day", 24 * time.Hour, false},
 		{gitsrc.ReasonAuth, "GitHub refused the repository's token", time.Minute, false},
 	} {
@@ -410,7 +416,7 @@ func TestCreateFailures(t *testing.T) {
 			if s := e.wantFailed(t, key, tc.msg, 1); s.NextAt != now.Add(tc.wait).UTC().Format(core.TimeLayout) {
 				t.Fatalf("next at %s, want %v after %v", s.NextAt, tc.wait, now)
 			}
-			due, err := e.st.IssueCreateDue(context.Background(), 1, 1)
+			due, err := e.st.IssueCreateDue(context.Background(), "", 1, 1)
 			if err != nil || len(due) != 1 || (due[0].TriedAt != nil) != tc.maybe {
 				t.Fatalf("due = %+v, %v; want maybe created %v", due, err, tc.maybe)
 			}
@@ -529,7 +535,7 @@ func TestAPanicNamesItsLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.sync.gh = panicAPI{e.api}
-	for name, turn := range map[string]func(context.Context){"issue create": e.sync.createAll, "issue sync": e.sync.syncAll} {
+	for name, turn := range map[string]func(context.Context){"issue create": e.pass, "issue sync": e.sync.syncAll} {
 		logs := &apptest.LogBuf{}
 		e.sync.logger = zerolog.New(logs)
 		turn(ctx)
@@ -559,7 +565,7 @@ func TestWaitsForALaggingList(t *testing.T) {
 				}
 			} else {
 				e.sync.st = createStore{Store: st, fails: fails}
-				e.sync.createAll(ctx)
+				e.pass(ctx)
 				e.sync.st = st
 			}
 			wantCalls(t, e.api.Take(), "create crash")
@@ -602,7 +608,7 @@ func TestDrainCutsALookShort(t *testing.T) {
 		}
 		return nil, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
 	}}
-	e.sync.createAll(ctx)
+	e.pass(ctx)
 	wantCalls(t, e.api.Take())
 	e.wantFailed(t, key, "GitHub is unavailable", 1)
 	if due := e.due(t); len(due) != 1 || due[0].TriedAt == nil {
@@ -643,7 +649,7 @@ func TestCreateOfAClosedRepo(t *testing.T) {
 	e := newCreateEnv(t, core.IssueSyncAll)
 	key := e.file(t, "crash")
 	hash := e.repo(t)
-	due, err := e.st.IssueCreateDue(context.Background(), 1, 1)
+	due, err := e.st.IssueCreateDue(context.Background(), "", 1, 1)
 	if err != nil || len(due) != 1 {
 		t.Fatalf("due = %+v, %v", due, err)
 	}
@@ -684,10 +690,10 @@ func TestPacesCreates(t *testing.T) {
 	key := e.file(t, "four")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	e.sync.createAll(ctx)
+	e.pass(ctx)
 	wantCalls(t, e.api.Take())
 	e.wantWaiting(t, key)
-	if due, err := e.st.IssueCreateDue(context.Background(), 1, 1); err != nil || len(due) != 1 || due[0].TriedAt != nil {
+	if due, err := e.st.IssueCreateDue(context.Background(), "", 1, 1); err != nil || len(due) != 1 || due[0].TriedAt != nil {
 		t.Fatalf("due = %+v, %v; want no create started", due, err)
 	}
 }

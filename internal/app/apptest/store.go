@@ -408,7 +408,7 @@ func (f FakeStore) IssueSyncFailed(context.Context, string, string, time.Time) e
 	return f.Err
 }
 
-func (f FakeStore) IssueCreateDue(context.Context, int, int) ([]core.IssueCreate, error) {
+func (f FakeStore) IssueCreateDue(context.Context, string, int, int) ([]core.IssueCreate, error) {
 	return nil, f.Err
 }
 

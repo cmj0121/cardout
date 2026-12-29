@@ -4,6 +4,7 @@ package issuesync
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"time"
@@ -15,44 +16,72 @@ import (
 // createGap is the least time between two creates in one repository.
 var createGap = time.Second
 
+// createBudget is how many creates one credential starts at most within each window, all its
+// repositories together, the longest window last. GitHub documents about 80 a minute and 500 an hour,
+// of every write that makes content: the comments need their share.
+var createBudget = []struct {
+	n      int
+	window time.Duration
+}{{30, time.Minute}, {300, time.Hour}}
+
 const (
 	// createPerRepo and createLimit bound one creation pass, a repository and in all.
-	createPerRepo = 20
+	createPerRepo = 5
 	createLimit   = 1000
 	// listLag is how long after a create was started GitHub's list may still lack its issue.
 	listLag = time.Minute
-	// refusedWait is the wait after an answer only a change at GitHub or on the card can turn.
+	// refusedWait is the wait after an answer only a change on the card can turn.
 	refusedWait = 24 * time.Hour
+	// longestHold bounds how long a failure that stopped a repository puts off its cards, and so how
+	// long after its cause is gone the repository goes on.
+	longestHold = time.Hour
 )
 
-// createAll creates the issues of the due cards once, at most createPerRepo a repository: each
-// repository's cards in order, the repositories through the pool. What is left waits for the next
-// turn, which the changes this one publishes bring on at once.
+// createAll starts one creation pass: each repository with a due card, through the pool, creates the
+// issues of at most createPerRepo of them. It does not wait for them, so a slow workspace holds up no
+// other. A repository still queued reads its due cards only once it runs, and one still running asks
+// for another pass when it is done. What is left waits for the next turn, which the changes this one
+// publishes bring on at once.
 func (s *Syncer) createAll(ctx context.Context) {
-	due, err := s.st.IssueCreateDue(ctx, createPerRepo, createLimit)
+	s.pruneBudget()
+	due, err := s.st.IssueCreateDue(ctx, "", 1, createLimit)
 	if err != nil {
-		if ctx.Err() == nil {
-			s.logger.Error().Err(err).Msg("issue create: list due cards")
-		}
+		s.notListed(ctx, err)
 		return
 	}
-	for len(due) > 0 {
-		hash := due[0].Card.Repo
-		n := slices.IndexFunc(due, func(d core.IssueCreate) bool { return d.Card.Repo != hash })
-		if n < 0 {
-			n = len(due)
-		}
-		cards := due[:n]
-		due = due[n:]
-		s.inRepo(ctx, "issue create", s.makers, cards[0].Workspace, hash, func(ctx context.Context) { s.createRepo(ctx, hash, cards) })
+	for _, d := range due {
+		ran := false
+		s.inRepo(ctx, "issue create", s.makers, d.Workspace, d.Repo, true, func(ctx context.Context) {
+			if ran {
+				signal(s.creates) // a pass found it running; a new one lets other repositories have the slot first
+				return
+			}
+			ran = true
+			cards, err := s.st.IssueCreateDue(ctx, d.Repo, createPerRepo, createPerRepo)
+			if err != nil {
+				s.notListed(ctx, err)
+				return
+			}
+			if len(cards) > 0 {
+				s.createRepo(ctx, d.Repo, cards)
+			}
+		})
 	}
-	s.makers.Wait()
 }
 
-// createRepo creates the issues of cards, all of repository hash, one at a time. A rate limit holds
-// the whole repository, counting no attempt. After any other failure but the refusal of one card's
-// issue, GitHub is not asked again: the remaining cards would meet it too, and record it. A create
-// left unanswered may be its card's own doing, so only the second in a row counts as such.
+// notListed logs that the due cards could not be read, unless ctx ended.
+func (s *Syncer) notListed(ctx context.Context, err error) {
+	if ctx.Err() == nil {
+		s.logger.Error().Err(err).Msg("issue create: list due cards")
+	}
+}
+
+// createRepo creates the issues of cards, all of repository hash, one at a time. A rate limit or a
+// spent budget holds the whole repository, counting no attempt. After any other failure but the
+// refusal of one card's issue, GitHub is not asked again: the remaining cards would meet it too, and
+// record it, and the repository's other waiting cards are held until the next try, unless the failure
+// is a look with too much to go through. A create left unanswered may be its card's own doing, so only
+// the second in a row counts as such.
 func (s *Syncer) createRepo(ctx context.Context, hash string, cards []core.IssueCreate) {
 	t := s.target(ctx, hash)
 	if core.CodeOf(t.err) == core.NotApproved {
@@ -72,10 +101,11 @@ func (s *Syncer) createRepo(ctx context.Context, hash string, cards []core.Issue
 		return b.TriedAt.Compare(*a.TriedAt)
 	})
 	stop := t.err
-	unanswered := 0 // creates in a row
+	var next time.Time // when the first card that recorded stop is tried again
+	unanswered := 0    // creates in a row
 	for _, d := range cards {
 		if ctx.Err() != nil {
-			return
+			break
 		}
 		if d.TriedAt != nil && s.now().Sub(*d.TriedAt) < listLag {
 			continue // too early to look for its issue; a later tick does
@@ -89,12 +119,20 @@ func (s *Syncer) createRepo(ctx context.Context, hash string, cards []core.Issue
 			unanswered = 0
 			continue
 		}
+		if e, ok := errors.AsType[budgetError](err); ok {
+			s.logger.Debug().Str("repo", hash).Time("until", e.until).Msg("issue create: budget spent, repository held")
+			s.hold(ctx, hash, e.until, "")
+			return
+		}
 		reason, until := readReason(err)
 		if reason == gitsrc.ReasonRateLimited {
 			s.creds.RateLimited(t.installation, err)
 			refused := ""
 			if !maybe {
-				refused = d.Card.Key
+				refused = d.Key
+			}
+			if until.IsZero() {
+				until = s.now().Add(syncBackoff(1))
 			}
 			s.hold(ctx, hash, until, refused)
 			return
@@ -107,8 +145,78 @@ func (s *Syncer) createRepo(ctx context.Context, hash string, cards []core.Issue
 		if reason != gitsrc.ReasonUnsupported && unanswered != 1 {
 			stop = err
 		}
-		s.createFailed(ctx, d, err, maybe)
+		at := s.createFailed(ctx, d, err, maybe)
+		if stop != nil && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
 	}
+	if !next.IsZero() && !lookTooLong(stop) {
+		if last := s.now().Add(longestHold); next.After(last) {
+			next = last
+		}
+		s.hold(ctx, hash, next, "")
+	}
+}
+
+// lookTooLong reports whether err is a look for an issue that had too much to go through, or ran out of
+// time doing so: only the cards whose create was started as long ago meet it.
+func lookTooLong(err error) bool {
+	if _, create := errors.AsType[unansweredError](err); create {
+		return false
+	}
+	reason, _ := readReason(err)
+	return reason == gitsrc.ReasonTooLarge || errors.Is(err, errTimeout)
+}
+
+// credential is whose creates count against one budget: a GitHub App installation, whatever its token
+// is now, or else a token, by its SHA-256 fingerprint.
+type credential struct {
+	installation int64
+	token        [sha256.Size]byte
+}
+
+// budgetError says the create budget is spent until then.
+type budgetError struct{ until time.Time }
+
+func (budgetError) Error() string { return "create budget spent" }
+
+// pruneBudget forgets the creates too old to count against a budget.
+func (s *Syncer) pruneBudget() {
+	now, longest := s.now(), createBudget[len(createBudget)-1].window
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c, began := range s.spent {
+		began = slices.DeleteFunc(began, func(at time.Time) bool { return now.Sub(at) >= longest })
+		if s.spent[c] = began; len(began) == 0 {
+			delete(s.spent, c)
+		}
+	}
+}
+
+// spend takes one create out of the budget of t's credential, or returns a budgetError.
+func (s *Syncer) spend(t issueTarget) error {
+	c := credential{installation: t.installation}
+	if t.installation == 0 {
+		c.token = sha256.Sum256([]byte(t.token))
+	}
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	began := s.spent[c]
+	var until time.Time
+	for _, b := range createBudget {
+		if len(began) < b.n {
+			continue
+		}
+		if free := began[len(began)-b.n].Add(b.window); free.After(now) && free.After(until) {
+			until = free
+		}
+	}
+	if !until.IsZero() {
+		return budgetError{until}
+	}
+	s.spent[c] = append(began, now)
+	return nil
 }
 
 // unansweredError is a create GitHub did not answer, or not usably: it may have made the issue.
@@ -119,7 +227,7 @@ func (e unansweredError) Unwrap() error { return e.error }
 // createCard creates d's issue and links d to it, or to the one an earlier create made without its
 // answer arriving. A returned error is GitHub's; maybe says the issue may exist all the same.
 func (s *Syncer) createCard(ctx context.Context, t issueTarget, d core.IssueCreate) (maybe bool, err error) {
-	key := d.Card.Key
+	key := d.Key
 	if d.TriedAt != nil {
 		found, ok, err := s.lookup(ctx, t, d)
 		if err != nil && ctx.Err() != nil {
@@ -133,7 +241,7 @@ func (s *Syncer) createCard(ctx context.Context, t issueTarget, d core.IssueCrea
 			return false, nil
 		}
 	}
-	if !s.pace(ctx, d.Card.Repo) {
+	if !s.pace(ctx, d.Repo) {
 		return false, nil
 	}
 	// the card as it is now: the pass may have listed it a while ago
@@ -141,6 +249,9 @@ func (s *Syncer) createCard(ctx context.Context, t issueTarget, d core.IssueCrea
 	if err != nil {
 		s.notStarted(ctx, key, err)
 		return false, nil
+	}
+	if err := s.spend(t); err != nil {
+		return false, err
 	}
 	ok, err := s.st.IssueCreating(ctx, key)
 	if err != nil {
@@ -155,7 +266,7 @@ func (s *Syncer) createCard(ctx context.Context, t issueTarget, d core.IssueCrea
 		issue, err = s.gh.CreateIssue(c, t.token, t.fullName, issueTitle(card), issueBody(card, d.Nonce))
 		return err
 	})
-	s.mark(d.Card.Repo)
+	s.mark(d.Repo)
 	if err != nil {
 		reason, _ := readReason(err)
 		// these say that GitHub made none; anything else, no answer in time included, does not
@@ -184,7 +295,7 @@ func (s *Syncer) lookup(ctx context.Context, t issueTarget, d core.IssueCreate) 
 	}
 	for _, is := range issues {
 		key, nonce, marked := core.ParseIssueMarker(is.Body)
-		if marked && key == d.Card.Key && nonce == d.Nonce && !is.PullRequest && core.IssueMayBeCreated(is.CreatedAt, *d.TriedAt) && (!ok || is.Number < found.Number) {
+		if marked && key == d.Key && nonce == d.Nonce && !is.PullRequest && core.IssueMayBeCreated(is.CreatedAt, *d.TriedAt) && (!ok || is.Number < found.Number) {
 			found, ok = is, true
 		}
 	}
@@ -223,7 +334,7 @@ var errNotRecorded = errors.New("the created issue could not be recorded; it is 
 // created links d to issue. When that is not recorded, the started create stays on the card and
 // the next attempt finds the issue by its marker.
 func (s *Syncer) created(ctx context.Context, d core.IssueCreate, issue gitsrc.Issue) {
-	key := d.Card.Key
+	key := d.Key
 	err := s.st.IssueCreated(context.WithoutCancel(ctx), key, core.Issue{Number: issue.Number, URL: issue.URL})
 	switch code := core.CodeOf(err); {
 	case err == nil || code == core.NotFound: // linked, or the card is gone
@@ -242,33 +353,36 @@ func (s *Syncer) notStarted(ctx context.Context, key string, err error) {
 	}
 }
 
-// hold makes the waiting cards of repository hash due no earlier than until, a minute from now when
-// that is unknown. refused is the card whose create the limit refused, "" for none.
+// hold makes the waiting cards of repository hash due no earlier than until. refused is the card whose
+// create a rate limit refused, "" for none.
 func (s *Syncer) hold(ctx context.Context, hash string, until time.Time, refused string) {
-	if until.IsZero() {
-		until = s.now().Add(syncBackoff(1))
-	}
-	s.logger.Debug().Str("repo", hash).Time("until", until).Msg("issue create: rate limit, repository held")
-	if err := s.st.IssueCreateHold(context.WithoutCancel(ctx), hash, until, refused); err != nil {
+	err := s.st.IssueCreateHold(context.WithoutCancel(ctx), hash, until, refused)
+	if err != nil {
 		s.logger.Error().Err(err).Str("repo", hash).Msg("issue create: hold not recorded")
 	}
 }
 
-// createFailed records the failed create of d and when the next one is due; maybe keeps its start.
-func (s *Syncer) createFailed(ctx context.Context, d core.IssueCreate, cause error, maybe bool) {
+// createFailed records the failed create of d and returns when the next one is due; maybe keeps its
+// start.
+func (s *Syncer) createFailed(ctx context.Context, d core.IssueCreate, cause error, maybe bool) time.Time {
 	msg := createMessage(cause)
 	wait := syncBackoff(d.Attempts + 1)
-	if reason, _ := readReason(cause); reason == gitsrc.ReasonNotFound || reason == gitsrc.ReasonUnsupported {
+	switch reason, _ := readReason(cause); reason {
+	case gitsrc.ReasonNotFound:
+		wait = longestHold
+	case gitsrc.ReasonUnsupported:
 		wait = refusedWait
 	}
+	next := s.now().Add(wait)
 	ev := s.logger.Debug()
 	if d.Attempts == 0 {
 		ev = s.logger.Warn()
 	}
-	ev.Str("card", d.Card.Key).Int("attempts", d.Attempts+1).Str("reason", msg).Dur("retry_in", wait).Msg("issue create failed")
-	if err := s.st.IssueCreateFailed(context.WithoutCancel(ctx), d.Card.Key, msg, s.now().Add(wait), maybe); err != nil {
-		s.logger.Error().Err(err).Str("card", d.Card.Key).Msg("issue create: failure not recorded")
+	ev.Str("card", d.Key).Int("attempts", d.Attempts+1).Str("reason", msg).Dur("retry_in", wait).Msg("issue create failed")
+	if err := s.st.IssueCreateFailed(context.WithoutCancel(ctx), d.Key, msg, next, maybe); err != nil {
+		s.logger.Error().Err(err).Str("card", d.Key).Msg("issue create: failure not recorded")
 	}
+	return next
 }
 
 // readReason returns the reason of a ReadError and when its rate limit ends; "" for another error.
