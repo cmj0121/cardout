@@ -110,7 +110,7 @@ got there, its `merge` event included, so a `closed` card no longer always means
 | `queued`                       | `planning`   | The holder starts shaping the approach, or planning an empty goal. |
 | `planning`                     | `processing` | The holder of a task or bug has settled on an approach.            |
 | `processing`                   | `verifying`  | The holder has built the work.                                     |
-| `verifying`                    | `processing` | Verification fails, and the holder goes back to fix the work.      |
+| `verifying`                    | `processing` | Verification fails, and the work goes back to be fixed.            |
 | `verifying`                    | `processing` | A review asks for changes, and the holder hands the card back.     |
 | `verifying`, passed            | `merged`     | The merge check finds a commit carrying the card's key.            |
 | `merged`, a routine task       | `initial`    | Right after the `merge` event: the round ends, `reinit` is logged. |
@@ -165,13 +165,15 @@ Every transition is written to the card's activity log, with who made it and why
 An agent **picks** a card to hold it. Picking does not change the card's status: the card stays where it is and
 shows a label, "picked at `<time>` by `<agent>`". The agent named on the label is the card's **holder**.
 
-| Status                                          | Pick                                                    |
-| ----------------------------------------------- | ------------------------------------------------------- |
-| `queued`, `planning`, `processing`, `verifying` | Any agent can pick the card when nobody holds it.       |
-| `queued`, `planning`, an empty goal             | Any agent can pick it when nobody holds it, to plan it. |
-| `queued`, waiting on a dependency               | No agent picks it until its dependencies pass.          |
-| `initial`                                       | No agent picks it: queue it first.                      |
-| `blocked`, `merged`, `closed`                   | The card carries no pick.                               |
+| Status                                          | Pick                                             |
+| ----------------------------------------------- | ------------------------------------------------ |
+| `queued`, `planning`, `processing`, `verifying` | Any agent the card is for, when nobody holds it. |
+| `queued`, `planning`, an empty goal             | The same, to plan it.                            |
+| `queued`, waiting on a dependency               | No agent picks it until its dependencies pass.   |
+| `initial`                                       | No agent picks it: queue it first.               |
+| `blocked`, `merged`, `closed`                   | The card carries no pick.                        |
+
+A card is for any agent, unless the card or its [step](#steps-and-handover) names an agent or a model.
 
 Tasks and bugs are picked to be worked. An epic or story with cards beneath it is picked only while it is
 `verifying`, to verify its goal, its own acceptance criteria: its status is otherwise worked out from its children
@@ -219,7 +221,8 @@ need no holder:
 | File a card beneath an empty goal, which resets it to `initial` and drops its pick | A human or any agent |
 | Mark a card `merged`, or `blocked` when a passed card never lands                  | The merge check      |
 
-Moving a card to `blocked`, and reaching `merged` or `closed`, clears the pick.
+Moving a card to `blocked`, and reaching `merged` or `closed`, clears the pick. So does a
+[handover](#steps-and-handover).
 
 A pick also hands the agent a `pick_token`, shown only once. The holder presents it on every move, comment, renewal
 and release of the card; without it, or with a wrong one, the move is refused, so a second session that reuses the
@@ -232,6 +235,36 @@ token. How an agent picks, holds and renews a card is the protocol's
 Each time the holder moves a card to a new status, it **leaves a comment** on the card: what it did and what comes
 next. The comments make the activity log readable as a story, so a human can follow the work without asking the
 agent, and the next agent to pick the card can carry on from where the last one stopped.
+
+### Steps and handover
+
+The repository or the card can say which agent and model work each [step](cards.md#steps) of a card. The statuses and the
+moves stay the same. What changes is who may pick the card, and who holds it after a move:
+
+| Move                             | Skills checked     | Who holds the card afterwards                     |
+| -------------------------------- | ------------------ | ------------------------------------------------- |
+| `queued` to `planning`           | None               | The same agent: both are the plan step.           |
+| `planning` to `processing`       | The plan step's    | The same agent, or nobody when it is handed over. |
+| `processing` to `verifying`      | The process step's | The same agent, or nobody when it is handed over. |
+| `verifying` back to `processing` | None               | The same agent, or nobody when it is handed over. |
+| `verifying`, the card passes     | The verify step's  | The same agent, which lands it.                   |
+
+- **A handover** happens when a move takes the card into a step for another agent or model, and the holder does not match
+  it. The move ends the holder's pick, and the activity log says so, such as
+  `Handed over: the verify step is for codex agents`. The next agent finds the card in its own queue and picks it.
+- **The branch travels with the card.** The next agent may be on another machine. So a card with no recorded branch is not
+  handed over into `verifying`, except a [routine task](#routine-tasks): the move is refused until the holder pushes the
+  branch and records it.
+- **Skills are checked on the way out.** When a step lists skills, the server refuses to let the card leave it until the
+  agent reports every one of them. Failing, blocking, closing and releasing a card need no skills.
+- **A passed card is in no step.** The agent that passed it lands it.
+- **Nobody is assigned instead.** A card whose step is for an agent that is not running stays where it is, with no holder
+  and no time limit. See
+  [what to do then](agents.md#when-a-card-waits-for-an-agent-that-is-not-running).
+
+A worked example is in [Agents](agents.md#a-card-worked-by-several-agents), and the exact calls and errors are in
+[MCP](mcp.md#steps). What an agent does at a handover is the protocol's
+[Working a card](../skill/cardout/references/protocol.md#working-a-card).
 
 ## Dependencies
 
@@ -309,12 +342,12 @@ to stop early gives the card back (`card_release`), and the card stays in its st
 
 When the handle time runs out, CardOut clears the pick label:
 
-| What             | After the handle time runs out                                         |
-| ---------------- | ---------------------------------------------------------------------- |
-| **Status**       | Unchanged: the card stays in the status it is in.                      |
-| **Pick label**   | Cleared, with no event in the activity log.                            |
-| **Former agent** | No longer the holder: it cannot move the card or comment as one.       |
-| **Next agent**   | Any agent can pick the card and carry on from the comments left on it. |
+| What             | After the handle time runs out                                        |
+| ---------------- | --------------------------------------------------------------------- |
+| **Status**       | Unchanged: the card stays in the status it is in.                     |
+| **Pick label**   | Cleared, with no event in the activity log.                           |
+| **Former agent** | No longer the holder: it cannot move the card or comment as one.      |
+| **Next agent**   | Any agent the card is for can pick it and carry on from the comments. |
 
 No card stays stuck behind an agent that stopped, crashed or lost its connection, so nothing in the backlog
 starves. Several agents may work at once, each on its own card; the pick keeps every card to one holder, and the
@@ -413,8 +446,9 @@ have it reworked. A card blocked with any other cause is not checked.
 A reviewer, a person or a pull request checker, may ask for changes on a passed card's pull request ("Request
 changes", `reviewDecision` `CHANGES_REQUESTED`). The agent does not change the work in place: it hands the card
 back. It comments on the card, moves it from `verifying` to `processing` with `card_status` and `changes_requested`
-(see [MCP](mcp.md)), and releases it, so the next agent to pick it reads the reviews and makes the changes on the
-same branch and pull request, then verifies and passes it again. The agent's steps are the protocol's
+(see [MCP](mcp.md)), and releases it, unless the move already [handed it over](#steps-and-handover). The next agent
+to pick it reads the reviews and makes the changes on the same branch and pull request, then verifies and passes it
+again. The agent's steps are the protocol's
 [Review changes](../skill/cardout/references/protocol.md#review-changes).
 
 The server counts these hand-backs in the card's `reviewRounds`, apart from its failed verifications. The round that

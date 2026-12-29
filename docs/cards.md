@@ -158,7 +158,8 @@ The holder records the branch and pull request as it works, and a human can set 
 ## Agent and model
 
 Two optional fields say who works a task or bug, and on what. Both are empty on a new card unless set, and an empty
-field changes nothing: any agent may pick the card, on the model its coordinator chooses.
+field changes nothing: any agent may pick the card, on the model its coordinator chooses, unless the repository or the
+card sets [steps](#steps).
 
 - **Agent**: the kind of agent that may pick the card, as a prefix of its name, such as `claude` or `codex`. A
   letter, then letters, digits and `-`, up to 40 characters, stored in lower case.
@@ -176,6 +177,39 @@ model (see [MCP](mcp.md#inputs) for the rule): a card for `opus` is picked on `c
 not on `claude-sonnet-4-5`. The coordinator starts the card's sub-agent on that model.
 
 The activity log is the card's story. Anyone can open a card and see how it got to where it is.
+
+## Steps
+
+A card goes through three steps: **plan** (`queued`, `planning`), **process** (`processing`) and **verify**
+(`verifying`, until it passes). Each step can have its own agent, model and skills, so one agent can plan a card, another
+build it and a third check it. [Agents](agents.md#a-card-worked-by-several-agents) follows one card through three agents.
+
+A repository sets steps for all its cards in `agents.steps` (see [Repository rules](repo-rules.md#steps)). A card can
+set its own, for any step: a human under **Agent, model and skills per step** on the board, or an agent with `steps` when
+it files the card (see [MCP](mcp.md#filing-cards)).
+
+For each step, the first of these that names an agent or a model wins, and gives both. What it leaves out is open to any:
+
+1. The card's own setting for the step.
+2. The card's own **Agent** and **Model**.
+3. The repository's setting for the step.
+
+Say the repository plans on `opus`, processes on `sonnet` and verifies with `codex`:
+
+| The card sets                         | Plan           | Process              | Verify         |
+| ------------------------------------- | -------------- | -------------------- | -------------- |
+| Nothing                               | Any on `opus`  | Any on `sonnet`      | `codex`        |
+| **Model** `haiku`                     | Any on `haiku` | Any on `haiku`       | Any on `haiku` |
+| Agent `grok` for process              | Any on `opus`  | `grok`, on any model | `codex`        |
+| **Model** `haiku`, `codex` for verify | Any on `haiku` | Any on `haiku`       | `codex`        |
+
+Skills are looked up on their own. The card's list for the step wins, an empty one included, then the repository's. The
+repository's list is left out for an epic or story, and when the card itself names the agent or model and its agent is not
+the one the repository names. Then `agents.skills` is used, which the server does not enforce. An enforced skill must be
+reported before the card leaves the step.
+
+When a card stays in a step because nobody runs its agent, see
+[When a card waits for an agent that is not running](agents.md#when-a-card-waits-for-an-agent-that-is-not-running).
 
 ## Routine tasks
 

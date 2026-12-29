@@ -26,6 +26,8 @@ CardOut 中的每一項工作都是一張 **card**：一個被追蹤的項目（
 - **即時更新的 kanban 看板**，agent 建立、認領或移動的每張 card 都不必重新整理就會出現。
 - **Agent 透過 skill 與 MCP 工作**：Claude Code 從 prompt 建立 card，再讓每張 card 在各自的 sub-agent 與
   git worktree 中完成規劃、建置、驗證與落地。
+- **每個步驟都能有自己的 agent**：規劃、實作與驗證可以各自指定 agent、model 與必須執行的 skill，card 會
+  [從一個 agent 轉交給下一個](docs/agents.zh-TW.md#由多個-agent-接力處理的-card)。
 - **人類掌握主導權**：agent 只處理人類排入佇列的 card，`blocked` 的 card 一定等待人類。
 - **由 git 決定 `merged`**：帶有 card 鍵值的 commit 進入預設分支時，card 即為 merged。
 - **規則與程式碼放在一起**，寫在 `.cardout.yaml`，從預設分支讀取。

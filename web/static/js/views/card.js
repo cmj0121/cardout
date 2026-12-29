@@ -40,22 +40,29 @@ import {
   stageName,
   typeMark,
 } from "./board.js";
-import { BOARD_STATUSES, TYPES } from "../lib/model.js";
+import { BOARD_STATUSES, STEPS, TYPES } from "../lib/model.js";
 import { stepTarget } from "../lib/dnd.js";
 import {
   acHint,
   agentHint,
   modelHint,
+  assignField,
   checkAssign,
+  checkSteps,
   field,
+  fieldMessage,
   openCreate,
   parentChoices,
   parentOptions,
   parseAC,
   routineToggle,
   sentence,
+  stepFields,
+  STEP_FIELDS,
+  STEP_KEYS,
   trackDirty,
 } from "./create.js";
+import { currentStep, ownSteps, stepShown, waitsFor } from "./steps.js";
 import { formatDate, getLocale, t, tn } from "../lib/i18n.js";
 import { closedLabel, isClosed } from "../lib/review.js";
 import { parse } from "../lib/router.js";
@@ -136,6 +143,7 @@ export function editValues(card) {
     model: card.model ?? "",
     dependsOn: (card.dependsOn ?? []).join(", "),
     routine: Boolean(card.routine),
+    steps: card.steps ?? null,
   };
 }
 
@@ -151,6 +159,28 @@ export function parseDeps(text) {
 
 const sameList = (a, b) =>
   a.length === b.length && a.every((x, i) => x === b[i]);
+
+// The step settings that differ between two cards' steps, as [step, key] pairs.
+const changedSteps = (a, b) =>
+  STEPS.flatMap((step) =>
+    STEP_KEYS.filter(
+      (key) => String(a?.[step]?.[key]) !== String(b?.[step]?.[key]),
+    ).map((key) => [step, key]),
+  );
+
+// A PATCH replaces every step, so what the form changed from `start` to
+// `typed` goes onto `latest`, the card's steps now; null when none is left.
+export function mergeSteps(start, typed, latest) {
+  const out = structuredClone(latest ?? {});
+  for (const [step, key] of changedSteps(start, typed)) {
+    const value = typed?.[step]?.[key];
+    out[step] ??= {};
+    if (value === undefined) delete out[step][key];
+    else out[step][key] = value;
+    if (Object.keys(out[step]).length === 0) delete out[step];
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
 
 // The PATCH body: only the fields whose value differs from the card.
 // Empty parent, branch, pull request, agent or model clear it (null).
@@ -174,6 +204,8 @@ export function editPatch(card, values) {
   if (!sameList(deps, card.dependsOn ?? [])) patch.dependsOn = deps;
   if (values.routine !== undefined && values.routine !== Boolean(card.routine))
     patch.routine = values.routine;
+  if (changedSteps(card.steps, values.steps).length > 0)
+    patch.steps = values.steps;
   return patch;
 }
 
@@ -210,7 +242,7 @@ export function checkEdit(patch) {
     errors.pr =
       tooLong(patch.pr, t("field.pr"), 2000) ||
       (!safeHref(patch.pr) && t("form.badPr"));
-  Object.assign(errors, checkAssign(patch));
+  Object.assign(errors, checkAssign(patch), checkSteps(patch.steps));
   return Object.fromEntries(Object.entries(errors).filter(([, v]) => v));
 }
 
@@ -222,14 +254,16 @@ const ERROR_FIELDS = [
   [/\bparent\b/, "parent"],
   [/\bbranch\b/, "branch"],
   [/^pr\b/, "pr"],
-  [/^agent\b/, "agent"],
-  [/^model\b/, "model"],
   [/\bdepend/, "dependsOn"],
 ];
 
 // The edit field a server error message is about, or null for the whole form.
 export function errorField(message) {
-  return ERROR_FIELDS.find(([re]) => re.test(message))?.[1] ?? null;
+  return (
+    assignField(message) ??
+    ERROR_FIELDS.find(([re]) => re.test(message))?.[1] ??
+    null
+  );
 }
 
 // Each dialog action's send button icon.
@@ -445,10 +479,20 @@ function statusValue(card) {
   );
 }
 
-// Who holds the card now; an epic or story only while its goal is verified.
+// Who holds the card now, or who it waits for; an epic or story only while
+// its goal is verified.
 function holder(card) {
   const pick = activePick(card);
-  if (!pick) return h("span", { class: "field-none" }, t("card.nobody"));
+  const waits = waitsFor(card);
+  const nobody = () => h("span", { class: "field-none" }, t("card.nobody"));
+  if (waits)
+    return h(
+      "span",
+      { class: "stack-field" },
+      nobody(),
+      h("span", { class: "stack-note" }, waits),
+    );
+  if (!pick) return nobody();
   return h(
     "span",
     { class: "pick-label" },
@@ -516,6 +560,7 @@ export function dependsField(card, deps = {}) {
 // nearest ancestor ({ key, subject }), when there is one; `base` is the card
 // it is stacked on, when it is; `deps` the cards it depends on (key -> card).
 export function fields(card, parent = null, base = null, deps = {}) {
+  const step = stepShown(card);
   const rows = [
     parent && [
       t("field.parent"),
@@ -534,9 +579,14 @@ export function fields(card, parent = null, base = null, deps = {}) {
       t("field.dependsOn"),
       dependsField(card, deps),
     ],
-    (!card.derived || activePick(card)) && [t("field.holder"), holder(card)],
+    (!card.derived || activePick(card) || waitsFor(card)) && [
+      t("field.holder"),
+      holder(card),
+    ],
     card.agent && [t("field.agent"), h("code", {}, card.agent)],
     card.model && [t("field.model"), h("code", {}, card.model)],
+    step && [t("field.step"), currentStep(step)],
+    card.steps && [t("field.steps"), ownSteps(card.steps)],
     card.routine && [
       t("field.routine"),
       h("span", { class: "routine-text" }, routineText(card)),
@@ -971,13 +1021,15 @@ const EDIT_FIELDS = [
   "model",
   "dependsOn",
 ];
+const ERROR_NAMES = [...EDIT_FIELDS, ...STEP_FIELDS];
 
 // The card's own fields as a form over the detail; Save sends only what changed.
 function editForm(card, cards, ctx, m) {
   const { api, toast } = ctx;
   const start = editValues(card);
-  const errors = {};
-  const controls = {};
+  const steps = stepFields(start.steps, "edit");
+  const errors = { ...steps.errors };
+  const controls = { ...steps.controls };
   const id = (name) => `edit-${name}-error`;
   const text = (name, attrs = {}) =>
     h("input", {
@@ -1047,12 +1099,13 @@ function editForm(card, cards, ctx, m) {
   });
 
   function showErrors(found) {
-    for (const name of EDIT_FIELDS) {
+    for (const name of ERROR_NAMES) {
       errors[name].textContent = found[name] ?? "";
       if (found[name]) controls[name].setAttribute("aria-invalid", "true");
       else controls[name].removeAttribute("aria-invalid");
     }
-    const first = EDIT_FIELDS.find((name) => found[name]);
+    const first = ERROR_NAMES.find((name) => found[name]);
+    if (STEP_FIELDS.includes(first)) steps.field.open = true;
     if (first) controls[first].focus();
     return first;
   }
@@ -1064,6 +1117,7 @@ function editForm(card, cards, ctx, m) {
       EDIT_FIELDS.map((name) => [name, String(data.get(name) ?? "")]),
     );
     values.routine = routine.input.checked;
+    values.steps = steps.value();
     const patch = editPatch(card, values);
     formError.textContent = "";
     if (showErrors(checkEdit(patch))) return;
@@ -1075,13 +1129,18 @@ function editForm(card, cards, ctx, m) {
     setBusy(submit, true);
     dirty.clear();
     try {
+      // Read again here: the page may lag behind another person's edit.
+      if (patch.steps !== undefined) {
+        const latest = await api.getCard(card.key);
+        patch.steps = mergeSteps(card.steps, values.steps, latest?.steps);
+      }
       await api.updateCard(card.key, patch);
     } catch (err) {
       dirty.check();
       setBusy(submit, false);
       const message = sentence(err.message);
       const name = errorField(err.message);
-      if (name) showErrors({ [name]: message });
+      if (name) showErrors({ [name]: fieldMessage(err.message) });
       else formError.textContent = message;
       toast(message, "error");
       return;
@@ -1135,6 +1194,7 @@ function editForm(card, cards, ctx, m) {
       labelled("agent", t("field.agent"), agentHint()),
       labelled("model", t("field.model"), modelHint()),
     ),
+    steps.field,
     labelled("dependsOn", t("field.dependsOn")),
     routine.field,
     formError,

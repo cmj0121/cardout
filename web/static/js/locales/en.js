@@ -160,10 +160,31 @@ export default {
   "field.holder": "Holder",
   "field.agent": "Agent",
   "field.model": "Model",
+  "field.skills": "Skills",
+  "field.step": "Current step",
+  "field.steps": "Steps set on this card",
   "field.routine": "Routine",
   "field.branch": "Branch",
   "field.pr": "Pull request",
   "field.issue": "GitHub issue",
+
+  // Steps of a card: who works each and the skills it runs
+  "step.plan": "Plan",
+  "step.process": "Process",
+  "step.verify": "Verify",
+  "step.for.both": "For {agent} agents on model {model}",
+  "step.for.agent": "For {agent} agents",
+  "step.for.model": "For any agent on model {model}",
+  "step.for.any": "For any agent",
+  "step.waits.both": "Waiting for {agent} agents on model {model}",
+  "step.waits.agent": "Waiting for {agent} agents",
+  "step.waits.model": "Waiting for an agent on model {model}",
+  "step.source.step": "set for this step on the card",
+  "step.source.card": "from the card's own agent and model",
+  "step.source.rules": "from the repository's rules",
+  "step.skills": "Skills: {skills}",
+  "step.noSkills": "No skills",
+  "step.enforced": "reported before the card leaves this step",
 
   // Form checks
   "form.required": "{what} is required",
@@ -512,6 +533,12 @@ export default {
   "create.agentHint": "Agent name prefix, e.g. claude or codex; empty for any",
   "create.modelHint":
     "e.g. opus, sonnet or a full model ID; empty for the default",
+  "create.steps": "Agent, model and skills per step",
+  "create.stepsHint":
+    "A step that names neither agent nor model follows the card's own, then the repository's. Naming one leaves the other open to any.",
+  "create.stepSkillsHint":
+    "In the order they run, separated by commas; empty for the repository's",
+  "create.stepNoSkills": "Run no skills in this step",
   "create.routine": "Routine task: starts over from initial after each round",
   "create.routineHint": "Tasks only",
   "create.place": "Place in the list",
@@ -989,6 +1016,8 @@ export default {
   "rules.language.none": "Not set, each agent's own",
   "rules.skills": "Required skills",
   "rules.skills.none": "None, each agent's own",
+  "rules.step": "{step} step",
+  "rules.step.none": "Not set",
   "rules.autoMerge": "Agents merge passed pull requests",
   "rules.autoMerge.on": "Yes, the agent merges",
   "rules.autoMerge.off": "No, left for a human",

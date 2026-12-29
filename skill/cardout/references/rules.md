@@ -65,7 +65,8 @@ agent runs on (never the CardOut server's): `~/.cardout.yaml`, else `~/.cardout.
   with no home file the rules are exactly the repository's.
 - **Merge:** the built-in defaults, then the home file, then the repository's `.cardout.yaml` (or the
   `rules_yaml` sent), each over the one before, key by key: maps such as `agents` merge level by level, and a
-  list such as `verify` or `agents.skills` replaces the whole list, never appends to it.
+  list such as `verify` or `agents.skills` replaces the whole list, never appends to it. Each step of `agents.steps`
+  is replaced whole too.
 - **Opt out:** a repository's `.cardout.yaml` with the top-level `inherit: false` takes no home defaults: only
   the built-in defaults and the repository file apply.
 - **Format:** the home file is a `.cardout.yaml` v1 without `repo` and `inherit`.
@@ -97,9 +98,11 @@ Use `rules` for the rest of the run:
 | `autoQueuedBy`         | `human` (default) or `any`: `queued_by` that `auto` passes.      |
 | `language`             | Empty: unset; a tag such as `zh-TW`: the language of card text.  |
 | `skills`               | Empty: none; else skills every sub-agent invokes, in order.      |
+| `steps`                | Who works each step, on which model, with which skills.          |
 
 `language` follows the protocol's [Card text](protocol.md#card-text) and `skills` its
-[Repository and rules](protocol.md#repository-and-rules), step 4. An `invalid` error (step 3 there): report it to
+[Repository and rules](protocol.md#repository-and-rules), step 4. Never resolve `steps` yourself: go by each card's
+`step` ([Working a card](protocol.md#working-a-card)). An `invalid` error (step 3 there): report it to
 the user; the fix is to the file on the default branch. `mcp__cardout__repo_rules` (`repo`) reads the rules in force
 and the stored repository without syncing or reading the repository.
 
@@ -134,7 +137,16 @@ agents:
   auto_queued_by: human # default human; any: auto also takes cards an agent queued, without a person's confirmation
   language: zh-TW # default none; a language tag — agents write card text and comments in it
   skills: [wisdom:code, wisdom:review] # default none; up to 20 skill names of [A-Za-z0-9_:/-], invoked in order
+  steps: # default none; plan, process and verify, each with any of agent, model and skills
+    plan:
+      model: opus
+    verify:
+      agent: codex
+      skills: [wisdom:review, wisdom:test] # the card cannot leave the step until the agent reports them
 ```
+
+Write `steps` in this block form: inside `{ }` an unquoted skill name with a colon is refused. Add them only when the
+user asks: a step for an agent nobody runs leaves its cards waiting.
 
 For a new file write `version` and `repo.name`, plus any rule the user asked for; leave the rest to the
 defaults. Add the repository's own test command under `verify` when there is an obvious one.

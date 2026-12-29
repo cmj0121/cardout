@@ -86,8 +86,35 @@
 
 .edit-row:has(.edit-branch),
 .edit-row:has(.edit-agent),
-.edit-row:has(.create-agent) {
+.edit-row:has(.create-agent),
+.edit-row:has(.step-agent) {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* The settings per step, folded under one summary line; each step is set off
+   by a rule at its left. */
+.step-fields > :not(summary) {
+  margin: var(--space-5) 0 0;
+}
+
+.step-set {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+  padding: 0 0 0 var(--space-5);
+  border: 0;
+  border-left: 2px solid var(--edge);
+}
+
+/* Floated, a legend is laid out like any other row of the set. */
+.step-set legend {
+  float: left;
+  padding: 0;
+}
+
+.step-set input:disabled {
+  opacity: 0.5;
 }
 
 .edit-field {
@@ -141,7 +168,8 @@
   .edit-row,
   .edit-row:has(.edit-branch),
   .edit-row:has(.edit-agent),
-  .edit-row:has(.create-agent) {
+  .edit-row:has(.create-agent),
+  .edit-row:has(.step-agent) {
     grid-template-columns: minmax(0, 1fr);
   }
 

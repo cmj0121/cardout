@@ -204,7 +204,8 @@ A card's `model` matches the ID a Codex worker reports token by token (see [MCP]
 model ID or a run of its tokens: `gpt-6.1-sol`, the example in Codex's [config reference][codex-config], or
 `gpt-6.1` for any `gpt-6.1` model, while `gpt-6` does not match `gpt-6.1-sol`, since `.` stays in its token. Set
 it only when the card needs that model: a Codex run on another model skips the card, since it cannot start another
-model.
+model. With [steps](repo-rules.md#steps) set, it works only the steps for the model it runs on. Any other step waits,
+until you start a new session on that model with `codex -m <model>`.
 
 #### Codex card walkthrough
 
@@ -318,7 +319,9 @@ card only Grok may pick has `for_agent` `grok` when filed, or **Agent** `grok` o
 A card's `model` matches the ID a Grok worker reports token by token (see [MCP](mcp.md#inputs)), so write the Grok
 model ID or a run of its tokens: `grok-build`, the example ID in Grok's [settings][grok-settings], or `grok-4` for a
 `grok-4` model, which a worker on `grok-40` does not pick. Set it only when the card needs that model: a Grok run
-on another model skips the card, since it cannot start another model.
+on another model skips the card, since it cannot start another model. With [steps](repo-rules.md#steps) set, it works
+only the steps for the model it runs on. Any other step waits, until you start a new session on that model with
+`grok -m <model>`.
 
 #### 實測紀錄
 
@@ -364,8 +367,9 @@ worker 呼叫 board。文件寫對過的 Grok Build 是 `1.0.45`，本機已是 
 | **Set up a repository** | Registers the repository by its git URL; the server generates its hash from that URL.   |
 
 An agent can pick any card in `queued`, `planning`, `processing` or `verifying` that nobody holds, including a
-card another agent left partway through. It never picks a card in `initial`: a card is worked only once a human on
-the board, or an agent asked to, has queued it (see [Lifecycle](lifecycle.md#queueing-a-card)). An epic or story with no
+card another agent left partway through, unless the card or its [step](repo-rules.md#steps) is for another agent or
+model. It never picks a card in `initial`: a card is worked only once a human on the board, or an agent asked to, has
+queued it (see [Lifecycle](lifecycle.md#queueing-a-card)). An epic or story with no
 cards beneath it, an empty goal, is queued like a task too, and picked in `queued` or `planning` to be planned (see
 [Planning an empty goal](#planning-an-empty-goal)).
 
@@ -421,6 +425,9 @@ When an agent works a card, it follows the same path every time:
    `.cardout.yml` is never merged by an agent: it blocks the card with cause `rules_change` for a human to review and
    merge (see [A rules change waits for a human](lifecycle.md#a-rules-change-waits-for-a-human)). A passed card that
    does not land within the repository's merge checks moves to `blocked`.
+
+That is the path of an agent that works the whole card. With [steps](repo-rules.md#steps) set, an agent works only the
+steps that are for it, and the card is [handed over](#a-card-worked-by-several-agents) to the next agent in between.
 
 Every move comes with a comment, so the card itself tells the story of the work. Each move and each comment also
 renews the card's [handle time](lifecycle.md#handle-time), so an agent that keeps working keeps the card. During long
@@ -502,8 +509,9 @@ auto loop running (run <run name>): stop with /cardout auto stop, resume later w
 - **Stop.** `/cardout auto stop`, or saying `stop` to the running loop, starts no new card and waits no more:
   running sub-agents finish, then the agent reports with `stopped by the user` and files the report.
 - **Resume.** `/cardout auto resume` goes on with the stopped run: the same run name, the run list with every
-  outcome, the excluded cards, the started-card count and the 3-hour clock. A card it already started is never
-  started again. The agent keeps this state in `~/.config/cardout/auto/<repo hash>.json`, written after every change,
+  outcome, the excluded cards, the started-card count and the 3-hour clock. A card it already started is not
+  started again, unless it was handed over or a review sent it back. The agent keeps this state in
+  `~/.config/cardout/auto/<repo hash>.json`, written after every change,
   with no token or other secret in it.
 
 It also stops on its own after 20 started cards, after two failures in a row, or after 3 hours: running sub-agents
@@ -588,7 +596,7 @@ Agent (coordinator)
 | Who             | Does                                                                                               |
 | --------------- | -------------------------------------------------------------------------------------------------- |
 | **Coordinator** | Takes the cards in order, makes a worktree for each card, hands it to a sub-agent, reads outcomes. |
-| **Sub-agent**   | Works one card from pick to land, knowing only the card and the repository.                        |
+| **Sub-agent**   | Works one card, or only the steps of it that are for it, knowing only the card and the repository. |
 
 This brings two things:
 
@@ -601,13 +609,143 @@ This brings two things:
 A card can name the kind of agent that works it and the model it runs on (see
 [Cards](cards.md#agent-and-model)):
 
-| Card field | What the coordinator does                                                                        |
-| ---------- | ------------------------------------------------------------------------------------------------ |
-| `agent`    | Takes the card only when its run name starts with it; else reports `left for <agent> agents`.    |
-| `model`    | Starts the sub-agent on that model; when it cannot, the sub-agent comments the model it runs on. |
+| Card field | What the coordinator does                                                                              |
+| ---------- | ------------------------------------------------------------------------------------------------------ |
+| `agent`    | Takes the card only when its run name starts with it; else reports `left for <agent> agents`.          |
+| `model`    | Starts the sub-agent on that model; when it cannot, skips the card: `skipped (model <m> unavailable)`. |
+| `steps`    | Goes by the card's current step instead: starts it when that is for this run, else lets it wait.       |
 
 In `auto`, the coordinator passes its run name to `card_wait`, so it only waits for cards it may pick. The server
-refuses a pick that does not match the card's `agent`, so a card for Codex is never worked by Claude by mistake.
+refuses a pick that does not match the card's `agent` or `model`, or those of its step, so a card for Codex is never
+worked by Claude by mistake.
+
+### A card worked by several agents
+
+A card goes through three [steps](repo-rules.md#steps): plan, process and verify. Each can name its own agent, model and
+skills, and the card is handed from one agent to the next. For example, a repository's `.cardout.yaml` says:
+
+```yaml
+version: 1
+agents:
+  steps:
+    plan:
+      model: opus
+      skills: [wisdom:architecture]
+    process:
+      model: sonnet
+      skills: [wisdom:code, wisdom:commit]
+    verify:
+      agent: codex
+      skills: [wisdom:review, wisdom:test]
+```
+
+You queue `CO-3F9A1B2C-42`. Claude Code runs `/cardout auto` as `claude-a1b2`, and a Codex session works `auto` as
+`codex-c3d4`. Each has the skills its steps list.
+
+1. **Plan.** `claude-a1b2-1`, on `claude-opus-5-5`, picks the card and moves it to `planning`. It runs
+   `wisdom:architecture`, comments the approach and moves the card to `processing`, naming that skill in `skills`. The
+   next step is for `sonnet`, so this move ends its pick. It reports `handed over`.
+2. **Process.** `claude-a1b2-2`, on `claude-sonnet-4-5`, picks the card and reads its activity. It builds the work, runs
+   `wisdom:code` and `wisdom:commit`, pushes the branch and records it with `card_link`. It comments what is done and how
+   to check it, then moves the card to `verifying`. That step is for Codex, so it reports `handed over` too.
+3. **Verify.** `codex-c3d4-1` picks the card and fetches the branch. It checks the work itself, runs `wisdom:review` and
+   `wisdom:test`, and passes the card with `card_pass`. A pass never hands a card over, so Codex also lands it.
+
+The card's activity shows it, among the comments and the moves:
+
+```text
+Skills run in the plan step: wisdom:architecture
+Handed over: the process step is for model sonnet
+Skills run in the process step: wisdom:code, wisdom:commit
+Handed over: the verify step is for codex agents
+Skills run in the verify step: wisdom:review, wisdom:test
+```
+
+When Codex finds a problem, `card_fail` sends the card back to `processing`, and so back to an agent on `sonnet`. After
+the fix, Codex verifies it again.
+
+**Which setting wins.** For each step, the first of these that names an agent or a model decides both: the card's own
+setting for the step, the card's own `agent` and `model`, then the repository's setting for the step. Skills are looked
+up on their own. See [Cards](cards.md#steps) for examples and [Repository rules](repo-rules.md#steps) for the full rule.
+
+### When a card waits for an agent that is not running
+
+A step for an agent or a model that nobody runs leaves the card waiting. Nothing gives it to another agent, and no time
+limit ends the wait. You see it here:
+
+- **On the board**, the card's **Holder** says who it waits for, such as "Waiting for codex agents". So does the tip of
+  the mark on its tile.
+- **In the report** of a run on a goal, as `waiting for <agent> agents on model <model> (<step> step)`, without the half
+  that is not set. An `auto` run goes on with other cards and keeps looking.
+
+Do one of these:
+
+- **Start that agent.** Let it work the card, or run `auto`. Claude Code starts each sub-agent on the step's model. Codex
+  and Grok cannot change model within a run: start a new session with `codex -m <model>` or `grok -m <model>`.
+- **Give this card's step to another agent.** On the board, **Edit card**, open **Agent, model and skills per step** and
+  name an agent or a model you do run. The repository's skills for the step may then no longer apply, so list the ones
+  you want there too (see [Repository rules](repo-rules.md#steps)).
+- **Change it for every card.** Edit `agents.steps` in `.cardout.yaml` on the default branch, then **Refresh rules** in
+  **Repo setup**.
+
+Some cards wait for another reason:
+
+- **The card has passed.** It is in no step any more, but only the kind of agent that passed it merges it. The report says
+  `(landing)`. Start that agent, or merge the pull request yourself, before the card runs out of
+  [merge checks](lifecycle.md#merged-comes-from-git): the merge check then marks it `merged`. After the last check the
+  card is `blocked`, and a merge no longer moves it. Move it back to `verifying`, to be verified and passed again by an
+  agent the step is for. A merge made in the meantime counts once it has passed.
+- **The agent runs, but its pick is refused.** The model it reports does not match the step's (see
+  [MCP](mcp.md#inputs)). The report says `skipped (model <m> unavailable)`.
+- **The recorded branch is not the card's.** Claude Code leaves the card and reports
+  `skipped (branch <name> is not the card's)`. Codex and Grok block it with a question instead. Correct or clear the
+  card's branch on the board, and move a blocked card out of `blocked`. A run that skipped the card does not take it
+  again: start a new one.
+- **The agent cannot leave the step.** `skills not reported` from an agent that did run them means its CardOut skill is
+  too old: update it. An agent that lacks a listed skill blocks the card and names the skill.
+
+### When a branch is in use
+
+Git lets only one checkout have a branch. An agent that dies can leave its worktree behind, still on the card's branch.
+Other agents on that machine never touch it. They leave the card, try again later, and report
+`branch <name> in use at <path>` when the run ends.
+
+Removing the leftover is up to you:
+
+1. **Make sure nobody works there.** The card has no holder on the board, and no agent session is open in `<path>`.
+2. **End a rebase that stopped halfway.** Skip this step unless `git -C <path> status` says a rebase is in progress;
+   without one, the command only fails with `no rebase in progress`. `--quit` ends the rebase and keeps its commits and
+   files, and the branch keeps the commits it had before. Changes git had set aside go to `git stash list`, which stays
+   when the worktree is removed:
+
+   ```sh
+   git -C <path> rebase --quit
+   ```
+
+3. **Look for work that is only there.** The first command lists uncommitted files, the last one commits that were never
+   pushed. When both print nothing, go on with step 5:
+
+   ```sh
+   git -C <path> status --short --untracked-files=all
+   git -C <path> fetch origin
+   git -C <path> log --oneline HEAD --not --remotes
+   ```
+
+4. **Save what they list.** Commit what you want to keep, then push it:
+   `git -C <path> push origin HEAD:refs/heads/<branch>`. Use a new branch name when `HEAD` is detached, such as after a
+   rebase that stopped halfway, or when the push is rejected. Run step 3 again, and go on only when both print nothing.
+5. **Remove the worktree**, from another checkout of the same clone:
+
+   ```sh
+   git worktree remove <path>
+   ```
+
+Never add `--force`: it removes uncommitted files too. Rely on step 3, not on git's refusal: with
+`status.showUntrackedFiles` set to `no`, git removes new files without a warning. Files git ignores, such as a local
+`.env`, always go with the worktree, so copy any you need first.
+
+When `<path>` is your main checkout, which git does not remove, free the branch with `git -C <path> switch --detach`
+instead. When the folder is already gone, run `git worktree prune`. The next try then finds the branch free.
 
 ### Parallel sub-agents
 
@@ -638,7 +776,8 @@ to fix and land it, once per run, and that one takes a slot again.
 A new card's branch is `<type>/<slug>`, such as `feat/delete-repo`: the conventional commit type, then a few
 lowercase words from the subject in `[a-z0-9-]`, never the card key. The card's `branch` and the commit trailer
 link the two. A name already taken, locally or on `origin`, gets `-2`, `-3` and so on. A card that already has a
-branch keeps its branch, so restacks, land fixes and review changes work as before.
+branch keeps its branch, so restacks, land fixes and review changes work as before. An agent uses a card's recorded
+branch only when it holds that card's commits.
 
 ### Cards that share a parent
 
@@ -654,6 +793,11 @@ ends `blocked`, `closed`, `skipped` or `failed` stops no other standalone card.
 3. Once the base card merges, the stacked branch is restacked onto the default branch, verified again and landed.
    A card still waiting on its base is reported `waiting on <key>`; a later run restacks it.
 
+An earlier card that has not passed holds the next one only while it is in the run's list or somebody holds it. A card
+[waiting for another agent](#when-a-card-waits-for-an-agent-that-is-not-running) stays in the list. A card the run left
+out holds nothing, so when the order matters, set a [dependency](#cards-that-depend-on-others) instead of relying on the
+rank.
+
 ### Cards that depend on others
 
 The order comes from the server, not from the board's rank: a card whose `dependsOn` is not yet satisfied (its
@@ -668,11 +812,14 @@ stacked on the previous card of its group as above.
 
 ### When a card ends
 
-Each sub-agent reports one outcome: `passed`, `landed`, `filed`, `blocked`, `closed`, `skipped` or `failed`.
+Each sub-agent reports one outcome: `passed`, `landed`, `filed`, `blocked`, `closed`, `skipped`, `failed`,
+`handed over` or `changes-requested`.
 
 | Outcome                        | What follows                                                                   |
 | ------------------------------ | ------------------------------------------------------------------------------ |
 | `landed`, `passed`             | The next card of the group may start.                                          |
+| `handed over`                  | The next step is for another agent or model. The card stops no group.          |
+| `changes-requested`            | A review asked for changes: a new sub-agent makes them on the same branch.     |
 | `filed`                        | A `plan-goal` second pass filed the settled tasks; they wait for you to queue. |
 | `blocked`, `closed`, `skipped` | The rest of the group is not started.                                          |
 | `blocked`, from `plan-goal`    | A first pass, or an open question: the proposal waits for your comments.       |

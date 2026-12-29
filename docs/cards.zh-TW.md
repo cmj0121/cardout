@@ -142,7 +142,7 @@ Acceptance criteria 是 card 在 `verifying` 時檢驗工作成果的依據，�
 ## Agent 與 model
 
 兩個選填欄位說明 task 或 bug 由誰處理、使用哪個 model。新 card 除非有設定，兩者皆為空；空欄位不改變任何行為：
-任何 agent 都能認領這張 card，model 由它的 coordinator 決定。
+任何 agent 都能認領這張 card，model 由它的 coordinator 決定；儲存庫或 card 設定了[步驟](#步驟)時除外。
 
 - **Agent**：可以認領這張 card 的 agent 類型，即其名稱的前綴，例如 `claude`、`codex`。以字母開頭，之後為字母、
   數字與 `-`，最多 40 個字元，以小寫儲存。
@@ -159,6 +159,38 @@ Acceptance criteria 是 card 在 `verifying` 時檢驗工作成果的依據，�
 `claude-opus-5-5` 上認領，`claude-sonnet-4-5` 則不行。Coordinator 會讓處理這張 card 的 sub-agent 使用該 model。
 
 活動紀錄就是 card 的來龍去脈。任何人打開 card，都能看到它如何走到現在。
+
+## 步驟
+
+一張 card 會經過三個步驟：**規劃**（`plan`：`queued`、`planning`）、**實作**（`process`：`processing`）與**驗證**
+（`verify`：`verifying`，直到通過為止）。每個步驟都能有自己的 agent、model 與 skill，所以可以由一個 agent 規劃、另一個實作、
+第三個檢查。[Agent](agents.zh-TW.md#由多個-agent-接力處理的-card) 以一張 card 為例，說明它如何經過三個 agent。
+
+儲存庫以 `agents.steps` 為所有 card 設定步驟（見[儲存庫規則](repo-rules.zh-TW.md#步驟)）。Card 也可以為任何步驟設定自己的值：
+人類在看板的**各步驟的 agent、模型與 skill** 中設定，agent 則在建立 card 時以 `steps` 設定（見
+[MCP](mcp.zh-TW.md#建立-card)）。
+
+每個步驟都依序看下列設定，以第一個寫了 agent 或 model 的為準，並由它同時決定兩者；它沒寫的那一項就是不限：
+
+1. Card 自己對這個步驟的設定。
+2. Card 自己的 **Agent** 與 **Model**。
+3. 儲存庫對這個步驟的設定。
+
+假設儲存庫以 `opus` 規劃、以 `sonnet` 實作，並由 `codex` 驗證：
+
+| Card 的設定                              | 規劃                | 實作                 | 驗證                |
+| ---------------------------------------- | ------------------- | -------------------- | ------------------- |
+| 沒有設定                                 | 任何 agent，`opus`  | 任何 agent，`sonnet` | `codex`             |
+| **Model** 為 `haiku`                     | 任何 agent，`haiku` | 任何 agent，`haiku`  | 任何 agent，`haiku` |
+| 實作步驟的 agent 為 `grok`               | 任何 agent，`opus`  | `grok`，不限 model   | `codex`             |
+| **Model** 為 `haiku`，驗證步驟為 `codex` | 任何 agent，`haiku` | 任何 agent，`haiku`  | `codex`             |
+
+Skill 另外決定。以 card 為這個步驟列的清單優先，空清單也算，其次是儲存庫的清單。Epic 與 story 不套用儲存庫的清單；由 card 自己
+指定 agent 或 model，而它的 agent 與儲存庫指定的不同時，也不套用。這時改用 `agents.skills`，伺服器不會強制執行。強制執行的 skill
+必須在 card 離開步驟前回報。
+
+Card 因為沒有人執行它的 agent 而停在某個步驟時，見
+[Card 等待的 agent 沒有在執行時](agents.zh-TW.md#card-等待的-agent-沒有在執行時)。
 
 ## Routine task
 

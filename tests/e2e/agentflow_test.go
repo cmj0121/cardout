@@ -1,6 +1,7 @@
 //go:build e2e
 
-// The agent flow: a task worked over MCP from pick to pass, then marked merged by a push webhook.
+// The agent flow: a task worked over MCP from pick to pass, by one agent or by one per step, then
+// marked merged by a push webhook.
 
 package e2e
 
@@ -9,9 +10,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -70,28 +73,146 @@ func agentFlow(t *testing.T, bin, driver, admin string) {
 	}
 	b.tool(ctx, sess, "card_pass", map[string]any{"agent": "e2e-agent-1", "key": task, "pick_token": pick.PickToken, "text": "e2e: passed"}, nil)
 
-	_, ans, err := b.gh.PushTrailer(ctx, b.srv.URL, "feat: e2e agent flow", "Cardout", task)
-	if err != nil {
+	b.land(ctx, task)
+}
+
+// stepsRules gives each step of a card an agent and skills of its own, and one of them a model.
+const stepsRules = `version: 1
+agents:
+  steps:
+    plan:
+      agent: planner
+      skills: [e2e:design]
+    process:
+      agent: builder
+      model: sonnet
+      skills: [e2e:code, e2e:commit]
+    verify:
+      agent: checker
+      skills: [e2e:review]
+`
+
+// TestAgentFlowSteps hands a task from agent to agent, a different one for each step: the
+// repository's rules name them, and the card replaces the one that verifies. In each step the
+// others can neither see nor pick the card, it does not leave without the step's skills, and the
+// move into the next step ends the pick. The last agent passes the card and lands it.
+func TestAgentFlowSteps(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	b := startBoard(t, ctx, binPath, dbName, kit.AdminDSN())
+
+	if _, err := b.gh.Commit(ctx, "chore: name an agent per step", map[string]string{".cardout.yaml": stepsRules}); err != nil {
 		t.Fatal(err)
 	}
-	if ans.Code != http.StatusAccepted {
-		t.Fatalf("push webhook = %d %s", ans.Code, ans.Body)
+	var repo struct {
+		Hash string `json:"hash"`
+	}
+	b.api(ctx, http.MethodPost, "/repos", map[string]string{"url": b.gh.RepoURL()}, &repo)
+	if err := kit.LinkInstallation(ctx, b.db, kit.FakeInstallation, b.gh.Owner); err != nil {
+		t.Fatal(err)
+	}
+	sess := b.session(ctx)
+	var sync struct {
+		Source    string `json:"source"`
+		RulesFile string `json:"rulesFile"`
+	}
+	b.tool(ctx, sess, "repo_sync", map[string]any{"agent": "planner-1", "repo": repo.Hash}, &sync)
+	if sync.Source != "remote" || sync.RulesFile != "present" {
+		t.Fatalf("repo_sync = %+v; want the repository's own file", sync)
 	}
 
-	deadline := time.Now().Add(mergeDeadline)
-	var card struct {
-		Status string `json:"status"`
+	var filed card
+	b.api(ctx, http.MethodPost, "/repos/"+repo.Hash+"/cards", map[string]any{
+		"type": "task", "subject": "e2e handover", "ac": []string{"e2e"},
+		"steps": map[string]any{"verify": map[string]any{"agent": "auditor", "skills": []string{"e2e:audit"}}},
+	}, &filed)
+	task := filed.Key
+	b.api(ctx, http.MethodPost, "/cards/"+task+"/queue", map[string]string{}, nil)
+
+	steps := []struct {
+		name, agent, model, source string
+		skills                     []string
+		wrong                      string   // an agent the step is not for
+		moves                      []string // the statuses the holder moves it to, the last out of the step
+	}{
+		{"plan", "planner", "", "rules", []string{"e2e:design"},
+			"builder-1", []string{"planning", "processing"}},
+		{"process", "builder", "sonnet", "rules", []string{"e2e:code", "e2e:commit"},
+			"planner-1", []string{"verifying"}},
+		{"verify", "auditor", "", "step", []string{"e2e:audit"},
+			"checker-1", nil},
 	}
-	for {
-		b.api(ctx, http.MethodGet, "/cards/"+task, nil, &card)
-		if card.Status == "merged" {
-			return
+	for _, s := range steps {
+		var got struct {
+			Step struct {
+				Name     string   `json:"name"`
+				Agent    string   `json:"agent"`
+				Model    string   `json:"model"`
+				Source   string   `json:"source"`
+				Skills   []string `json:"skills"`
+				Enforced bool     `json:"enforced"`
+			} `json:"step"`
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s is %q %s after the push webhook; want merged", task, card.Status, mergeDeadline)
+		b.tool(ctx, sess, "card_get", map[string]any{"key": task}, &got)
+		if st := got.Step; st.Name != s.name || st.Agent != s.agent || st.Model != s.model || st.Source != s.source ||
+			!slices.Equal(st.Skills, s.skills) || !st.Enforced {
+			t.Fatalf("step = %+v; want %+v", st, s)
 		}
-		time.Sleep(200 * time.Millisecond)
+
+		b.refused(ctx, sess, "card_pick", map[string]any{"agent": s.wrong, "key": task, "model": s.model},
+			"is for "+s.agent+" agents in its "+s.name+" step")
+		if keys := b.ready(ctx, sess, repo.Hash, s.wrong, s.model, 1); len(keys) != 0 {
+			t.Fatalf("card_wait offers %s %v in the %s step; want none", s.wrong, keys, s.name)
+		}
+		agent := s.agent + "-1"
+		if s.model != "" {
+			b.refused(ctx, sess, "card_pick", map[string]any{"agent": agent, "key": task, "model": "opus"},
+				"is for model "+s.model+" in its "+s.name+" step")
+		}
+		if keys := b.ready(ctx, sess, repo.Hash, agent, s.model, 10); !slices.Equal(keys, []string{task}) {
+			t.Fatalf("card_wait offers %s %v in the %s step; want %s", agent, keys, s.name, task)
+		}
+		var pick struct {
+			PickToken string `json:"pick_token"`
+		}
+		b.tool(ctx, sess, "card_pick", map[string]any{"agent": agent, "key": task, "model": s.model}, &pick)
+		// held is a holder's call by the step's agent.
+		held := func(more map[string]any) map[string]any {
+			args := map[string]any{"agent": agent, "key": task, "pick_token": pick.PickToken, "text": "e2e: " + s.name}
+			maps.Copy(args, more)
+			return args
+		}
+		unreported := "skills not reported: " + s.skills[len(s.skills)-1]
+		short := s.skills[:len(s.skills)-1]
+
+		if s.name == "verify" {
+			b.refused(ctx, sess, "card_pass", held(map[string]any{"skills": short}), unreported)
+			b.tool(ctx, sess, "card_pass", held(map[string]any{"skills": s.skills}), nil)
+			continue
+		}
+		if s.name == "process" {
+			b.tool(ctx, sess, "card_link", map[string]any{"agent": agent, "key": task, "pick_token": pick.PickToken, "branch": "e2e/handover"}, nil)
+		}
+		for i, to := range s.moves {
+			last := i == len(s.moves)-1
+			move := map[string]any{"to": to}
+			if last {
+				move["skills"] = short
+				b.refused(ctx, sess, "card_status", held(move), unreported)
+				move["skills"] = s.skills
+			}
+			var moved struct {
+				Status     string `json:"status"`
+				HandedOver bool   `json:"handedOver"`
+			}
+			b.tool(ctx, sess, "card_status", held(move), &moved)
+			if moved.Status != to || moved.HandedOver != last {
+				t.Fatalf("card_status to %s = %+v; want handed over %v", to, moved, last)
+			}
+		}
+		b.refused(ctx, sess, "card_comment", held(nil), "forbidden")
 	}
+	b.land(ctx, task)
 }
 
 // board is a running cardout serve with its database and the fake GitHub it reads.
@@ -189,6 +310,34 @@ func (b *board) file(ctx context.Context, repo, typ, subject string, parent *str
 	return card.Key
 }
 
+// land pushes a commit with the trailer of key, sends its push webhook and waits for the merge
+// check to mark the card merged.
+func (b *board) land(ctx context.Context, key string) {
+	b.t.Helper()
+	_, ans, err := b.gh.PushTrailer(ctx, b.srv.URL, "feat: e2e agent flow", "Cardout", key)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if ans.Code != http.StatusAccepted {
+		b.t.Fatalf("push webhook = %d %s", ans.Code, ans.Body)
+	}
+
+	deadline := time.Now().Add(mergeDeadline)
+	var card struct {
+		Status string `json:"status"`
+	}
+	for {
+		b.api(ctx, http.MethodGet, "/cards/"+key, nil, &card)
+		if card.Status == "merged" {
+			return
+		}
+		if time.Now().After(deadline) {
+			b.t.Fatalf("%s is %q %s after the push webhook; want merged", key, card.Status, mergeDeadline)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 // session opens an MCP session on /mcp, closed when the test ends.
 func (b *board) session(ctx context.Context) *mcp.ClientSession {
 	b.t.Helper()
@@ -201,9 +350,8 @@ func (b *board) session(ctx context.Context) *mcp.ClientSession {
 	return sess
 }
 
-// tool calls the MCP tool name and decodes its JSON answer into out; a tool error fails the
-// test.
-func (b *board) tool(ctx context.Context, sess *mcp.ClientSession, name string, args map[string]any, out any) {
+// call calls the MCP tool name and returns its answer's text and whether it is a tool error.
+func (b *board) call(ctx context.Context, sess *mcp.ClientSession, name string, args map[string]any) (string, bool) {
 	b.t.Helper()
 	res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
@@ -215,12 +363,42 @@ func (b *board) tool(ctx context.Context, sess *mcp.ClientSession, name string, 
 			text.WriteString(tc.Text)
 		}
 	}
-	if res.IsError {
-		b.t.Fatalf("%s: %s", name, text.String())
+	return text.String(), res.IsError
+}
+
+// tool calls the MCP tool name and decodes its JSON answer into out; a tool error fails the
+// test.
+func (b *board) tool(ctx context.Context, sess *mcp.ClientSession, name string, args map[string]any, out any) {
+	b.t.Helper()
+	text, failed := b.call(ctx, sess, name, args)
+	if failed {
+		b.t.Fatalf("%s: %s", name, text)
 	}
 	if out != nil {
-		if err := json.Unmarshal([]byte(text.String()), out); err != nil {
-			b.t.Fatalf("%s: decode %s: %v", name, text.String(), err)
+		if err := json.Unmarshal([]byte(text), out); err != nil {
+			b.t.Fatalf("%s: decode %s: %v", name, text, err)
 		}
 	}
+}
+
+// refused calls the MCP tool name, which must answer a tool error that contains want.
+func (b *board) refused(ctx context.Context, sess *mcp.ClientSession, name string, args map[string]any, want string) {
+	b.t.Helper()
+	if text, failed := b.call(ctx, sess, name, args); !failed || !strings.Contains(text, want) {
+		b.t.Fatalf("%s = %s (error %v); want an error with %q", name, text, failed, want)
+	}
+}
+
+// ready returns the keys card_wait offers agent on model in repo, none after seconds without any.
+func (b *board) ready(ctx context.Context, sess *mcp.ClientSession, repo, agent, model string, seconds int) []string {
+	b.t.Helper()
+	var out struct {
+		Cards []card `json:"cards"`
+	}
+	b.tool(ctx, sess, "card_wait", map[string]any{"repo": repo, "agent": agent, "model": model, "timeout_seconds": seconds}, &out)
+	keys := []string{}
+	for _, c := range out.Cards {
+		keys = append(keys, c.Key)
+	}
+	return keys
 }
