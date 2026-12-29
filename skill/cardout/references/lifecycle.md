@@ -12,6 +12,11 @@ board's details the protocol leaves out.
 
 - **Merged cards.** Only a human on the board may close a `merged` card; `mcp__cardout__card_close` on one answers
   `forbidden`.
+- **Steps.** `step` is `null` for a card in any other status than `queued` to `verifying`, one that has passed, and a
+  goal `queued` only because its cards are. Its `source` says where `agent` and `model` come from: `step` or `card` (the
+  card's own), `rules` (the repository's) or `""`. A handover logs a `release` event by the old holder,
+  `Handed over: ...`, and reported skills a `link` event. `has no branch to hand over` means the push and `card_link`
+  were skipped. A goal's planning ends by filing its cards, so its skills are not checked: run them all the same.
 - **Epics and stories.** The derived status is `initial`, `queued` while any child has started, and `closed` when
   every child is closed. The pick, `pick_token`, `agent` prefix and `onMissingAc` work as for a task. A `card_pass`
   makes the goal `merged` with no merge check. Filing a card above a goal in the tree reopens it too. A human may
@@ -79,13 +84,15 @@ a worker never does, and `auto` never queues.
 |                              |             | An empty goal: itself.                                                 |
 | `mcp__cardout__card_pick`    | any agent   | Hold the card. Status unchanged (or `blocked` for missing AC).         |
 | `mcp__cardout__card_status`  | holder      | Next status with a comment; back to `processing` on a change request.  |
+|                              |             | `skills`: those run in the step it leaves. May hand the card over.     |
 | `mcp__cardout__card_comment` | holder      | Leave a work note. Renews the pick.                                    |
 | `mcp__cardout__card_renew`   | holder      | Renew the pick without a move or comment.                              |
 | `mcp__cardout__card_fail`    | holder      | Verification failed: back to `processing`; `blocked` at `maxRetries`.  |
+|                              |             | May hand the card over.                                                |
 | `mcp__cardout__card_status`  | holder      | With `changes_requested` `true`: `verifying` → `processing` after a    |
 | (`changes_requested`)        |             | review asked for changes; `blocked` at `maxReviewRounds`.              |
 | `mcp__cardout__card_pass`    | holder      | Verification passed. Stays `verifying`; the server's merge check runs. |
-|                              |             | An epic or story: `merged`.                                            |
+|                              |             | An epic or story: `merged`. `skills`: those run in the `verify` step.  |
 | `mcp__cardout__card_block`   | holder      | Hand the card to a human with what it needs. Clears the pick.          |
 |                              |             | `cause`: see [Block cause](protocol.md#block-cause).                   |
 | `mcp__cardout__card_close`   | holder      | End a card that is no longer needed, saying why. Clears the pick.      |
@@ -98,4 +105,5 @@ board order, a page of at most 500 cards by default: while `next_cursor` is set,
 `mcp__cardout__card_wait` (`repo`, `exclude?`, `timeout_seconds?`: waits up to 120 s for unpicked `queued` to
 `verifying` tasks and bugs not in `exclude`; with `goals` `true` also unpicked `verifying` epics and stories; with
 `plan` `true` also unpicked empty goals in `queued` or `planning`; an empty list on timeout).
+`agent` and `model` leave out the cards whose step is for somebody else.
 `auto` passes `timeout_seconds` 25: the MCP client times out on 60 or more.

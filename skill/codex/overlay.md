@@ -38,6 +38,12 @@ The Codex CLI ([`openai/codex`](https://github.com/openai/codex)) differs from t
   (`codex -m <model>`), else `model` in the profile in use or in `~/.codex/config.toml`
   ([config](https://learn.chatgpt.com/docs/config-file/config-reference)). When none of these says, ask the user;
   never guess one.
+- **Steps.** Codex cannot start a worker on another model, nor change its own during a run: it works only the steps
+  for `codex` agents, or any agent, on the model it runs on. Any other step waits. Tell the user which model it waits
+  for; a new session started with `codex -m <model>` takes it.
+- **Skills.** A skill of a card's `step` counts as installed only when Codex lists it in this session. Any other
+  cannot be found, even when another agent on this machine has it; what follows is the protocol's
+  [Working a card](references/protocol.md#working-a-card), Skills.
 - **Shell.** Codex runs `git`, `gh` and the rules' `verify` commands through its shell tool. Its default
   `workspace-write` sandbox has no network, so `git push` and `gh` need the user's approval, or
   `network_access = true` under `[sandbox_workspace_write]` only when the user chose it. Headless runs use

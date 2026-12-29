@@ -40,6 +40,12 @@ Grok Build ([`xai-org/grok-build`](https://github.com/xai-org/grok-build)) diffe
   (`grok -m <model>`), else `GROK_DEFAULT_MODEL`, else `[models] default` in `~/.grok/config.toml`
   ([settings](https://docs.grok.com/build/settings/reference)). Grok does not tell a running agent its model, so when
   none of these says, ask the user; never guess one.
+- **Steps.** Grok cannot start a worker on another model, nor change its own during a run: it works only the steps
+  for `grok` agents, or any agent, on the model it runs on. Any other step waits. Tell the user which model it waits
+  for; a new session started with `grok -m <model>` takes it.
+- **Skills.** A skill of a card's `step` counts as installed only when Grok lists it in this session. Any other
+  cannot be found, even when another agent on this machine has it; what follows is the protocol's
+  [Working a card](references/protocol.md#working-a-card), Skills.
 - **Shell.** Grok runs `git`, `gh` and the rules' `verify` commands through its shell tool. Headless runs use
   `grok -p`, with `--always-approve` only when the user chose it
   ([headless](https://docs.grok.com/build/cli/headless-scripting)).

@@ -58,12 +58,14 @@ worker.
 1. **Choose the cards** by [Scheduling](references/protocol.md#scheduling): the goal the user named, in board order,
    confirmed once; or, under `auto`, only what `card_wait` returns ([Auto](references/protocol.md#auto)).
 2. **Run the loop** of [The loop](references/protocol.md#the-loop): earlier pull requests and restacks first, then
-   the next card.
+   the next card. A card whose `step` is for another kind of agent, or a model you do not run on, is left to it and
+   [waits](references/protocol.md#run-list).
 3. **Work each card** through [Working a card](references/protocol.md#working-a-card): `card_pick` with the next
    worker name `<prefix>-<id>-<n>` and your full model ID as `model`, read it with `card_get`, then plan, build on
    its own branch from its base, verify and land. Keep the `pick_token` the pick returns only while you hold the
    card, pass it on every holder tool, and renew with `card_renew` before every build, verify or full test run
-   ([Picking and holding](references/protocol.md#picking-and-holding)).
+   ([Picking and holding](references/protocol.md#picking-and-holding)). Its rules on the card's
+   `step`, its skills and handovers come first ([Working a card](references/protocol.md#working-a-card)).
 4. **Goals.** A `verifying` epic or story is verified, never built
    ([Goal verification](references/protocol.md#goal-verification)); an empty one is planned
    ([Goal planning](references/protocol.md#goal-planning)).
@@ -91,4 +93,4 @@ protocol or the repository's rules.
 ## Platform notes
 
 Each agent adds here only what its platform does differently: how it registers the MCP server, where it keeps
-these files, how it runs shell commands and asks the user. Everything else stays as above.
+these files, how it runs shell commands and skills and asks the user. Everything else stays as above.
