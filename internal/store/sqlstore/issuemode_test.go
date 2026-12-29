@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,8 +37,8 @@ func wantMode(t *testing.T, s *SQL, repo, mode string) {
 	}
 }
 
-// TestAgentCannotRaiseIssueSync: neither text an agent sends turns on filing issues, but it keeps
-// one in force and may lower it.
+// TestAgentCannotRaiseIssueSync: neither text an agent sends turns on filing issues, but either may
+// lower it, and rules_yaml keeps one in force; the home defaults do not.
 func TestAgentCannotRaiseIssueSync(t *testing.T) {
 	ctx := context.Background()
 	for route, tc := range map[string]struct {
@@ -79,10 +80,117 @@ func TestAgentCannotRaiseIssueSync(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if route == "defaults_yaml" {
+				send("all", "linked", core.FromBuiltIn)
+				return
+			}
 			send("all", "all", tc.from)
 			send("linked", "linked", tc.from)
 			send("all", "linked", core.FromBuiltIn)
 		})
+	}
+}
+
+// TestLosingTheFileStopsFilingIssues: once the default branch's file no longer asks for issues, or is
+// gone, nothing an agent sent keeps them on: neither the home defaults nor the rules_yaml that stood in
+// for the file while it could not be read. The waiting cards stop waiting.
+func TestLosingTheFileStopsFilingIssues(t *testing.T) {
+	ctx := context.Background()
+	home := issueSyncYAML("all")
+	remote := func(text []byte) func(*testing.T, *SQL) {
+		return func(t *testing.T, s *SQL) {
+			t.Helper()
+			if _, _, err := s.SyncRules(ctx, repoA, text, core.SourceRemote, core.System); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	agent := func(t *testing.T, s *SQL) {
+		t.Helper()
+		if _, _, err := s.SyncRules(ctx, repoA, []byte("version: 1\ngithub:\n  issue_sync: all\nverify:\n  - from agent\n"), core.SourceAgent, agentA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		before, lose func(*testing.T, *SQL)
+		verify       []string
+	}{
+		"home defaults, key removed":  {nil, remote([]byte("version: 1\n")), []string{}},
+		"home defaults, file deleted": {nil, remote(nil), []string{}},
+		"rules_yaml, key removed":     {agent, remote([]byte("version: 1\n")), []string{}},
+		"rules_yaml, file deleted":    {agent, remote(nil), []string{"from agent"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := fixture(t)
+			setMode(t, s, repoA, "all")
+			if _, _, err := s.SyncDefaults(ctx, repoA, home, agentA); err != nil {
+				t.Fatal(err)
+			}
+			if tc.before != nil {
+				tc.before(t, s)
+			}
+			wantMode(t, s, repoA, "all")
+			key := waitingCard(t, s, "one").Key
+			if _, err := s.IssueCreating(ctx, key); err != nil {
+				t.Fatal(err)
+			}
+			audits, logs := len(auditOf(t, s, core.DefaultWorkspace)), len(dumpRows(t, s.db, "SELECT at FROM repo_rules_log"))
+			for range 2 { // the second read finds nothing to lower
+				tc.lose(t, s)
+				wantMode(t, s, repoA, "linked")
+				if got, never := createState(t, s, key), createState(t, s, ka(1)); got != never {
+					t.Fatalf("waiting card = %s, want %s", got, never)
+				}
+			}
+			r, err := s.GetRules(ctx, repoA)
+			if err != nil || !slices.Equal(r.Verify, tc.verify) {
+				t.Fatalf("verify = %v, %v; want %v", r.Verify, err, tc.verify)
+			}
+			sources, _, err := s.RulesSources(ctx, repoA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := sources["github.issue_sync"]; got != core.FromBuiltIn {
+				t.Fatalf("source = %q, want %q", got, core.FromBuiltIn)
+			}
+			after := auditOf(t, s, core.DefaultWorkspace)
+			if len(after) != audits+1 {
+				t.Fatalf("audit rows %d -> %d, want one more", audits, len(after))
+			}
+			change := after[slices.IndexFunc(after, func(e core.AuditEntry) bool { return e.Action == core.AuditRulesChange })]
+			if changed := fmt.Sprint(detail(t, change)["changed"]); !strings.Contains(changed, "issueSync") || change.Actor.Name != core.System.Name {
+				t.Fatalf("audit = %+v", change)
+			}
+			if tc.before != nil && len(tc.verify) > 0 {
+				if n := len(dumpRows(t, s.db, "SELECT at FROM repo_rules_log")); n != logs+1 {
+					t.Fatalf("rules log rows %d -> %d, want one more", logs, n)
+				}
+				if repo, _ := s.getRepo(ctx, s.db, repoA); core.Deref(repo.RulesSource) != core.SourceAgent || core.Deref(repo.RulesSyncedBy) != agentA.Name {
+					t.Fatalf("repo = %+v, want the rules still the agent's", repo)
+				}
+				agent(t, s) // it cannot turn them on again
+				wantMode(t, s, repoA, "linked")
+			}
+			// the home defaults sent again, or changed, do not either
+			for _, text := range [][]byte{home, append(slices.Clone(home), "verify:\n  - home\n"...)} {
+				if _, _, err := s.SyncDefaults(ctx, repoA, text, agentA); err != nil {
+					t.Fatal(err)
+				}
+				wantMode(t, s, repoA, "linked")
+			}
+		})
+	}
+}
+
+// TestHomeDefaultsLeaveTheFilesMode: the home defaults do not lower what the repository's file asks for.
+func TestHomeDefaultsLeaveTheFilesMode(t *testing.T) {
+	s := fixture(t)
+	setMode(t, s, repoA, "all")
+	for _, mode := range []string{"all", "off"} {
+		if _, _, err := s.SyncDefaults(context.Background(), repoA, issueSyncYAML(mode), agentA); err != nil {
+			t.Fatal(err)
+		}
+		wantMode(t, s, repoA, "all")
 	}
 }
 
@@ -228,6 +336,53 @@ func TestMigrationIssueSyncMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantMode(t, openConfig(t, cfg), repoA, "linked")
+}
+
+// TestMigrationDownPassesOverWhatOffHeldBack: a version without the mode finds no event to send that
+// off held back, and every other repository as it was; the upgrade puts off in force again.
+func TestMigrationDownPassesOverWhatOffHeldBack(t *testing.T) {
+	ctx := context.Background()
+	cfg := testDB(t)
+	s := openConfig(t, cfg)
+	cards := map[string]string{}
+	hashes := map[string]string{}
+	for i, mode := range []string{"off", "linked"} {
+		r, err := s.CreateRepo(ctx, core.NewRepo{URL: "https://github.com/o/" + mode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := s.ImportIssues(ctx, r.Hash, []core.NewIssue{newIssue(i+1, "task", mode)}, human)
+		if err != nil {
+			t.Fatal(err)
+		}
+		setMode(t, s, r.Hash, mode)
+		hashes[mode], cards[mode] = r.Hash, out.Imported[0].Key
+		if _, err := s.Comment(ctx, cards[mode], "unsent", human); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.IssueSyncFailed(ctx, cards[mode], "late", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := MigrateDownTo(ctx, cfg, 42); err != nil || v != 42 {
+		t.Fatalf("MigrateDownTo = %d, %v", v, err)
+	}
+	db, _ := providerOn(t, cfg)
+	got := dumpRows(t, db, `SELECT c.key, c.issue_sync_error, c.issue_sync_attempts, c.issue_sync_at IS NULL,
+		(SELECT COUNT(*) FROM activity a WHERE a.card = c.key AND a.seq > c.issue_sync_seq) FROM cards c ORDER BY c.issue_number`)
+	if len(got) != 2 || !strings.HasPrefix(got[0], "["+cards["off"]+" <nil> 0 ") || !strings.HasSuffix(got[0], " 0]") ||
+		!strings.HasPrefix(got[1], "["+cards["linked"]+" late 1 ") || strings.HasSuffix(got[1], " 0]") {
+		t.Fatalf("cards after the down migration = %v", got)
+	}
+	s = openConfig(t, cfg)
+	wantMode(t, s, hashes["off"], "off")
+	setMode(t, s, hashes["off"], "linked")
+	if got, _ := dueKeys(t, s); !slices.Equal(got, []string{cards["linked"]}) {
+		t.Fatalf("due after the upgrade = %v, want only %s", got, cards["linked"])
+	}
 }
 
 // TestMigrationKeepsIssueSyncMode: a mode in rules kept through a downgrade is in force again after

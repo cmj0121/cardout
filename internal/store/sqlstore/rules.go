@@ -90,7 +90,11 @@ func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source st
 			return err
 		}
 		if source == core.SourceRemote && text == nil && row.source.String == core.SourceAgent {
-			// The default branch has no .cardout.yaml: the rules an agent sent stay in force.
+			// The default branch has no .cardout.yaml: the rules an agent sent stay in force, but for
+			// filing issues, which only that file may ask for.
+			if err := s.lowerIssueMode(ctx, tx, repo, row, by); err != nil {
+				return err
+			}
 			if r, err = s.rules(ctx, tx, repo); err != nil {
 				return err
 			}
@@ -268,7 +272,8 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 		r.Visibility, sources[visibilityKey] = "private", core.FromBuiltIn
 	}
 	oldMode := issueMode(row.rules)
-	if r.IssueSync == core.IssueSyncAll && agentSent(source, sources, issueSyncKey) && oldMode != core.IssueSyncAll {
+	if r.IssueSync == core.IssueSyncAll && (sources[issueSyncKey] == core.FromHome ||
+		agentSent(source, sources, issueSyncKey) && oldMode != core.IssueSyncAll) {
 		r.IssueSync, sources[issueSyncKey] = core.IssueSyncLinked, core.FromBuiltIn
 	}
 	newJSON, err := json.Marshal(r)
@@ -293,15 +298,7 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 		repo, string(newJSON), at, by.Name, source, string(text), defaultsText, sentBy, string(sourcesJSON), r.IssueSync); err != nil {
 		return core.Rules{}, err
 	}
-	if err := s.leaveIssueMode(ctx, tx, repo, oldMode, r.IssueSync); err != nil {
-		return core.Rules{}, err
-	}
-	if _, err := tx.ExecContext(ctx,
-		s.q("INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, actor_member, old_rules, new_rules, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
-		repo, at, by.Kind, by.Name, cmp.Or(by.Member, store.TokenMember(ctx)), row.rules, string(newJSON), source); err != nil {
-		return core.Rules{}, err
-	}
-	if err := s.auditRules(ctx, tx, repo, row.rules, newJSON, yamlHash, source, by); err != nil {
+	if err := s.rulesChanged(ctx, tx, repo, row.rules, newJSON, r.IssueSync, at, yamlHash, source, by); err != nil {
 		return core.Rules{}, err
 	}
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE repos SET rules_hash = ? WHERE hash = ?"), core.NonEmpty(yamlHash), repo); err != nil {
@@ -313,6 +310,57 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 		}
 	}
 	return r, nil
+}
+
+// rulesChanged settles the cards of repo, logs and audits once its stored rules went from old to
+// next, whose issue sync mode is mode.
+func (s *SQL) rulesChanged(ctx context.Context, tx *sql.Tx, repo string, old sql.NullString, next []byte, mode, at, yamlHash, source string, by core.Actor) error {
+	if err := s.leaveIssueMode(ctx, tx, repo, issueMode(old), mode); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		s.q("INSERT INTO repo_rules_log (repo, at, actor_kind, actor_name, actor_member, old_rules, new_rules, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
+		repo, at, by.Kind, by.Name, cmp.Or(by.Member, store.TokenMember(ctx)), old, string(next), source); err != nil {
+		return err
+	}
+	return s.auditRules(ctx, tx, repo, old, next, yamlHash, source, by)
+}
+
+// lowerIssueMode turns filing issues off, down to linked, in the rules of row, which an agent sent,
+// once a read of the default branch found no file asking for it. The rest of the rules stays, and so
+// does who sent them.
+func (s *SQL) lowerIssueMode(ctx context.Context, tx *sql.Tx, repo string, row rulesRow, by core.Actor) error {
+	if issueMode(row.rules) != core.IssueSyncAll {
+		return nil
+	}
+	r, err := s.rules(ctx, tx, repo)
+	if err != nil {
+		return err
+	}
+	r.IssueSync = core.IssueSyncLinked
+	next, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	var raw, yamlHash sql.NullString
+	if err := tx.QueryRowContext(ctx, s.q("SELECT rr.sources, r.rules_hash FROM repo_rules rr JOIN repos r ON r.hash = rr.repo WHERE rr.repo = ?"), repo).
+		Scan(&raw, &yamlHash); err != nil {
+		return err
+	}
+	var sources map[string]string
+	if raw.Valid && json.Unmarshal([]byte(raw.String), &sources) == nil && sources != nil {
+		sources[issueSyncKey] = core.FromBuiltIn
+		text, err := json.Marshal(sources)
+		if err != nil {
+			return err
+		}
+		raw.String = string(text)
+	}
+	if _, err := tx.ExecContext(ctx, s.q("UPDATE repo_rules SET rules = ?, sources = ?, issue_sync = ? WHERE repo = ?"),
+		string(next), raw, r.IssueSync, repo); err != nil {
+		return err
+	}
+	return s.rulesChanged(ctx, tx, repo, row.rules, next, r.IssueSync, s.stamp(), yamlHash.String, core.SourceRemote, by)
 }
 
 // auditRules writes, when the rules of repo change from old to next, a rules.change row naming
@@ -391,7 +439,9 @@ func (s *SQL) leaveIssueMode(ctx context.Context, tx *sql.Tx, repo, old, next st
 	return err
 }
 
-// The RuleKeys entries an agent may keep or lower, but never raise.
+// The RuleKeys entries an agent may keep or lower, but never raise. The home defaults do not even
+// keep issueSyncKey: only rules_yaml does, which may stand in for a file the server cannot read for a
+// while.
 const (
 	visibilityKey = "seo.visibility"
 	issueSyncKey  = "github.issue_sync"

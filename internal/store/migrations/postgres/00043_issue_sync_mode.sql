@@ -7,4 +7,9 @@ UPDATE repo_rules SET issue_sync = 'off' WHERE rules LIKE '%"issueSync":"off"%';
 UPDATE repo_rules SET issue_sync = 'all' WHERE rules LIKE '%"issueSync":"all"%';
 
 -- +goose Down
+-- A version without the mode sends every linked card's events: those of a repository that is off are
+-- passed over first, as when it is turned on again.
+UPDATE cards SET issue_sync_error = NULL, issue_sync_attempts = 0, issue_sync_at = NULL, issue_sync_seq = COALESCE(
+	(SELECT MAX(a.seq) FROM activity a WHERE a.card = cards.key AND a.seq > cards.issue_sync_seq), issue_sync_seq)
+	WHERE issue_number IS NOT NULL AND repo IN (SELECT repo FROM repo_rules WHERE issue_sync = 'off');
 ALTER TABLE repo_rules DROP COLUMN issue_sync;
