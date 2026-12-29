@@ -616,6 +616,9 @@ Codex 發現問題時，`card_fail` 會把 card 送回 `processing`，也就是�
   適用的 agent 重新驗證並通過；這段期間完成的 merge，會在它通過之後算數。
 - **Agent 有在執行，但認領被拒。** 它回報的 model 與步驟指定的不符（見 [MCP](mcp.zh-TW.md#輸入)）。報告會寫
   `skipped (model <m> unavailable)`。
+- **記錄的 branch 不是這張 card 的。** Claude Code 會留下這張 card，並回報 `skipped (branch <name> is not the card's)`；Codex 與
+  Grok 則會提出問題並 block 它。請在看板上更正或清除 card 的 branch，已經 `blocked` 的 card 還要移出 `blocked`。略過這張 card
+  的那次執行不會再處理它，請重新開始一次執行。
 - **Agent 無法離開步驟。** Agent 明明執行過 skill，卻收到 `skills not reported`，表示它的 CardOut skill 太舊，請更新。缺少列出的
   skill 時，agent 會 block card 並指出是哪個 skill。
 
@@ -686,7 +689,7 @@ Pull request 合併後，coordinator 呼叫 `repo_sync`，讓伺服器立刻執�
 新 card 的 branch 名稱為 `<type>/<slug>`，例如 `feat/delete-repo`：先是 conventional commit 類型，再接取自 subject
 的幾個英文小寫字，只用 `[a-z0-9-]`，不帶 card key。card 的 `branch` 欄位與 commit trailer 負責兩者的對應。本機或
 `origin` 已有同名 branch 時，依序加上 `-2`、`-3`。已有 branch 的 card 沿用原本的 branch，因此 restack、land fix
-與 review 修改的流程不變。
+與 review 修改的流程不變。Card 記錄的 branch 上有這張 card 的 commit 時，agent 才會使用它。
 
 ### 共用上層的 card
 

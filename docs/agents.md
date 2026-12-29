@@ -697,6 +697,10 @@ Some cards wait for another reason:
   agent the step is for. A merge made in the meantime counts once it has passed.
 - **The agent runs, but its pick is refused.** The model it reports does not match the step's (see
   [MCP](mcp.md#inputs)). The report says `skipped (model <m> unavailable)`.
+- **The recorded branch is not the card's.** Claude Code leaves the card and reports
+  `skipped (branch <name> is not the card's)`. Codex and Grok block it with a question instead. Correct or clear the
+  card's branch on the board, and move a blocked card out of `blocked`. A run that skipped the card does not take it
+  again: start a new one.
 - **The agent cannot leave the step.** `skills not reported` from an agent that did run them means its CardOut skill is
   too old: update it. An agent that lacks a listed skill blocks the card and names the skill.
 
@@ -772,7 +776,8 @@ to fix and land it, once per run, and that one takes a slot again.
 A new card's branch is `<type>/<slug>`, such as `feat/delete-repo`: the conventional commit type, then a few
 lowercase words from the subject in `[a-z0-9-]`, never the card key. The card's `branch` and the commit trailer
 link the two. A name already taken, locally or on `origin`, gets `-2`, `-3` and so on. A card that already has a
-branch keeps its branch, so restacks, land fixes and review changes work as before.
+branch keeps its branch, so restacks, land fixes and review changes work as before. An agent uses a card's recorded
+branch only when it holds that card's commits.
 
 ### Cards that share a parent
 
