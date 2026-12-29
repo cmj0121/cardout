@@ -24,6 +24,8 @@ the author dreams of and needs, nothing more: DDD, Dream-Driven Development.
 - **A live kanban board** that shows every card an agent files, picks or moves, without a reload.
 - **Agents work through a skill and MCP**: Claude Code files cards from a prompt, then plans, builds, verifies and
   lands each one in its own sub-agent and git worktree.
+- **Each step can have its own agent**: plan, process and verify can each name an agent, a model and the skills it must
+  run, and the card is [handed from one agent to the next](docs/agents.md#a-card-worked-by-several-agents).
 - **Humans stay in charge**: agents work only the cards a human queued, and a `blocked` card always waits for one.
 - **Git decides `merged`**: a card is merged when a commit carrying its key lands on the default branch.
 - **Rules live with the code** in `.cardout.yaml`, read from the default branch.

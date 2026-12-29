@@ -121,8 +121,8 @@ the server's MCP endpoint can send them, and only a repository with `inherit: fa
 
 The server generates the repository hash when the repository is registered, and it never changes. A card that
 lacks required acceptance criteria is blocked before any work starts. When the handle time runs out, the card keeps
-its status and any agent can pick it again. When a human moves a card out of `blocked`, its merge check count starts
-again.
+its status and any agent it is for can pick it again. When a human moves a card out of `blocked`, its merge check
+count starts again.
 
 See [Cards](cards.md) for card keys and [Lifecycle](lifecycle.md) for how these rules shape a card's path.
 
@@ -303,10 +303,11 @@ agents:
 
 Each entry is a skill name, 1..100 characters of letters, digits, `-`, `_`, `:` and `/`, such as `wisdom:code`; up
 to 20 of them, each listed once. A value that is not a list, a bad name or a duplicate is rejected as `invalid`.
-The coordinator passes the list in every sub-agent brief, and each sub-agent invokes the skills in the listed order
-while it works its card, letting each one do the part it fits, such as building, reviewing or committing. It
-records in a card comment which skills it ran. A sub-agent that cannot find a listed skill does not skip it: it
-blocks the card, naming the missing skill. **Repo setup** on the board shows the list under **Required skills**.
+The list holds for every [step](#steps) that has no list of its own. The coordinator passes it in every sub-agent brief,
+and each sub-agent invokes the skills in the listed order while it works its card, letting each one do the part it fits,
+such as building, reviewing or committing. It records in a card comment which skills it ran; the server does not check
+them. A sub-agent that cannot find a listed skill does not skip it: it blocks the card, naming the missing skill.
+**Repo setup** on the board shows the list under **Required skills**.
 Without the key, agents work cards as before. To name different skills for planning, building and verifying, or to
 have the server insist on them, use [steps](#steps).
 
@@ -335,11 +336,11 @@ agents:
       skills: [wisdom:review, wisdom:test]
 ```
 
-**Before you set it.** The server enforces steps, but the CardOut skill does not work with them yet: that part ships
-next. Until then an agent does not report its skills, so its card cannot leave a step that lists some, and it does not
-expect to lose a card to another agent. Set steps only once every agent's CardOut skill supports them, and every server
-that reads the file runs a release that knows the key (see
-[going back to a release before version 42](modes.md#storage)).
+**Before you set it.** Upgrade every server that reads the file to a release that knows the key first: an older one
+refuses the whole file (see [going back to a release before version 42](modes.md#storage)). Then update the CardOut skill
+of every agent. An older skill does not report the skills it ran, so its card cannot leave a step that lists some, and it
+does not expect to lose a card to another agent. Name only agents you run: a step for one that is not running leaves its
+cards waiting (see [what to do then](agents.md#when-a-card-waits-for-an-agent-that-is-not-running)).
 
 Every key is optional. In its step, a card is offered to and picked by only an agent whose name starts with `agent`,
 ignoring case, on a `model` that matches (see [the match](mcp.md#inputs)). When a card moves into a step for somebody

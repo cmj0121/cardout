@@ -111,7 +111,7 @@ Home 全域預設與[只留在本機的規則](#只留在本機的規則)有相�
 | **步驟**                     | 由哪個 agent、哪個 model 規劃、實作與驗證 card，以及各自必須執行的 skill。          |
 
 儲存庫 hash 由伺服器在儲存庫註冊時產生，永不變更。缺少必要 acceptance criteria 的 card 會在開始工作前就被設為 `blocked`。
-處理期限到期時，card 保持原本的狀態，任何 agent 都能再次認領它。
+處理期限到期時，card 保持原本的狀態，它適用的任何 agent 都能再次認領它。
 人類將 card 移出 `blocked` 時，merge 檢查次數會重新計算。
 
 Card 鍵值請見 [Card](cards.zh-TW.md)；這些規則如何影響 card 的路徑，請見[生命週期](lifecycle.zh-TW.md)。
@@ -281,10 +281,11 @@ agents:
 ```
 
 每一項是一個 skill 名稱，由 1..100 個英文字母、數字、`-`、`_`、`:` 與 `/` 組成，例如 `wisdom:code`；最多 20 個，
-每個只能列一次。不是清單的值、不合格的名稱或重複的名稱，都會以 `invalid` 拒絕。coordinator 會把這份清單放進每個
-sub-agent 的 brief，每個 sub-agent 在處理 card 時依列出的順序呼叫這些 skill，讓每個 skill 負責它適合的部分，例如
-實作、審查或 commit，並在 card 留言中記錄它執行了哪些 skill。找不到某個列出的 skill 時，sub-agent 不會略過它，
-而是將 card 設為 blocked 並寫明缺少的 skill。看板上的 **Repo setup** 會在 **Required skills** 下顯示這份清單。
+每個只能列一次。不是清單的值、不合格的名稱或重複的名稱，都會以 `invalid` 拒絕。沒有自己清單的[步驟](#步驟)都套用這份清單。
+coordinator 會把它放進每個 sub-agent 的 brief，每個 sub-agent 在處理 card 時依列出的順序呼叫這些 skill，讓每個 skill 負責
+它適合的部分，例如實作、審查或 commit，並在 card 留言中記錄它執行了哪些 skill；伺服器不檢查這些 skill。找不到某個列出的
+skill 時，sub-agent 不會略過它，而是將 card 設為 blocked 並寫明缺少的 skill。
+看板上的 **Repo setup** 會在 **Required skills** 下顯示這份清單。
 沒有這個鍵時，agent 照舊處理 card。想為規劃、實作與驗證指定不同的 skill，或要伺服器強制執行，請用[步驟](#步驟)。
 
 ## 步驟
@@ -312,10 +313,10 @@ agents:
       skills: [wisdom:review, wisdom:test]
 ```
 
-**設定之前。** 伺服器已經會強制執行步驟，但 CardOut skill 還不支援，這部分會在下一步推出。在那之前，agent 不會回報它
-執行了哪些 skill，card 就離不開列有 skill 的步驟；agent 也不會料到 card 會轉交給別人。請等每個 agent 的 CardOut skill
-都支援步驟，而且每台會讀這個檔案的伺服器都已升級到認得這個鍵的版本，再開始設定（見
-[退回版本 42 之前的版本](modes.zh-TW.md#儲存)）。
+**設定之前。** 請先把每台會讀這個檔案的伺服器升級到認得這個鍵的版本，較舊的版本會拒絕整個檔案（見
+[退回版本 42 之前的版本](modes.zh-TW.md#儲存)）。接著更新每個 agent 的 CardOut skill。較舊的 skill 不會回報它執行了哪些
+skill，card 就離不開列有 skill 的步驟；它也不會料到 card 會轉交給別人。請只指定你有在執行的 agent：指定的 agent 沒有在執行
+時，card 會一直等待（見[處理方式](agents.zh-TW.md#card-等待的-agent-沒有在執行時)）。
 
 每個鍵都可以省略。card 處於某個步驟時，只有名稱以 `agent` 開頭（不分大小寫）、`model` 也[相符](mcp.zh-TW.md#輸入)的
 agent 會收到它，也才能認領它。card 進入由別人負責的步驟時，持有者的認領就此結束，下一個 agent 會透過 `card_wait`

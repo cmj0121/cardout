@@ -188,7 +188,8 @@ coordinator 再當 worker，不啟動輔助 agent。它的 run name 是 `codex-<
 card 的 `model` 以 token 比對 Codex worker 回報的 ID（見 [MCP](mcp.zh-TW.md#輸入)），所以寫 model ID 或其中連續的
 token：例如 Codex [config reference][codex-config] 中的範例 `gpt-6.1-sol`，或 `gpt-6.1` 對應任何 `gpt-6.1` model；
 `gpt-6` 則對不到 `gpt-6.1-sol`，因為 `.` 留在它的 token 裡。只有 card 需要該 model 時才設定：跑在其他 model 的
-Codex 會略過這張 card，因為它無法啟動另一個 model。
+Codex 會略過這張 card，因為它無法啟動另一個 model。設定了[步驟](repo-rules.zh-TW.md#步驟)時，它只處理適合目前 model 的步驟；
+其他步驟會等待，直到你用 `codex -m <model>` 以那個 model 開啟新的 session。
 
 #### Codex 卡片實測
 
@@ -289,7 +290,8 @@ coordinator 再當 worker，不啟動輔助 agent。它的 run name 是 `grok-<i
 card 的 `model` 以 token 比對 Grok worker 回報的 ID（見 [MCP](mcp.zh-TW.md#輸入)），所以寫 Grok 的 model ID 或其中
 連續的 token：例如 Grok [settings][grok-settings] 中的範例 ID `grok-build`，或 `grok-4` 對應 `grok-4` model，跑在
 `grok-40` 的 worker 不會認領。只有 card 需要該 model 時才設定：跑在其他 model 的 Grok 會略過這張 card，因為它無法
-啟動另一個 model。
+啟動另一個 model。設定了[步驟](repo-rules.zh-TW.md#步驟)時，它只處理適合目前 model 的步驟；其他步驟會等待，直到你用
+`grok -m <model>` 以那個 model 開啟新的 session。
 
 [grok-build]: https://github.com/xai-org/grok-build
 [grok-mcp]: https://docs.grok.com/build/features/mcp-servers
@@ -316,7 +318,8 @@ card 的 `model` 以 token 比對 Grok worker 回報的 ID（見 [MCP](mcp.zh-TW
 | **設定儲存庫**   | 以 git URL 註冊儲存庫；伺服器依該 URL 產生它的 hash。                           |
 
 Agent 可以認領任何處於 `queued`、`planning`、`processing` 或 `verifying` 且沒有人持有的 card，
-包括另一個 agent 做到一半留下的 card。它從不認領 `initial` 的 card：card 要由看板上的人類，或受託的 agent 排入佇列之後
+包括另一個 agent 做到一半留下的 card；card 或它的[步驟](repo-rules.zh-TW.md#步驟)指定給
+其他 agent 或 model 時除外。它從不認領 `initial` 的 card：card 要由看板上的人類，或受託的 agent 排入佇列之後
 才會被處理（見[生命週期](lifecycle.zh-TW.md#將-card-排入佇列)）。底下沒有任何 card 的 epic 或 story，即空目標，
 也像 task 一樣被排入佇列，並在 `queued` 或 `planning` 時被認領以進行規劃（見[規劃空目標](#規劃空目標)）。
 
@@ -365,6 +368,9 @@ Agent 處理 card 時，每次都走同一條路：
    絕不由 agent merge：agent 以 `rules_change` 原因 block card，交由人類 review 並 merge（見
    [規則變更等人審](lifecycle.zh-TW.md#規則變更等人審)）。
    已通過驗證、卻沒有在儲存庫的 merge 檢查次數內進入預設分支的 card 會移到 `blocked`。
+
+以上是由一個 agent 處理整張 card 的流程。設定了[步驟](repo-rules.zh-TW.md#步驟)時，agent 只處理指定給它的步驟，card 在步驟之間
+[轉交](#由多個-agent-接力處理的-card)給下一個 agent。
 
 每一次移動都附上 comment，讓 card 本身就能說明整件工作的經過。每一次移動與每一則 comment 也會更新 card 的
 [處理期限](lifecycle.zh-TW.md#處理期限)，因此持續工作的 agent 會一直保有這張 card。
@@ -439,7 +445,7 @@ auto loop running (run <run name>): stop with /cardout auto stop, resume later w
 - **停止。** `/cardout auto stop`，或對執行中的 loop 說 `stop`：不再開始新 card、不再等待；執行中的 sub-agent
   做完後，agent 以 `stopped by the user` 回報並存檔報告。
 - **恢復。** `/cardout auto resume` 接續已停止的執行：同一個執行名稱、含每張結果的 run list、排除的 card、已開始的
-  card 數與 3 小時計時。已開始過的 card 不會再開始。Agent 把這份狀態存在 `~/.config/cardout/auto/<repo hash>.json`，
+  card 數與 3 小時計時。已開始過的 card 不會再開始，除非它被轉交出去，或被 review 退回。Agent 把這份狀態存在 `~/.config/cardout/auto/<repo hash>.json`，
   每次變動後寫入，其中不含 token 或其他機密。
 
 它也會在開始 20 張 card、連續兩次失敗或執行 3 小時後自行停止：執行中的 sub-agent 會做完，agent 隨即回報並印出
@@ -512,10 +518,10 @@ Agent (coordinator)
 └── sub-agent ── CO-3F9A1B2C-6   Replay queued changes on reconnect
 ```
 
-| 角色            | 負責                                                                   |
-| --------------- | ---------------------------------------------------------------------- |
-| **Coordinator** | 依序挑出 card，為每張 card 建立 worktree，交給 sub-agent，並讀取結果。 |
-| **Sub-agent**   | 從認領到落地處理一張 card，只知道這張 card 與儲存庫的內容。            |
+| 角色            | 負責                                                                    |
+| --------------- | ----------------------------------------------------------------------- |
+| **Coordinator** | 依序挑出 card，為每張 card 建立 worktree，交給 sub-agent，並讀取結果。  |
+| **Sub-agent**   | 處理一張 card，或只處理指定給它的步驟，只知道這張 card 與儲存庫的內容。 |
 
 這帶來兩個好處：
 
@@ -527,13 +533,131 @@ Agent (coordinator)
 
 Card 可以指定由哪一類 agent 處理，以及使用哪個 model（見 [Card](cards.zh-TW.md#agent-與-model)）：
 
-| Card 欄位 | Coordinator 的做法                                                                        |
-| --------- | ----------------------------------------------------------------------------------------- |
-| `agent`   | 只在自己的執行名稱以它開頭時接下這張 card；否則留下它，報告為 `left for <agent> agents`。 |
-| `model`   | 讓這張 card 的 sub-agent 使用該 model；無法使用時，sub-agent 會留言說明改用的 model。     |
+| Card 欄位 | Coordinator 的做法                                                                              |
+| --------- | ----------------------------------------------------------------------------------------------- |
+| `agent`   | 只在自己的執行名稱以它開頭時接下這張 card；否則留下它，報告為 `left for <agent> agents`。       |
+| `model`   | 讓這張 card 的 sub-agent 使用該 model；無法使用時略過 card：`skipped (model <m> unavailable)`。 |
+| `steps`   | 改看 card 目前的步驟：步驟指定給這次執行時就開始，否則讓 card 等待。                            |
 
-在 `auto` 中，coordinator 會把自己的執行名稱傳給 `card_wait`，只等待自己能認領的 card。伺服器會拒絕與 card 的
-`agent` 不符的認領，因此指定給 Codex 的 card 不會被 Claude 誤接。
+在 `auto` 中，coordinator 會把自己的執行名稱傳給 `card_wait`，只等待自己能認領的 card。認領與 card 的 `agent` 或 `model`，
+或它所在步驟的設定不符時，伺服器會拒絕，因此指定給 Codex 的 card 不會被 Claude 誤接。
+
+### 由多個 agent 接力處理的 card
+
+一張 card 會經過三個[步驟](repo-rules.zh-TW.md#步驟)：規劃、實作與驗證。每個步驟都能指定自己的 agent、model 與 skill，card 會從
+一個 agent 轉交給下一個。例如，某個儲存庫的 `.cardout.yaml` 寫著：
+
+```yaml
+version: 1
+agents:
+  steps:
+    plan:
+      model: opus
+      skills: [wisdom:architecture]
+    process:
+      model: sonnet
+      skills: [wisdom:code, wisdom:commit]
+    verify:
+      agent: codex
+      skills: [wisdom:review, wisdom:test]
+```
+
+你把 `CO-3F9A1B2C-42` 排入佇列。Claude Code 以 `claude-a1b2` 的名稱執行 `/cardout auto`，另一個 Codex session 以
+`codex-c3d4` 的名稱執行 `auto`。兩邊都裝好了各自步驟列出的 skill。
+
+1. **規劃。** `claude-a1b2-1` 使用 `claude-opus-5-5`，認領 card 並移到 `planning`。它執行 `wisdom:architecture`，留言寫下
+   做法，再把 card 移到 `processing`，並在 `skills` 寫上這個 skill。下一個步驟指定給 `sonnet`，所以這次移動結束了它的認領。
+   它回報 `handed over`。
+2. **實作。** `claude-a1b2-2` 使用 `claude-sonnet-4-5`，認領 card 並讀完活動紀錄。它完成實作，執行 `wisdom:code` 與
+   `wisdom:commit`，推送 branch 並用 `card_link` 記錄。它留言寫下完成了什麼、怎麼檢查，再把 card 移到 `verifying`。這個步驟
+   指定給 Codex，所以它也回報 `handed over`。
+3. **驗證。** `codex-c3d4-1` 認領 card 並 fetch 那個 branch。它自己檢查成果，執行 `wisdom:review` 與 `wisdom:test`，再用
+   `card_pass` 讓 card 通過。通過不會轉交 card，所以也由 Codex 負責落地。
+
+Card 的活動紀錄會在 comment 與狀態移動之間留下這些內容：
+
+```text
+Skills run in the plan step: wisdom:architecture
+Handed over: the process step is for model sonnet
+Skills run in the process step: wisdom:code, wisdom:commit
+Handed over: the verify step is for codex agents
+Skills run in the verify step: wisdom:review, wisdom:test
+```
+
+Codex 發現問題時，`card_fail` 會把 card 送回 `processing`，也就是交回給使用 `sonnet` 的 agent。修正之後，再由 Codex 驗證一次。
+
+**以哪個設定為準。** 每個步驟都依序看下列設定，第一個寫了 agent 或 model 的同時決定兩者：card 自己對這個步驟的設定、card
+自己的 `agent` 與 `model`、儲存庫對這個步驟的設定。Skill 則另外決定。範例見 [Card](cards.zh-TW.md#步驟)，完整規則見
+[儲存庫規則](repo-rules.zh-TW.md#步驟)。
+
+### Card 等待的 agent 沒有在執行時
+
+步驟指定的 agent 或 model 沒有人在執行時，card 就會一直等待。沒有任何機制會把它改交給別的 agent，等待也沒有時間上限。你可以
+在這些地方看到：
+
+- **看板上**，card 的**持有者**會說明它在等誰，例如「等待 codex agent 領取」。看板小卡上標記的 tooltip 也會說明。
+- **報告裡**，處理目標的執行會寫 `waiting for <agent> agents on model <model> (<step> step)`，沒有設定的那一半不寫。`auto`
+  執行則繼續處理其他 card，並持續查看。
+
+請選擇下列一種做法：
+
+- **啟動那個 agent。** 讓它處理這張 card，或執行 `auto`。Claude Code 會以步驟指定的 model 啟動每個 sub-agent。Codex 與 Grok
+  無法在一次執行中更換 model：請用 `codex -m <model>` 或 `grok -m <model>` 開啟新的 session。
+- **把這張 card 的步驟交給別的 agent。** 在看板上按**編輯卡片**，展開**各步驟的 agent、模型與 skill**，填入你有在執行的 agent
+  或 model。儲存庫為這個步驟列的 skill 可能因此不再套用，所以要用的 skill 也請一併填上（見
+  [儲存庫規則](repo-rules.zh-TW.md#步驟)）。
+- **一次改變所有 card。** 修改預設分支上 `.cardout.yaml` 的 `agents.steps`，再到 **Repo setup** 按 **Refresh rules**。
+
+有些 card 是因為其他原因而等待：
+
+- **Card 已經通過。** 它不再處於任何步驟，但只有讓它通過的那一種 agent 會 merge 它。報告會寫 `(landing)`。請在 card
+  用完 [merge 檢查](lifecycle.zh-TW.md#merged-來自-git)次數之前啟動那個 agent，或自己 merge pull request：merge 檢查隨後會把
+  card 標記為 `merged`。最後一次檢查之後 card 會變成 `blocked`，這時再 merge 也不會改變它的狀態。請把它移回 `verifying`，由步驟
+  適用的 agent 重新驗證並通過；這段期間完成的 merge，會在它通過之後算數。
+- **Agent 有在執行，但認領被拒。** 它回報的 model 與步驟指定的不符（見 [MCP](mcp.zh-TW.md#輸入)）。報告會寫
+  `skipped (model <m> unavailable)`。
+- **Agent 無法離開步驟。** Agent 明明執行過 skill，卻收到 `skills not reported`，表示它的 CardOut skill 太舊，請更新。缺少列出的
+  skill 時，agent 會 block card 並指出是哪個 skill。
+
+### Branch 正在使用中時
+
+Git 只允許一個 checkout 使用某個 branch。Agent 當掉時，可能會留下仍停在 card branch 上的 worktree。同一台電腦上的其他 agent
+絕不會動它。它們先放著這張 card，稍後再試，並在執行結束時回報 `branch <name> in use at <path>`。
+
+留下來的 worktree 要由你移除：
+
+1. **確認沒有人在裡面工作。** 看板上這張 card 沒有持有者，也沒有任何 agent session 開在 `<path>`。
+2. **結束做到一半的 rebase。** 只有 `git -C <path> status` 說明有 rebase 正在進行時才需要這一步；沒有時，這個指令只會回報
+   `no rebase in progress` 錯誤，不會更動任何東西。`--quit` 會結束 rebase，並保留它的 commit 與檔案，branch 也保有 rebase
+   之前的 commit。Git 先前自動 stash 的變更會放進 `git stash list`，移除 worktree 之後仍然留著：
+
+   ```sh
+   git -C <path> rebase --quit
+   ```
+
+3. **找出只存在那裡的成果。** 第一個指令列出未 commit 的檔案，最後一個列出從未推送的 commit。兩者都沒有輸出時，直接做第 5 步：
+
+   ```sh
+   git -C <path> status --short --untracked-files=all
+   git -C <path> fetch origin
+   git -C <path> log --oneline HEAD --not --remotes
+   ```
+
+4. **保存列出的內容。** 把要留下的內容 commit 起來，再推送：`git -C <path> push origin HEAD:refs/heads/<branch>`。`HEAD` 處於
+   detached 狀態時（例如 rebase 做到一半就停下），或推送被拒時，請改用新的 branch 名稱。再做一次第 3 步，兩個指令都沒有輸出時
+   才繼續。
+5. **移除 worktree**，在同一個 clone 的另一個 checkout 中執行：
+
+   ```sh
+   git worktree remove <path>
+   ```
+
+絕不要加上 `--force`：它會連未 commit 的檔案一起移除。請以第 3 步的結果為準，不要依賴 git 的拒絕：`status.showUntrackedFiles`
+設為 `no` 時，git 會直接移除新檔案，不會警告。Git 忽略的檔案（例如本機的 `.env`）一定會跟著 worktree 一起消失，需要的請先複製
+出來。
+
+如果 `<path>` 是你的主要 checkout，git 不會移除它，請改用 `git -C <path> switch --detach` 釋出
+branch。如果資料夾已經不在，請執行 `git worktree prune`。下一次再試時，branch 就可以使用了。
 
 ### 平行 sub-agent
 
@@ -576,6 +700,10 @@ Pull request 合併後，coordinator 呼叫 `repo_sync`，讓伺服器立刻執�
 3. 基底 card merge 之後，疊上去的分支會 restack 到預設分支上，重新驗證後落地。
    仍在等待基底的 card 會回報 `waiting on <key>`；之後的執行會替它 restack。
 
+前面尚未通過的 card，只有在它位於這次執行的清單中，或有人持有它時，才會擋住下一張。
+[等待另一個 agent](#card-等待的-agent-沒有在執行時) 的 card 仍在清單中。沒有納入這次執行的 card 不會擋住任何 card，所以順序重要時，
+請設定[相依](#相依其他-card-的-card)，不要只靠排序。
+
 ### 相依其他 card 的 card
 
 順序以伺服器為準，不看看板上的 rank：`dependsOn` 尚未滿足（`waitingOn` 不為空）的 card 不能開始，`card_wait`
@@ -588,11 +716,14 @@ Pull request 合併後，coordinator 呼叫 `repo_sync`，讓伺服器立刻執�
 
 ### Card 結束時
 
-每個 sub-agent 回報一個結果：`passed`、`landed`、`filed`、`blocked`、`closed`、`skipped` 或 `failed`。
+每個 sub-agent 回報一個結果：`passed`、`landed`、`filed`、`blocked`、`closed`、`skipped`、`failed`、`handed over` 或
+`changes-requested`。
 
 | 結果                           | 接下來                                                           |
 | ------------------------------ | ---------------------------------------------------------------- |
 | `landed`、`passed`             | 群組的下一張 card 可以開始。                                     |
+| `handed over`                  | 下一個步驟指定給其他 agent 或 model。這張 card 不會停止群組。    |
+| `changes-requested`            | Review 要求修改：由新的 sub-agent 在同一個分支上修改。           |
 | `filed`                        | `plan-goal` 第二輪已建立討論定案的 task；它們等你排入佇列。      |
 | `blocked`、`closed`、`skipped` | 群組中其餘的 card 不再開始。                                     |
 | `blocked`，來自 `plan-goal`    | 第一輪，或仍有未決問題：提案等你在留言中討論。                   |

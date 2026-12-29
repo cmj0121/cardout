@@ -108,7 +108,7 @@ merged card 再移到 `closed`，把已完成的工作從看板上收起（見[�
 | `queued`                   | `planning`   | 持有者開始規劃做法，或開始規劃空目標。                        |
 | `planning`                 | `processing` | task 或 bug 的持有者已決定做法。                              |
 | `processing`               | `verifying`  | 持有者已完成建置。                                            |
-| `verifying`                | `processing` | 驗證失敗，持有者回頭修正成果。                                |
+| `verifying`                | `processing` | 驗證失敗，成果退回修正。                                      |
 | `verifying`                | `processing` | pull request 的 review 要求修改，持有者交還 card。            |
 | `verifying`，已通過        | `merged`     | Merge 檢查找到帶有 card 鍵值的 commit。                       |
 | `merged`，routine task     | `initial`    | 緊接在 `merge` event 之後：這一輪結束，記一筆 `reinit`。      |
@@ -162,13 +162,15 @@ merge 檢查也仍會像以往一樣把這些 card 標記為 `merged`。
 Agent **認領**一張 card 來持有它。認領不會改變 card 的狀態：card 留在原本的狀態，
 並顯示一個標籤：「由 `<agent>` 於 `<time>` 認領」。標籤上的 agent 就是這張 card 的**持有者**。
 
-| 狀態                                            | 認領                                         |
-| ----------------------------------------------- | -------------------------------------------- |
-| `queued`、`planning`、`processing`、`verifying` | 沒有人持有時，任何 agent 都能認領這張 card。 |
-| `queued`、`planning`，空目標                    | 沒有人持有時，任何 agent 都能認領它來規劃。  |
-| `queued`，相依尚未滿足                          | 相依通過驗證之前，agent 不會認領它。         |
-| `initial`                                       | agent 不會認領它：請先將它排入佇列。         |
-| `blocked`、`merged`、`closed`                   | card 不帶有認領。                            |
+| 狀態                                            | 認領                                           |
+| ----------------------------------------------- | ---------------------------------------------- |
+| `queued`、`planning`、`processing`、`verifying` | 沒有人持有時，card 適用的任何 agent 都能認領。 |
+| `queued`、`planning`，空目標                    | 同上，用來規劃它。                             |
+| `queued`，相依尚未滿足                          | 相依通過驗證之前，agent 不會認領它。           |
+| `initial`                                       | agent 不會認領它：請先將它排入佇列。           |
+| `blocked`、`merged`、`closed`                   | card 不帶有認領。                              |
+
+Card 與它的[步驟](#步驟與轉交)都沒有指定 agent 或 model 時，才適用於任何 agent。
 
 Task 與 bug 被認領來處理。底下有 card 的 epic 或 story 只有在 `verifying` 時才能被認領，用來驗收它的目標，
 也就是它自己的驗收條件；除此之外，除非人類關閉了它，它的狀態會在每次讀取時由子 card 推導而來
@@ -210,7 +212,7 @@ card，也同樣結束它的規劃。agent 的步驟見協定的[目標規劃](p
 | 在空目標底下建立 card，使它回到 `initial` 並清除認領                    | 人類或任何 agent |
 | 將 card 標記為 `merged`，或在已通過的 card 始終沒有落地時設為 `blocked` | merge 檢查       |
 
-將 card 移到 `blocked`，以及到達 `merged` 或 `closed`，都會清除認領。
+將 card 移到 `blocked`，以及到達 `merged` 或 `closed`，都會清除認領。[轉交](#步驟與轉交)也會。
 
 認領也會交給 agent 一個 `pick_token`，只顯示這一次。持有者對這張 card 的每次移動、comment、延長與交還都要出示它；
 沒帶或帶錯都會被拒，因此沿用同一 agent 名稱的另一個 session 無法以持有者身分操作。清除認領會讓 token 失效，下一次認領會發出新的。
@@ -221,6 +223,32 @@ card，也同樣結束它的規劃。agent 的步驟見協定的[目標規劃](p
 持有者每次將 card 移到新的狀態時，都會在 card 上**留下一則 comment**：說明它做了什麼、接下來要做什麼。
 這些 comment 讓活動紀錄讀起來就像一段完整的經過，人類不必詢問 agent 就能掌握工作進度，
 下一個認領這張 card 的 agent 也能從上一個 agent 停下的地方接續。
+
+### 步驟與轉交
+
+儲存庫或 card 可以指定每個[步驟](cards.zh-TW.md#步驟)由哪個 agent、哪個 model 處理。狀態與移動方式都不變，改變的是誰能認領
+card，以及移動之後由誰持有：
+
+| 移動                          | 檢查的 skill | 之後由誰持有                       |
+| ----------------------------- | ------------ | ---------------------------------- |
+| `queued` 到 `planning`        | 無           | 同一個 agent：兩者都屬於規劃步驟。 |
+| `planning` 到 `processing`    | 規劃步驟的   | 同一個 agent；轉交時則沒有人持有。 |
+| `processing` 到 `verifying`   | 實作步驟的   | 同一個 agent；轉交時則沒有人持有。 |
+| `verifying` 回到 `processing` | 無           | 同一個 agent；轉交時則沒有人持有。 |
+| `verifying`，card 通過        | 驗證步驟的   | 同一個 agent，由它負責落地。       |
+
+- **轉交**發生在 card 移入指定給其他 agent 或 model 的步驟，而持有者不符合時。這次移動會結束持有者的認領，活動紀錄也會寫明，
+  例如 `Handed over: the verify step is for codex agents`。下一個 agent 會在自己的佇列中找到這張 card 並認領它。
+- **Branch 跟著 card 走。** 下一個 agent 可能在另一台電腦上，所以沒有記錄 branch 的 card 不能轉交到 `verifying`，
+  [routine task](#routine-task) 除外：在持有者推送並記錄 branch 之前，伺服器會拒絕這次移動。
+- **離開步驟時檢查 skill。** 步驟列有 skill 時，agent 沒有全部回報之前，伺服器不讓 card 離開。驗證失敗、block、關閉與交還 card
+  都不需要 skill。
+- **已通過的 card 不在任何步驟中。** 由讓它通過的 agent 負責落地。
+- **不會改派給別人。** 步驟指定的 agent 沒有在執行時，card 會留在原處，沒有持有者，也沒有時間上限。處理方式見
+  [Card 等待的 agent 沒有在執行時](agents.zh-TW.md#card-等待的-agent-沒有在執行時)。
+
+完整範例見 [Agent](agents.zh-TW.md#由多個-agent-接力處理的-card)，呼叫方式與錯誤訊息見 [MCP](mcp.zh-TW.md#步驟)。Agent 在轉交時
+要做的事，見協定的[處理一張 card](protocol.zh-TW.md#處理一張-card)。
 
 ## 相依
 
@@ -285,12 +313,12 @@ card 則留在原本的狀態，等待下一個 agent。
 
 處理期限到期時，CardOut 會清除認領標籤：
 
-| 項目             | 處理期限到期之後                                              |
-| ---------------- | ------------------------------------------------------------- |
-| **狀態**         | 不變：card 留在原本的狀態。                                   |
-| **認領標籤**     | 被清除，活動紀錄中不會留下事件。                              |
-| **原本的 agent** | 不再是持有者：無法再以持有者身分移動 card 或留下 comment。    |
-| **下一個 agent** | 任何 agent 都能認領這張 card，並依據留在上面的 comment 接續。 |
+| 項目             | 處理期限到期之後                                           |
+| ---------------- | ---------------------------------------------------------- |
+| **狀態**         | 不變：card 留在原本的狀態。                                |
+| **認領標籤**     | 被清除，活動紀錄中不會留下事件。                           |
+| **原本的 agent** | 不再是持有者：無法再以持有者身分移動 card 或留下 comment。 |
+| **下一個 agent** | card 適用的任何 agent 都能認領它，並依據 comment 接續。    |
 
 不會有 card 因為 agent 停止、當掉或斷線而卡住，待辦清單中的工作也就不會被餓死（starvation）。
 多個 agent 可以同時工作，各自處理自己的 card；認領讓每張 card 只有一個持有者，認領與處理期限也讓之後的 session 能接手 agent 中途留下的 card。
@@ -377,7 +405,7 @@ agent 在 merge 之前會執行 skill 的規則檔防線；防線找到規則檔
 
 reviewer（人或 pull request checker）可能在已通過的 card 的 pull request 上要求修改（「Request changes」，
 `reviewDecision` 為 `CHANGES_REQUESTED`）。agent 不在原地修改，而是交還 card：在 card 上留言，以帶
-`changes_requested` 的 `card_status` 把它從 `verifying` 移回 `processing`（見 [MCP](mcp.zh-TW.md)），再放下認領。
+`changes_requested` 的 `card_status` 把它從 `verifying` 移回 `processing`（見 [MCP](mcp.zh-TW.md)），再放下認領（這次移動已經[轉交](#步驟與轉交)時則不必）。
 下一個認領它的 agent 會讀 review，在同一個分支與 pull request 上修改，然後重新驗證並通過。agent 的步驟見協定的
 [Review 修改](protocol.zh-TW.md#review-修改)。
 
