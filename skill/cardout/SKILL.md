@@ -284,7 +284,10 @@ The new branch is named as the protocol's [Branch name](references/protocol.md#b
 
 When the card already has a branch (`card_get` → `branch`), look first whether another worktree has it
 (`git worktree list`). Then never touch that worktree: do not start the card now, and try again at the next refill
-([Branch name](references/protocol.md#branch-name)).
+([Branch name](references/protocol.md#branch-name)). Before you make a worktree from the copy chosen below, check as
+that section says that the branch is the card's. When it holds no commits beyond its base, make a new branch as for a
+card without one (a `verifying` card goes as that section says). When it is not the card's, do not start the card, add
+it to `exclude` and report `skipped (branch <name> is not the card's)`.
 
 Another machine may have pushed to it. The local one counts only when origin has no such branch or
 `git merge-base --is-ancestor "refs/remotes/origin/<card branch>" "refs/heads/<card branch>"` succeeds: check it out as

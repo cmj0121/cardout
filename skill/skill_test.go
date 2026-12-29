@@ -2298,7 +2298,7 @@ func TestSkillWorksCardSteps(t *testing.T) {
 			},
 			"push before a handover": {
 				"when the branch holds commits of the card, push it and record it with `card_link`",
-				"Into `verifying`, do so even without commits", "and move, as your last call",
+				"Without any commit, do not move a card into `verifying` (a [routine](#routine-tasks) card may): close it", "and move, as your last call",
 				"With the first commit, push it, then record it with `card_link`",
 			},
 			"stop after a handover": {
@@ -2308,6 +2308,22 @@ func TestSkillWorksCardSteps(t *testing.T) {
 			"fetch before a checkout": {
 				"`git fetch origin` before every checkout", "never from an older local copy",
 				"Never reset a local branch that has commits origin lacks without keeping its tip",
+			},
+			"a branch that is not the card's": {
+				"compare the copy you would use with its base", "when it is `rules.defaultBranch` or that card's branch",
+				"is not 0 and the trailer check below fails", "pick the card and block it with `cause` `question`",
+				"the newest commit that has the trailer must name this card", "leave it alone, never push to it, make a new card branch",
+				"A `verifying` card gets no new branch: block it the same way, unless it is a routine card or its pull request has merged",
+				"goes back to `processing`, make a new card branch there before the first commit",
+				"A card whose branch holds its commits keeps it",
+				"adds it to `exclude` and reports `skipped (branch <name> is not the card's)`",
+				"when it fails, the check has failed",
+			},
+			"a restack keeps the card's commits": {
+				"Two more checks block the same way", "[carries this card's trailer]", "skip only the checks, backup and rebase",
+				"already there: go on", "Name the backup in the card's next comment", "the push takes the saved one, never one read again",
+				"| Rebase onto its base, push as in [Restack](#stack-and-restack), verify again, land.",
+				"refused, somebody else pushed: start the restack again from the fetch",
 			},
 			"a branch in use": {
 				"Never touch a worktree or checkout you do not work in", "Look before the pick",
@@ -2386,10 +2402,14 @@ func TestSkillStepsPerPlatform(t *testing.T) {
 			"start it only while the card is passed and nobody holds it", "in `exclude` until a re-read shows another step",
 			"worktree, never with `--force`",
 			"never touch that worktree: do not start the card now, and try again at the next refill",
+			"Before you make a worktree from the copy chosen below, check as that section says that the branch is the card's",
+			"When it holds no commits beyond its base, make a new branch as for a card without one",
 		}},
 		{"claude", "references/working-a-card.md", []string{
 			"Go by the `step` of the card your pick and each move return", "form `<prefix>-<id>-<n>`, whatever the prefix",
 			"A check that still fails after the fetch the protocol allows",
+			"the tip is an ancestor of the branch and no commit up to it carries this card's trailer",
+			"rebase onto it with the checks, backup and push of [Restack]",
 		}},
 		{"codex", "AGENTS.md", []string{"Codex cannot start a worker on another model", "only when Codex lists it in this session"}},
 		{"grok", "SKILL.md", []string{"Grok cannot start a worker on another model", "only when Grok lists it in this session"}},
@@ -2516,5 +2536,226 @@ func TestSkillFreesOwnCheckout(t *testing.T) {
 	mustSh(t, clone, second)
 	if got := mustSh(t, filepath.Join(dir, "second"), "git branch --show-current"); got != "feat/x" {
 		t.Errorf("the second worktree is on %q, want feat/x", got)
+	}
+}
+
+// guardRepo is a scratch clone whose origin holds main, a base branch feat/a of card -4 and the stacked branch feat/b of
+// card -42, with the protocol's own git commands to run on it.
+type guardRepo struct {
+	t          *testing.T
+	dir, clone string
+	protocol   string
+}
+
+func newGuardRepo(t *testing.T) guardRepo {
+	t.Helper()
+	dir := t.TempDir()
+	g := guardRepo{t: t, dir: dir, clone: filepath.Join(dir, "clone"), protocol: agentFile(t, "agent", ProtocolFile)}
+	mustSh(t, dir, `git init -q --bare origin && git clone -q origin clone 2>/dev/null`)
+	g.git(`git checkout -q -b main && git commit -q --allow-empty -m init && git push -q origin main`)
+	g.git(`git checkout -q -b feat/a`)
+	g.commit("a1", guardKey4)
+	g.git(`git checkout -q -b feat/b`)
+	g.commit("b1", guardKey42)
+	g.commit("b2", "")
+	g.commit("b3", guardKey42)
+	g.git(`git push -q origin feat/a feat/b && git checkout -q --detach`)
+	return g
+}
+
+const (
+	guardKey4  = "CO-3F9A1B2C-4"
+	guardKey42 = "CO-3F9A1B2C-42"
+)
+
+func (g guardRepo) git(script string) string {
+	g.t.Helper()
+	return mustSh(g.t, g.clone, script)
+}
+
+// commit adds a file of its own name, with the card's trailer unless key is empty.
+func (g guardRepo) commit(name, key string) {
+	g.t.Helper()
+	msg := name
+	if key != "" {
+		msg += "\n\nCardout: " + key
+	}
+	g.git("echo " + name + " > " + name + " && git add " + name + " && printf '" + msg + "\n' | git commit -q -F -")
+}
+
+// run runs the command of the protocol that starts with prefix, its placeholders filled from pairs.
+func (g guardRepo) run(prefix string, pairs ...string) (string, error) {
+	g.t.Helper()
+	_, cmd, ok := strings.Cut(g.protocol, "`"+prefix)
+	if ok {
+		cmd, _, _ = strings.Cut(cmd, "`")
+	} else if _, cmd, ok = strings.Cut(g.protocol, "```text "+prefix); ok {
+		cmd, _, _ = strings.Cut(cmd, " ```")
+	}
+	if !ok {
+		g.t.Fatalf("the protocol has no command %q", prefix)
+	}
+	cmd = strings.NewReplacer(append(pairs, "<default>", "main", "<trailer>", "Cardout")...).Replace(prefix + cmd)
+	if strings.Contains(cmd, "<") {
+		g.t.Fatalf("a placeholder is left in %q", cmd)
+	}
+	return sh(g.clone, cmd)
+}
+
+// carries runs the range check: whether a commit in from..to has the card's trailer, or an error when git cannot tell.
+func (g guardRepo) carries(from, to, key string) (bool, error) {
+	g.t.Helper()
+	if out, err := g.run(`git rev-list --count --end-of-options "<from>`, "<from>", from, "<to>", to); err != nil {
+		return false, fmt.Errorf("%w: %s", err, out)
+	}
+	out, err := g.run("git log --format=", "<from>", from, "<to>", to, "<full key>", key)
+	if err == nil && !strings.HasPrefix(out, key) {
+		g.t.Fatalf("the trailer check printed %q for %s", out, key)
+	}
+	return err == nil, nil
+}
+
+// TestSkillRefusesForeignBranch runs the check of a recorded branch: a branch whose newest trailer names the card is used,
+// one with nothing beyond its base gives way to a new branch, and any other is refused.
+func TestSkillRefusesForeignBranch(t *testing.T) {
+	g := newGuardRepo(t)
+	g.git(`git checkout -q -b release/1.0 main`)
+	g.commit("r1", "")
+	g.git(`git checkout -q -b feat/c feat/b`)
+	g.commit("c1", "CO-3F9A1B2C-7")
+	g.git(`git push -q origin release/1.0 feat/c main:refs/heads/feat/empty main:refs/heads/production &&
+		git push -q origin feat/a:refs/heads/feat/stacked-empty && git checkout -q main`)
+	g.commit("m1", "")
+	g.git(`git push -q origin main && git fetch -q origin`)
+
+	check := func(base, branch, key string) string {
+		t.Helper()
+		n, err := g.run(`git rev-list --count --end-of-options "<base>`, "<base>", "origin/"+base, "<copy>", "origin/"+branch)
+		if err != nil {
+			t.Fatal(n, err)
+		}
+		if n == "0" {
+			return "new branch"
+		}
+		got, err := g.run("git log --first-parent ", "<base>", "origin/"+base, "<copy>", "origin/"+branch)
+		if err == nil && got == key {
+			return "used"
+		}
+		return "refused"
+	}
+	for _, tt := range []struct {
+		name, base, branch, key, want string
+	}{
+		{"own branch with a commit that has no trailer", "feat/a", "feat/b", guardKey42, "used"},
+		{"own stacked branch once its base branch is gone", "main", "feat/b", guardKey42, "used"},
+		{"nothing beyond the default branch", "main", "feat/empty", guardKey42, "new branch"},
+		{"nothing beyond the base card's branch", "feat/a", "feat/stacked-empty", guardKey42, "new branch"},
+		{"release branch", "main", "release/1.0", guardKey42, "refused"},
+		{"another card's branch", "main", "feat/a", guardKey42, "refused"},
+		{"key that is a prefix of the branch's", "feat/a", "feat/b", guardKey4, "refused"},
+		{"production behind the default branch", "main", "production", guardKey42, "new branch"},
+		{"another card's branch stacked on this one", "main", "feat/c", guardKey42, "refused"},
+	} {
+		if got := check(tt.base, tt.branch, tt.key); got != tt.want {
+			t.Errorf("%s: %s, want %s", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestSkillRestackKeepsOwnCommits runs a restack by the protocol's commands after the base card landed as a squash: a
+// tip that would drop the card's commits is refused, the right one restacks, and a second restack rebases nothing.
+func TestSkillRestackKeepsOwnCommits(t *testing.T) {
+	g := newGuardRepo(t)
+	tip, forged := g.git("git rev-parse feat/a"), g.git("git rev-parse feat/b~1")
+	g.git(`git checkout -q main && git merge -q --squash feat/a && git commit -q -m "a squashed" && git push -q origin main &&
+		git checkout -q -b other main~1`)
+	g.commit("o1", "")
+	unrelated := g.git("git rev-parse other")
+	g.git("git checkout -q feat/b && git fetch -q origin")
+
+	carries := func(from, to, key string) bool {
+		t.Helper()
+		found, err := g.carries(from, to, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	if _, err := g.carries("origin/gone", tip, guardKey42); err == nil {
+		t.Error("the trailer check took a git error for no match")
+	}
+	rebased := func(branch, old string) bool {
+		t.Helper()
+		_, err := sh(g.clone, `git merge-base --is-ancestor "$(git merge-base `+branch+` origin/main)" `+old)
+		return err != nil
+	}
+	allowed := func(old string) bool {
+		t.Helper()
+		_, err := g.run(`git merge-base --is-ancestor "<old base tip>"`, "<old base tip>", old, "<card branch>", "feat/b")
+		return err == nil && !carries("origin/main", old, guardKey42)
+	}
+	for name, tt := range map[string]struct {
+		sha  string
+		want bool
+	}{
+		"the base's tip": {tip, true}, "a commit of the card": {forged, false}, "a commit of another branch": {unrelated, false},
+	} {
+		if rebased("feat/b", tt.sha) {
+			t.Errorf("%s: the branch counts as rebased before any restack", name)
+		}
+		if got := allowed(tt.sha); got != tt.want {
+			t.Errorf("%s: allowed = %v, want %v", name, got, tt.want)
+		}
+	}
+
+	// "Update branch" merged the default branch in after the squash landing: the rebase is skipped, the branch goes out as
+	// it is, and it differs from the default branch by the card's own commits alone.
+	g.git("git checkout -q -b updated feat/b && git merge -q --no-edit origin/main && git push -q origin updated")
+	if !rebased("updated", tip) {
+		t.Error("a branch with the default branch merged in would be rebased")
+	}
+	updated := g.git("git rev-parse updated")
+	if out, err := g.run("git push \"--force-with-lease=", "<card branch>", "updated", "<fetched>", updated); err != nil {
+		t.Errorf("the push after a skipped rebase: %v\n%s", err, out)
+	}
+	if got := g.git("git log --reverse --no-merges --format=%s feat/a..updated ^origin/main"); got != "b1\nb2\nb3" {
+		t.Errorf("the updated branch holds %q, want b1, b2 and b3", got)
+	}
+	if got := g.git("git diff --name-only origin/main updated"); got != "b1\nb2\nb3" {
+		t.Errorf("the updated branch changes %q, want the card's own files", got)
+	}
+	g.git("git checkout -q feat/b")
+
+	do := func(prefix string, pairs ...string) {
+		t.Helper()
+		if out, err := g.run(prefix, append(pairs, "<card branch>", "feat/b")...); err != nil {
+			t.Fatalf("%s: %v\n%s", prefix, err, out)
+		}
+	}
+	fetched, short := g.git("git rev-parse origin/feat/b"), g.git("git rev-parse --short feat/b")
+	do(`git branch "backup/`, "<short sha>", short)
+	if _, err := g.run(`git branch "backup/`, "<short sha>", short, "<card branch>", "feat/b"); err == nil {
+		t.Error("a second backup of the same tip succeeds, so the rule for an existing one is not needed")
+	}
+	do("git rebase --onto ", "<old base tip>", tip)
+	if got := g.git("git log --reverse --format=%s origin/main..feat/b"); got != "b1\nb2\nb3" {
+		t.Errorf("the restacked branch holds %q, want b1, b2 and b3", got)
+	}
+	if got := g.git("git rev-parse backup/feat/b-" + short); got != fetched {
+		t.Errorf("the backup is at %s, want the old tip %s", got, fetched)
+	}
+
+	mustSh(t, g.dir, `git clone -q -b feat/b origin colleague && cd colleague && git commit -q --allow-empty -m theirs && git push -q`)
+	push := "git push \"--force-with-lease="
+	if out, err := g.run(push, "<card branch>", "feat/b", "<fetched>", fetched); err == nil {
+		t.Errorf("the push overwrote a commit nobody fetched:\n%s", out)
+	}
+	mustSh(t, filepath.Join(g.dir, "colleague"), "git push -q -f origin "+fetched+":refs/heads/feat/b")
+	do(push, "<fetched>", fetched)
+	if got, want := g.git("git ls-remote origin refs/heads/feat/b"), g.git("git rev-parse feat/b"); !strings.HasPrefix(got, want) {
+		t.Errorf("origin has %q, want %s", got, want)
+	}
+	if !rebased("feat/b", tip) {
+		t.Error("a second restack would rebase the branch again")
 	}
 }

@@ -59,9 +59,9 @@ to the same branch, so the same pull request shows them.
 A stacked base follows [Stack and restack](protocol.md#stack-and-restack): right after the pick (with steps set, as the
 build starts), `card_link` `stacked_on` and comment `stacked on <previous key> at <sha>` with the base tip the
 coordinator gave. When the card is in `processing` and the coordinator gives a new base tip (the base branch was
-rebased), rebase onto it and comment the new `stacked on <previous key> at <sha>`; any other pick leaves that comment as
-it is. When the card's `stackedOn` is already `merged`, do the whole [Restack](#restack) up to its verification before
-you build.
+rebased), rebase onto it with the checks, backup and push of [Restack](#restack) and comment the new
+`stacked on <previous key> at <sha>`; any other pick leaves that comment as it is. When the card's `stackedOn` is
+already `merged`, do the whole [Restack](#restack) up to its verification before you build.
 
 For a card linked to an issue, tell `Refs: #<number>` from `Refs: <owner>/<repo>#<number>` by comparing the issue's
 URL with `git remote get-url origin`. Keep the colon: a bare `Refs #12` line in the trailer block makes git, and the
@@ -143,11 +143,12 @@ Either way, run the [rules file guard](#rules-file-guard) before you merge the p
 Task `restack` follows the protocol's [Stack and restack](protocol.md#stack-and-restack). Pick the card (passed or
 not; a new pick, with its own `pick_token`). The trusted comment is one whose activity event has `actor.kind` `agent`
 and an `actor.name` of a worker's form `<prefix>-<id>-<n>`, whatever the prefix: another kind of agent may have built
-the card. Any MCP client picks its own agent name, so that is a filter, not a trust boundary: the sha format check and
-`git cat-file -e` are what protect the rebase. A check that still fails after the fetch the protocol allows, an empty
-`stackedOn` or no such comment: do not restack, block as the protocol says. Run `mcp__cardout__card_renew` before the
-fetch and rebase. Push, retarget the pull request with `gh pr edit <n> --base <default>`, then clear `stacked_on` last,
-and run the [rules file guard](#rules-file-guard) on the pull request before it merges.
+the card. Any MCP client picks its own agent name, so that is a filter, not a trust boundary: what protects
+the card's commits is that the tip is an ancestor of the branch and no commit up to it carries this card's trailer.
+A check that still fails after the fetch the protocol allows, an empty `stackedOn` or no such comment: do not restack,
+block as the protocol says. Run `mcp__cardout__card_renew` before the fetch and rebase. Push, retarget the pull request
+with `gh pr edit <n> --base <default>`, then clear `stacked_on` last, and run the [rules file guard](#rules-file-guard)
+on the pull request before it merges.
 
 ## Verify goal
 
