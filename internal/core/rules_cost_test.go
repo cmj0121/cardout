@@ -144,6 +144,7 @@ blocked: {max_retries: 5, max_review_rounds: 7, on_missing_ac: false}
 handle_time: 2h
 merge_check: {interval: 1m, limit: 100}
 seo: {visibility: public}
+github: {issue_sync: all}
 verify:
 ` + strings.Repeat("  - make test\n", 20) + `agents:
   parallel: 8

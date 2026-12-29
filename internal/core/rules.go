@@ -36,6 +36,23 @@ type Rules struct {
 	Language        string   `json:"language"`        // BCP 47 tag agents write card text in; "" leaves it to them
 	Skills          []string `json:"skills"`          // skills every agent invokes, in order, to work a card; never nil
 	Steps           *Steps   `json:"steps,omitempty"` // who works each step of a card and its skills; nil when none is set
+	IssueSync       string   `json:"issueSync"`       // off, linked or all: what is written to the repository's GitHub issues
+}
+
+// The values of github.issue_sync.
+const (
+	IssueSyncOff    = "off"    // nothing is written to GitHub
+	IssueSyncLinked = "linked" // comments and the end of a card go to the issue it is linked to
+	IssueSyncAll    = "all"    // as linked, and each new card gets an issue
+)
+
+// checkIssueSync checks a github.issue_sync value; key names it in the error.
+func checkIssueSync(v, key string) error {
+	switch v {
+	case IssueSyncOff, IssueSyncLinked, IssueSyncAll:
+		return nil
+	}
+	return Errorf(Invalid, "%s must be off, linked or all", key)
 }
 
 // MaxRulesText is the largest .cardout.yaml accepted, in bytes.
@@ -74,6 +91,7 @@ func DefaultRules() Rules {
 		MergeMethod:     "merge",
 		AutoQueuedBy:    "human",
 		Skills:          []string{},
+		IssueSync:       IssueSyncLinked,
 	}
 }
 
@@ -91,6 +109,7 @@ type rulesFile struct {
 	MergeCheck *rulesMergeCheck `yaml:"merge_check"`
 	SEO        *rulesSEO        `yaml:"seo"`
 	Agents     *rulesAgents     `yaml:"agents"`
+	GitHub     *rulesGitHub     `yaml:"github"`
 }
 
 type rulesGit struct {
@@ -121,6 +140,10 @@ type rulesAgents struct {
 	Language     *string   `yaml:"language"`
 	Skills       *[]string `yaml:"skills"`
 	Steps        *Steps    `yaml:"steps"` // its keys are the json tags
+}
+
+type rulesGitHub struct {
+	IssueSync *string `yaml:"issue_sync"`
 }
 
 var trailerPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
@@ -418,6 +441,12 @@ func (f rulesFile) apply() (yamlHash, name string, r Rules, err error) {
 			return "", "", Rules{}, err
 		}
 	}
+	if f.GitHub != nil && f.GitHub.IssueSync != nil {
+		if err := checkIssueSync(*f.GitHub.IssueSync, "github.issue_sync"); err != nil {
+			return "", "", Rules{}, err
+		}
+		r.IssueSync = *f.GitHub.IssueSync
+	}
 	return yamlHash, name, r, nil
 }
 
@@ -443,6 +472,7 @@ var RuleKeys = []string{
 	"blocked.on_missing_ac", "handle_time", "merge_check.interval", "merge_check.limit", "seo.visibility", "agents.parallel",
 	"agents.auto_merge", "agents.merge_method", "agents.auto_queued_by", "agents.language", "agents.skills",
 	"agents.steps.plan", "agents.steps.process", "agents.steps.verify",
+	"github.issue_sync",
 }
 
 // sets reports which RuleKeys the file sets.
@@ -468,6 +498,9 @@ func (f rulesFile) sets() map[string]bool {
 		for _, step := range []string{StepPlan, StepProcess, StepVerify} {
 			m["agents.steps."+step] = a.Steps.of(step) != nil
 		}
+	}
+	if g := f.GitHub; g != nil {
+		m["github.issue_sync"] = g.IssueSync != nil
 	}
 	return m
 }
@@ -519,6 +552,9 @@ func overlay(home, repo rulesFile) rulesFile {
 				return Steps{Plan: over(h.Plan, r.Plan), Process: over(h.Process, r.Process), Verify: over(h.Verify, r.Verify)}
 			}),
 		}
+	})
+	out.GitHub = both(home.GitHub, repo.GitHub, func(h, r rulesGitHub) rulesGitHub {
+		return rulesGitHub{IssueSync: over(h.IssueSync, r.IssueSync)}
 	})
 	return out
 }

@@ -47,6 +47,9 @@ func (s *SQL) rules(ctx context.Context, q querier, repo string) (core.Rules, er
 	if r.MaxReviewRounds == 0 {
 		r.MaxReviewRounds = core.DefaultRules().MaxReviewRounds
 	}
+	if r.IssueSync == "" {
+		r.IssueSync = core.DefaultRules().IssueSync
+	}
 	return r, nil
 }
 
@@ -261,8 +264,12 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 	if err != nil {
 		return core.Rules{}, err
 	}
-	if r.Visibility == "public" && agentSentVisibility(source, sources) && !wasPublic(row.rules) {
+	if r.Visibility == "public" && agentSent(source, sources, visibilityKey) && !wasPublic(row.rules) {
 		r.Visibility, sources[visibilityKey] = "private", core.FromBuiltIn
+	}
+	oldMode := issueMode(row.rules)
+	if r.IssueSync == core.IssueSyncAll && agentSent(source, sources, issueSyncKey) && oldMode != core.IssueSyncAll {
+		r.IssueSync, sources[issueSyncKey] = core.IssueSyncLinked, core.FromBuiltIn
 	}
 	newJSON, err := json.Marshal(r)
 	if err != nil {
@@ -278,12 +285,15 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 	}
 	at := s.stamp()
 	if _, err := tx.ExecContext(ctx,
-		s.q(`INSERT INTO repo_rules (repo, rules, synced_at, synced_by, source, text, defaults, defaults_by, sources)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo) DO UPDATE SET rules = excluded.rules,
+		s.q(`INSERT INTO repo_rules (repo, rules, synced_at, synced_by, source, text, defaults, defaults_by, sources, issue_sync)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo) DO UPDATE SET rules = excluded.rules,
 			synced_at = excluded.synced_at, synced_by = excluded.synced_by, source = excluded.source,
 			text = excluded.text, defaults = excluded.defaults, defaults_by = excluded.defaults_by,
-			sources = excluded.sources`),
-		repo, string(newJSON), at, by.Name, source, string(text), defaultsText, sentBy, string(sourcesJSON)); err != nil {
+			sources = excluded.sources, issue_sync = excluded.issue_sync`),
+		repo, string(newJSON), at, by.Name, source, string(text), defaultsText, sentBy, string(sourcesJSON), r.IssueSync); err != nil {
+		return core.Rules{}, err
+	}
+	if err := s.leaveIssueMode(ctx, tx, repo, oldMode, r.IssueSync); err != nil {
 		return core.Rules{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -356,13 +366,36 @@ func (s *SQL) auditRules(ctx context.Context, tx *sql.Tx, repo string, old sql.N
 	return s.auditBy(ctx, tx, workspace, by, core.AuditRepoVisibility, map[string]string{"repo": repo, "source": source, "from": from, "to": to})
 }
 
-// visibilityKey is the RuleKeys entry of seo.visibility.
-const visibilityKey = "seo.visibility"
+// leaveIssueMode settles the linked cards of repo when its issue sync mode changes from old to next:
+// what happened while it was off is never sent, and turning it off drops the recorded failures.
+func (s *SQL) leaveIssueMode(ctx context.Context, tx *sql.Tx, repo, old, next string) error {
+	const noFailure = "issue_sync_error = NULL, issue_sync_attempts = 0, issue_sync_at = NULL"
+	var set string
+	switch {
+	case old == next:
+		return nil
+	case old == core.IssueSyncOff:
+		set = noFailure + `, issue_sync_seq = COALESCE(
+			(SELECT MAX(a.seq) FROM activity a WHERE a.card = cards.key AND a.seq > cards.issue_sync_seq), issue_sync_seq)`
+	case next == core.IssueSyncOff:
+		set = noFailure
+	default:
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET "+set+" WHERE repo = ? AND issue_number IS NOT NULL"), repo)
+	return err
+}
 
-// agentSentVisibility reports whether the visibility in force came from an agent: its home
-// defaults, or rules_yaml standing in for the repository's file.
-func agentSentVisibility(source string, sources map[string]string) bool {
-	from := sources[visibilityKey]
+// The RuleKeys entries an agent may keep or lower, but never raise.
+const (
+	visibilityKey = "seo.visibility"
+	issueSyncKey  = "github.issue_sync"
+)
+
+// agentSent reports whether the value of key in force came from an agent: its home defaults, or
+// rules_yaml standing in for the repository's file.
+func agentSent(source string, sources map[string]string, key string) bool {
+	from := sources[key]
 	return from == core.FromHome || from == core.FromRepo && source == core.SourceAgent
 }
 
@@ -373,4 +406,15 @@ func wasPublic(rules sql.NullString) bool {
 		Visibility string `json:"visibility"`
 	}
 	return rules.Valid && json.Unmarshal([]byte(rules.String), &r) == nil && r.Visibility == "public"
+}
+
+// issueMode is the github.issue_sync of the stored rules, linked when they have none.
+func issueMode(rules sql.NullString) string {
+	var r struct {
+		IssueSync string `json:"issueSync"`
+	}
+	if !rules.Valid || json.Unmarshal([]byte(rules.String), &r) != nil {
+		return core.IssueSyncLinked
+	}
+	return cmp.Or(r.IssueSync, core.IssueSyncLinked)
 }

@@ -103,6 +103,7 @@ func TestValidateBoardRejects(t *testing.T) {
 		{"bad rulesSource", func(b *BoardFile) { repo(b).RulesSource = "guess" }},
 		{"rules defaultBranch", func(b *BoardFile) { repo(b).Rules.DefaultBranch = "a b" }},
 		{"rules maxRetries is 0", func(b *BoardFile) { repo(b).Rules.MaxRetries = 0 }},
+		{"repository " + boardHash + " rules issueSync must be off, linked or all", func(b *BoardFile) { repo(b).Rules.IssueSync = "some" }},
 		{"rules parallel is 9", func(b *BoardFile) { repo(b).Rules.Parallel = 9 }},
 		{"repository " + boardHash + " rules steps.verify.agent must start with", func(b *BoardFile) {
 			repo(b).Rules.Steps = &Steps{Verify: &StepSetting{Agent: new("no good")}}
@@ -172,6 +173,14 @@ func TestNormalizeRules(t *testing.T) {
 	r, err := NormalizeRules(`{"defaultBranch":"trunk"}`)
 	if err != nil || r.DefaultBranch != "trunk" || r.Verify == nil || r.Visibility != "private" {
 		t.Errorf("rules = %+v, %v", r, err)
+	}
+	for text, want := range map[string]string{`{}`: "linked", `{"issueSync":""}`: "linked", `{"issueSync":"off"}`: "off", `{"issueSync":"all"}`: "all"} {
+		if r, err := NormalizeRules(text); err != nil || r.IssueSync != want {
+			t.Errorf("%s: issueSync = %q, %v; want %q", text, r.IssueSync, err, want)
+		}
+	}
+	if r := NormalizeStoredRules(Rules{}); r.IssueSync != "linked" {
+		t.Errorf("issueSync of empty rules = %q", r.IssueSync)
 	}
 	if _, err := NormalizeRules(strings.Repeat(" ", MaxRulesText+1)); CodeOf(err) != Invalid {
 		t.Errorf("too long: %v", err)

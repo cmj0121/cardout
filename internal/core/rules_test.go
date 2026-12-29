@@ -48,6 +48,8 @@ agents:
   auto_queued_by: any
   language: zh-tw
   skills: [wisdom:code, wisdom:review, plugin/skill_x-1]
+github:
+  issue_sync: all
 `
 	hash, name, r, err := ParseRules([]byte(text))
 	if err != nil {
@@ -57,6 +59,7 @@ agents:
 		DefaultBranch: "trunk", Trailer: "Card-Out", Verify: []string{"make test", "go vet ./..."},
 		MaxRetries: 5, MaxReviewRounds: 7, OnMissingAC: false, HandleTime: 120, MergeInterval: 1, MergeLimit: 100, Visibility: "public", Parallel: 8, AutoMerge: true,
 		MergeMethod: "squash", AutoQueuedBy: "any", Language: "zh-TW", Skills: []string{"wisdom:code", "wisdom:review", "plugin/skill_x-1"},
+		IssueSync: "all",
 	}
 	if hash != "3F9A1B2C" || name != "cardout" || !reflect.DeepEqual(r, want) {
 		t.Fatalf("hash = %s, name = %q, rules = %+v", hash, name, r)
@@ -296,6 +299,44 @@ func TestParseRulesSkills(t *testing.T) {
 	}
 }
 
+func TestParseRulesIssueSync(t *testing.T) {
+	base := "version: 1\n"
+	for extra, want := range map[string]string{
+		"": "linked", "github: {}\n": "linked", "github:\n  issue_sync: off\n": "off",
+		"github:\n  issue_sync: linked\n": "linked", "github:\n  issue_sync: all\n": "all",
+	} {
+		_, _, r, err := ParseRules([]byte(base + extra))
+		if err != nil || r.IssueSync != want {
+			t.Errorf("%q: issueSync = %q, %v; want %q", extra, r.IssueSync, err, want)
+		}
+	}
+	for _, bad := range []string{"some", "All", `""`, "false", "[all]"} {
+		text := []byte(base + "github:\n  issue_sync: " + bad + "\n")
+		if _, _, _, err := ParseRules(text); CodeOf(err) != Invalid {
+			t.Errorf("%s: err = %v", bad, err)
+		}
+		if err := ParseDefaults(text); CodeOf(err) != Invalid {
+			t.Errorf("%s in the defaults: err = %v", bad, err)
+		}
+	}
+	_, _, _, err := ParseRules([]byte(base + "github:\n  issue_sync: some\n"))
+	if err == nil || !strings.Contains(err.Error(), "github.issue_sync must be off, linked or all") {
+		t.Fatalf("err = %v", err)
+	}
+	home := []byte(base + "github:\n  issue_sync: off\n")
+	for _, tc := range []struct{ repo, want, source string }{
+		{"", "off", FromHome},
+		{"github: {}\n", "off", FromHome},
+		{"github:\n  issue_sync: all\n", "all", FromRepo},
+		{"inherit: false\n", "linked", FromBuiltIn},
+	} {
+		_, _, r, sources, err := MergeRules(home, []byte(base+tc.repo))
+		if err != nil || r.IssueSync != tc.want || sources["github.issue_sync"] != tc.source {
+			t.Errorf("%q over home: issueSync = %q, source = %q, %v", tc.repo, r.IssueSync, sources["github.issue_sync"], err)
+		}
+	}
+}
+
 func TestMergeRulesMaxReviewRounds(t *testing.T) {
 	home := []byte("version: 1\nblocked:\n  max_review_rounds: 5\n  max_retries: 4\n")
 	_, _, r, sources, err := MergeRules(home, []byte("version: 1\nblocked:\n  max_retries: 2\n"))
@@ -389,7 +430,7 @@ func TestParseRulesSteps(t *testing.T) {
 func TestRulesJSONWithoutSteps(t *testing.T) {
 	const stored = `{"defaultBranch":"main","trailer":"Cardout","verify":[],"maxRetries":3,"maxReviewRounds":3,"onMissingAc":true,` +
 		`"handleTimeMinutes":30,"mergeIntervalMinutes":15,"mergeLimit":5,"visibility":"private","parallel":3,"autoMerge":false,` +
-		`"mergeMethod":"merge","autoQueuedBy":"human","language":"","skills":[]}`
+		`"mergeMethod":"merge","autoQueuedBy":"human","language":"","skills":[],"issueSync":"linked"}`
 	if got, err := json.Marshal(DefaultRules()); err != nil || string(got) != stored {
 		t.Errorf("rules = %s, %v; want %s", got, err, stored)
 	}

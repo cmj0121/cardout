@@ -84,6 +84,7 @@ export const DEFAULT_RULES = {
   mergeIntervalMinutes: 15,
   mergeLimit: 5,
   visibility: "private",
+  issueSync: "linked",
 };
 
 // The server's edit limits and checks (internal/store), with its messages.

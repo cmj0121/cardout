@@ -996,6 +996,10 @@ export default {
   "rules.mergeInterval": "合併檢查間隔",
   "rules.mergeLimit": "阻擋前的合併檢查次數",
   "rules.visibility": "搜尋可見度",
+  "rules.issueSync": "GitHub issue 同步",
+  "rules.issueSync.off": "關閉，不寫入 GitHub",
+  "rules.issueSync.linked": "已連結 issue 的卡片",
+  "rules.issueSync.all": "每張新卡片都建立 issue",
 
   // GitHub issues import
   "issues.title": "匯入 GitHub issue",
