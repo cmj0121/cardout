@@ -126,7 +126,8 @@ func issuesMessage(ctx context.Context, err error) string {
 var htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
 
 // issueCard maps an issue onto a card: the title as subject, the body as summary, bug when
-// it carries a bug label and task otherwise, each cut to the card's limits.
+// it carries a bug label and task otherwise, each cut to the card's limits, with the marker of the
+// card it was created for, if any.
 func issueCard(i gitsrc.Issue) core.NewIssue {
 	subject := strings.Join(strings.Fields(i.Title), " ")
 	if subject == "" {
@@ -139,11 +140,14 @@ func issueCard(i gitsrc.Issue) core.NewIssue {
 			break
 		}
 	}
+	key, nonce, _ := core.ParseIssueMarker(i.Body)
 	return core.NewIssue{
-		Issue:   core.Issue{Number: i.Number, URL: i.URL},
-		Type:    typ,
-		Subject: cut(subject, core.MaxSubject),
-		Summary: cut(issueSummary(i.Body), core.MaxSummary),
+		Issue:       core.Issue{Number: i.Number, URL: i.URL},
+		Type:        typ,
+		Subject:     cut(subject, core.MaxSubject),
+		Summary:     cut(issueSummary(i.Body), core.MaxSummary),
+		MarkerKey:   key,
+		MarkerNonce: nonce,
 	}
 }
 

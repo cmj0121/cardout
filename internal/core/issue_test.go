@@ -26,3 +26,24 @@ func TestCheckIssue(t *testing.T) {
 		}
 	}
 }
+
+func TestIssueMarker(t *testing.T) {
+	const key, nonce = "CO-3F9A1B2C-12", "0123456789abcdef0123456789abcdef"
+	marker := IssueMarker(key, nonce)
+	if marker != "<!-- cardout:CO-3F9A1B2C-12:0123456789abcdef0123456789abcdef -->" {
+		t.Fatalf("marker = %q", marker)
+	}
+	for _, body := range []string{marker, "text\n\n" + marker, "text\r\n" + marker + " \r\n\r\n"} {
+		if k, n, ok := ParseIssueMarker(body); !ok || k != key || n != nonce {
+			t.Errorf("%q: %q, %q, %v", body, k, n, ok)
+		}
+	}
+	for _, body := range []string{
+		"", "\n", "text", marker + "\nmore", "text " + marker, marker + " text",
+		IssueMarker("CO-12", nonce), IssueMarker(key, ""), IssueMarker(key, nonce[1:]), IssueMarker(key, strings.ToUpper(nonce)),
+	} {
+		if k, n, ok := ParseIssueMarker(body); ok || k != "" || n != "" {
+			t.Errorf("%q read as the marker of %q", body, k)
+		}
+	}
+}

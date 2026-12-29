@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -52,6 +53,17 @@ func (s *SQL) ImportIssues(ctx context.Context, repo string, issues []core.NewIs
 				continue
 			}
 			linked[in.Number] = true
+			waiting, found, err := s.linkMarked(ctx, tx, repo, in)
+			if err != nil {
+				return err
+			}
+			if found {
+				out.Skipped++
+				if waiting != "" {
+					out.Linked = append(out.Linked, waiting)
+				}
+				continue
+			}
 			issue := in.Issue
 			key, err := s.insertRow(ctx, tx, core.NewCard{Repo: repo, Type: in.Type, Subject: in.Subject,
 				Summary: strings.TrimSpace(in.Summary), Issue: &issue}, rank, by)
@@ -85,6 +97,31 @@ func (s *SQL) ImportIssues(ctx context.Context, repo string, issues []core.NewIs
 	return out, err
 }
 
+// linkMarked reports whether in's marker names a card of repo by key and nonce, and returns the key
+// of that card when it was waiting for its issue and is now linked to in.
+func (s *SQL) linkMarked(ctx context.Context, tx *sql.Tx, repo string, in core.NewIssue) (linked string, found bool, err error) {
+	if in.MarkerKey == "" || in.MarkerNonce == "" {
+		return "", false, nil
+	}
+	var pending bool
+	err = tx.QueryRowContext(ctx, s.q("SELECT issue_number IS NULL FROM cards WHERE key = ? AND repo = ? AND issue_nonce = ?"),
+		in.MarkerKey, repo, in.MarkerNonce).Scan(&pending)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil || !pending {
+		return "", err == nil, err
+	}
+	return in.MarkerKey, true, s.linkIssue(ctx, tx, in.MarkerKey, in.Issue)
+}
+
+// linkIssue links key, which has no issue yet, to issue and forgets what its create recorded.
+func (s *SQL) linkIssue(ctx context.Context, tx *sql.Tx, key string, issue core.Issue) error {
+	_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET issue_number = ?, issue_url = ?, issue_tried_at = NULL, "+noIssueFailure+
+		" WHERE key = ? AND issue_number IS NULL"), issue.Number, issue.URL, key)
+	return err
+}
+
 // linkedIssues returns the issue numbers some card of repo links to.
 func (s *SQL) linkedIssues(ctx context.Context, q querier, repo string) (map[int]bool, error) {
 	rows, err := q.QueryContext(ctx, s.q("SELECT issue_number FROM cards WHERE repo = ? AND issue_number IS NOT NULL"), repo)
@@ -102,6 +139,16 @@ func (s *SQL) linkedIssues(ctx context.Context, q querier, repo string) (map[int
 	}
 	return linked, rows.Err()
 }
+
+// The parts of the statements on a card's issue_* columns.
+const (
+	// issuePending holds for a card waiting for its issue.
+	issuePending = "issue_nonce IS NOT NULL AND issue_number IS NULL"
+	// noIssueFailure forgets a recorded failure.
+	noIssueFailure = "issue_sync_error = NULL, issue_sync_attempts = 0, issue_sync_at = NULL"
+	// dropIssueCreate stops a card from waiting for an issue.
+	dropIssueCreate = "issue_nonce = NULL, issue_tried_at = NULL, " + noIssueFailure
+)
 
 // maxSyncError bounds a recorded sync failure, in runes.
 const maxSyncError = 500
@@ -187,13 +234,14 @@ func (s *SQL) IssueSynced(ctx context.Context, key string, seq int64) (bool, err
 			return nil
 		}
 		_, err = tx.ExecContext(ctx, s.q(
-			"UPDATE cards SET issue_sync_error = NULL, issue_sync_attempts = 0, issue_sync_at = NULL WHERE key = ?"), key)
+			"UPDATE cards SET "+noIssueFailure+" WHERE key = ?"), key)
 		return err
 	})
 	return cleared, err
 }
 
-func (s *SQL) IssueSyncFailed(ctx context.Context, key, msg string, next time.Time) error {
+// syncError is msg as it is recorded on a card: trimmed, bounded and never empty.
+func syncError(msg string) string {
 	msg = strings.TrimSpace(msg)
 	if r := []rune(msg); len(r) > maxSyncError {
 		msg = string(r[:maxSyncError-1]) + "…"
@@ -201,10 +249,154 @@ func (s *SQL) IssueSyncFailed(ctx context.Context, key, msg string, next time.Ti
 	if msg == "" {
 		msg = "sync failed"
 	}
+	return msg
+}
+
+func (s *SQL) IssueSyncFailed(ctx context.Context, key, msg string, next time.Time) error {
 	return s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, s.q(
 			"UPDATE cards SET issue_sync_error = ?, issue_sync_attempts = issue_sync_attempts + 1, issue_sync_at = ? WHERE key = ?"),
-			msg, next.UTC().Format(core.TimeLayout), key)
+			syncError(msg), next.UTC().Format(core.TimeLayout), key)
 		return mustAffect(res, err, "card %s not found", key)
+	})
+}
+
+// filesIssues reports whether the rules in force of repo ask for a GitHub issue for each new card.
+func (s *SQL) filesIssues(ctx context.Context, tx *sql.Tx, repo string) (bool, error) {
+	var mode string
+	err := tx.QueryRowContext(ctx, s.q("SELECT issue_sync FROM repo_rules WHERE repo = ?"), repo).Scan(&mode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return mode == core.IssueSyncAll, err
+}
+
+func (s *SQL) IssueCreateDue(ctx context.Context, perRepo, limit int) ([]core.IssueCreate, error) {
+	out := []core.IssueCreate{}
+	err := s.read(ctx, func(q querier) error {
+		out = out[:0]
+		rows, err := q.QueryContext(ctx, s.q(`
+			SELECT key, workspace_id, issue_nonce, issue_tried_at, issue_sync_attempts FROM (
+				SELECT c.key, c.repo, c.id, r.workspace_id, c.issue_nonce, c.issue_tried_at, c.issue_sync_attempts,
+					ROW_NUMBER() OVER (PARTITION BY c.repo ORDER BY c.id) AS place
+				FROM cards c JOIN repos r ON r.hash = c.repo JOIN repo_rules rr ON rr.repo = c.repo
+				WHERE rr.issue_sync = 'all' AND r.review = 'approved' AND c.issue_nonce IS NOT NULL AND c.issue_number IS NULL
+					AND (c.issue_sync_at IS NULL OR c.issue_sync_at <= ?)`+hashScope(ctx, "c.repo")+`
+			) AS due WHERE place <= ? ORDER BY repo, id LIMIT ?`), s.stamp(), perRepo, limit)
+		if err != nil {
+			return err
+		}
+		defer closeQuietly(rows)
+		at := map[string]int{}
+		var keys []any
+		for rows.Next() {
+			var c core.IssueCreate
+			var tried sql.NullString
+			if err := rows.Scan(&c.Card.Key, &c.Workspace, &c.Nonce, &tried, &c.Attempts); err != nil {
+				return err
+			}
+			if tried.Valid {
+				t, err := time.Parse(core.TimeLayout, tried.String)
+				if err != nil {
+					return fmt.Errorf("card %s issue_tried_at: %w", c.Card.Key, err)
+				}
+				c.TriedAt = &t
+			}
+			at[c.Card.Key] = len(out)
+			keys = append(keys, c.Card.Key)
+			out = append(out, c)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if err := rows.Close(); err != nil || len(keys) == 0 {
+			return err
+		}
+		cards, err := s.loadCards(ctx, q, "key IN (?"+strings.Repeat(", ?", len(keys)-1)+")", keys...)
+		if err != nil {
+			return err
+		}
+		for _, c := range cards {
+			out[at[c.Key]].Card = c
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *SQL) IssueCreating(ctx context.Context, key string) (bool, error) {
+	var ok bool
+	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, s.q("UPDATE cards SET issue_tried_at = ? WHERE key = ? AND "+issuePending+`
+			AND EXISTS (SELECT 1 FROM repos r JOIN repo_rules rr ON rr.repo = r.hash
+				WHERE r.hash = cards.repo AND r.review = 'approved' AND rr.issue_sync = 'all')`), s.stamp(), key)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		ok = n > 0
+		return err
+	})
+	return ok && err == nil, err
+}
+
+func (s *SQL) IssueCreated(ctx context.Context, key string, issue core.Issue) error {
+	issue, err := core.CheckIssue(issue)
+	if err != nil {
+		return err
+	}
+	var holder string
+	err = s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
+		var repo string
+		var number sql.NullInt64
+		err := tx.QueryRowContext(ctx, s.q("SELECT repo, issue_number FROM cards WHERE key = ?"), key).Scan(&repo, &number)
+		if errors.Is(err, sql.ErrNoRows) {
+			return core.Errorf(core.NotFound, "card %s not found", key)
+		}
+		if err != nil || number.Valid {
+			return err
+		}
+		err = tx.QueryRowContext(ctx, s.q("SELECT key FROM cards WHERE repo = ? AND issue_number = ?"), repo, issue.Number).Scan(&holder)
+		if errors.Is(err, sql.ErrNoRows) {
+			return s.linkIssue(ctx, tx, key, issue)
+		}
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, s.q("UPDATE cards SET "+dropIssueCreate+" WHERE key = ?"), key)
+		return err
+	})
+	if err == nil && holder != "" {
+		// answered only now, so that the card's change above commits
+		return core.Errorf(core.Conflict, "GitHub issue #%d is already linked to %s", issue.Number, holder)
+	}
+	return err
+}
+
+func (s *SQL) IssueCreateFailed(ctx context.Context, key, msg string, next time.Time, maybe bool) error {
+	set := "issue_sync_error = ?, issue_sync_attempts = issue_sync_attempts + 1, issue_sync_at = ?"
+	if !maybe {
+		set += ", issue_tried_at = NULL"
+	}
+	return s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
+		var pending bool
+		err := tx.QueryRowContext(ctx, s.q("SELECT "+issuePending+" FROM cards WHERE key = ?"), key).Scan(&pending)
+		if errors.Is(err, sql.ErrNoRows) {
+			return core.Errorf(core.NotFound, "card %s not found", key)
+		}
+		if err != nil || !pending {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, s.q("UPDATE cards SET "+set+" WHERE key = ?"), syncError(msg), next.UTC().Format(core.TimeLayout), key)
+		return err
+	})
+}
+
+func (s *SQL) IssueCreateHold(ctx context.Context, repo string, until time.Time) error {
+	at := until.UTC().Format(core.TimeLayout)
+	return s.write(ctx, repo, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET issue_sync_at = ? WHERE repo = ? AND "+issuePending+
+			" AND (issue_sync_at IS NULL OR issue_sync_at < ?)"), at, repo, at)
+		return err
 	})
 }

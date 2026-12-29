@@ -437,7 +437,7 @@ export function link(url) {
     : url;
 }
 
-// The GitHub issue a card was imported from, as #number linking to it.
+// The GitHub issue a card is linked to, as #number linking to it.
 export function issueLink(issue) {
   const text = `#${issue.number}`;
   const href = safeHref(issue.url);
@@ -449,19 +449,30 @@ export function issueLink(issue) {
 // The GitHub issue field: its link and, while the sync to it fails, why and
 // when it is tried again.
 export function issueField(issue) {
-  const sync = issue.sync;
-  if (!sync) return issueLink(issue);
-  const tries = tn("card.sync.attempts", sync.attempts);
+  if (!issue.sync) return issueLink(issue);
   return h(
     "span",
     { class: "issue-field" },
     issueLink(issue),
-    h(
-      "span",
-      { class: "issue-sync" },
-      t("card.sync.failing", { tries, error: sync.error }),
-      sync.nextAt ? [t("card.sync.next"), when(sync.nextAt)] : null,
-    ),
+    syncFailure("card.sync.failing", issue.sync),
+  );
+}
+
+// The same field while the issue is still to be created: waiting, or why the
+// last attempt failed and when the next one is.
+export function issuePendingField({ sync }) {
+  return sync
+    ? syncFailure("card.issue.failing", sync)
+    : t("card.issue.waiting");
+}
+
+function syncFailure(text, sync) {
+  const tries = tn("card.sync.attempts", sync.attempts);
+  return h(
+    "span",
+    { class: "issue-sync" },
+    t(text, { tries, error: sync.error }),
+    sync.nextAt ? [t("card.sync.next"), when(sync.nextAt)] : null,
   );
 }
 
@@ -594,6 +605,10 @@ export function fields(card, parent = null, base = null, deps = {}) {
     card.branch && [t("field.branch"), h("code", {}, card.branch)],
     card.pr && [t("field.pr"), link(card.pr)],
     card.issue && [t("field.issue"), issueField(card.issue)],
+    card.issuePending && [
+      t("field.issue"),
+      issuePendingField(card.issuePending),
+    ],
   ].filter(Boolean);
   return h(
     "dl",

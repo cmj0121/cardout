@@ -421,6 +421,8 @@ export default {
   "card.sync.attempts.other": "{n} attempts",
   "card.sync.failing": "Sync failing ({tries}): {error}",
   "card.sync.next": " · next try ",
+  "card.issue.waiting": "Waiting to be created",
+  "card.issue.failing": "Not created yet ({tries}): {error}",
   "card.edit": "Edit card",
   "card.addChild": "Add child card",
   "card.unblock": "Unblock card",

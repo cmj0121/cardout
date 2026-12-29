@@ -4,7 +4,9 @@ package sqlstore
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -62,6 +64,9 @@ func (s *SQL) insertCard(ctx context.Context, tx *sql.Tx, in core.NewCard, by co
 		return "", err
 	}
 	in.DependsOn = deps
+	if in.WantIssue, err = s.filesIssues(ctx, tx, in.Repo); err != nil {
+		return "", err
+	}
 	rank, err := s.endRank(ctx, tx, in.Repo, place == "top")
 	if err != nil {
 		return "", err
@@ -128,14 +133,20 @@ func (s *SQL) insertRow(ctx context.Context, tx *sql.Tx, in core.NewCard, rank i
 		issueNumber, issueURL = &in.Issue.Number, &in.Issue.URL
 		text += fmt.Sprintf(" from GitHub issue #%d", in.Issue.Number)
 	}
+	var nonce *string
+	if in.WantIssue {
+		b := make([]byte, 16)
+		_, _ = rand.Read(b) // crypto/rand.Read never returns an error
+		nonce = new(hex.EncodeToString(b))
+	}
 	deps, err := depsJSON(in.DependsOn)
 	if err != nil {
 		return "", err
 	}
 	_, err = tx.ExecContext(ctx,
-		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model, issue_number, issue_url, depends_on, routine, steps) "+
-			"VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-		key, in.Repo, nextID, in.Type, subject, strings.TrimSpace(in.Summary), string(acJSON), in.Parent, rank, at, at, agent, model, issueNumber, issueURL, deps, in.Routine, steps)
+		s.q("INSERT INTO cards (key, repo, id, type, status, subject, summary, ac, parent, rank, created_at, updated_at, agent, model, issue_number, issue_url, issue_nonce, depends_on, routine, steps) "+
+			"VALUES (?, ?, ?, ?, 'initial', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+		key, in.Repo, nextID, in.Type, subject, strings.TrimSpace(in.Summary), string(acJSON), in.Parent, rank, at, at, agent, model, issueNumber, issueURL, nonce, deps, in.Routine, steps)
 	if err != nil {
 		return "", err
 	}

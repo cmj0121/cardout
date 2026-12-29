@@ -408,6 +408,8 @@ export default {
   "card.sync.attempts.other": "已嘗試 {n} 次",
   "card.sync.failing": "同步失敗（{tries}）：{error}",
   "card.sync.next": " · 下次嘗試 ",
+  "card.issue.waiting": "等待建立",
+  "card.issue.failing": "尚未建立（{tries}）：{error}",
   "card.edit": "編輯卡片",
   "card.addChild": "新增子卡片",
   "card.unblock": "解除阻擋",

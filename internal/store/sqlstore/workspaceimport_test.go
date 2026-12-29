@@ -319,7 +319,7 @@ func TestImportWorkspaceDropsLiveState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Pick != nil || got.Issue != nil || got.Status != "processing" {
+	if got.Pick != nil || got.Issue != nil || got.IssuePending != nil || got.Status != "processing" {
 		t.Fatalf("imported card = %+v", got)
 	}
 	if rules, err := s.GetRules(ctx, r.Hash); err != nil || rules.Visibility != "public" {

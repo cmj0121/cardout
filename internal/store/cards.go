@@ -138,10 +138,12 @@ type Merges interface {
 type Issues interface {
 	// ImportIssues files, for a human only and in one transaction, an initial card linked to each issue
 	// that no card of repo links to yet, appended at the bottom in the given order; the rest are skipped.
+	// An issue whose marker names a card of repo by key and nonce files none either: it is linked to
+	// that card when the card still waits for its issue.
 	ImportIssues(ctx context.Context, repo string, issues []core.NewIssue, by core.Actor) (core.IssueImport, error)
 }
 
-// IssueSync is the cursor of the job that mirrors a card's events to its GitHub issue.
+// IssueSync is the state of the job that creates a card's GitHub issue and mirrors its events there.
 type IssueSync interface {
 	// IssueSyncDue returns, oldest first and at most limit, the cards linked to a GitHub issue
 	// that have events past their sync cursor and whose next attempt is due. The cards of a repo
@@ -153,6 +155,26 @@ type IssueSync interface {
 	// IssueSyncFailed records a failed sync of key with msg, counts the attempt and makes the
 	// next one due at next.
 	IssueSyncFailed(ctx context.Context, key, msg string, next time.Time) error
+
+	// IssueCreateDue returns the cards waiting for a GitHub issue, in approved repositories in mode
+	// all, whose next attempt is due: by repository then card id, at most perRepo a repository and
+	// limit in all.
+	IssueCreateDue(ctx context.Context, perRepo, limit int) ([]core.IssueCreate, error)
+	// IssueCreating records that a create of key's issue starts now; ok is false, and nothing is
+	// written, when the card no longer waits for one or its repository is no longer approved or in
+	// mode all.
+	IssueCreating(ctx context.Context, key string) (ok bool, err error)
+	// IssueCreated links key to issue and clears the started create and any recorded failure, also
+	// when the card stopped waiting meanwhile. A card already linked is left alone. When another card
+	// of the repository holds the number, key stops waiting and the error is Conflict: do not retry.
+	IssueCreated(ctx context.Context, key string, issue core.Issue) error
+	// IssueCreateFailed records a failed create as IssueSyncFailed does, unless key no longer waits
+	// for an issue. maybe says the issue may have been created all the same: the start of the create
+	// is kept, else it is cleared.
+	IssueCreateFailed(ctx context.Context, key, msg string, next time.Time, maybe bool) error
+	// IssueCreateHold makes every waiting card of repo due no earlier than until, counting no
+	// attempt and recording no failure.
+	IssueCreateHold(ctx context.Context, repo string, until time.Time) error
 }
 
 // RunReports is the reports agents file about their runs.

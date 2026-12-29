@@ -22,7 +22,7 @@ type Card struct {
 	Model     *string  `json:"model"`           // model the working sub-agent should use; null = the coordinator's choice
 	Steps     *Steps   `json:"steps,omitempty"` // its own agent, model and skills per step; nil when it sets none
 	Step      *Step    `json:"step"`            // the step it is in, derived; null when in none
-	Issue     *Issue   `json:"issue"`           // the GitHub issue it was imported from; null = none
+	Issue     *Issue   `json:"issue"`           // the GitHub issue it is linked to; null = none
 	CreatedAt string   `json:"createdAt"`
 	UpdatedAt string   `json:"updatedAt"`
 	// Activity is the card's log, ordered by insertion (seq), on a read or write of one card: never
@@ -32,6 +32,8 @@ type Card struct {
 	LastQueue *EventRef `json:"lastQueue,omitempty"`
 	// LastBlock is the latest event that moved the card into blocked, with its text; nil unless blocked.
 	LastBlock *EventRef `json:"lastBlock,omitempty"`
+	// IssuePending is set while the card waits for its GitHub issue to be created; Issue is null then.
+	IssuePending *IssuePending `json:"issuePending,omitempty"`
 
 	PassedAt       *string  `json:"passedAt"` // null until card_pass
 	VerifyFailures int      `json:"verifyFailures"`
@@ -119,6 +121,7 @@ type NewCard struct {
 	Routine                      bool     // a routine task; a task only
 	Place                        string   // "top" | "bottom"; "" -> "bottom"
 	Issue                        *Issue   // set only by ImportIssues
+	WantIssue                    bool     // to get a GitHub issue; the store sets it from the repository's rules
 }
 
 // CardPatch edits a card; a nil field is unchanged.

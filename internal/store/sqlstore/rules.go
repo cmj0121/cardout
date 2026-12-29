@@ -366,19 +366,24 @@ func (s *SQL) auditRules(ctx context.Context, tx *sql.Tx, repo string, old sql.N
 	return s.auditBy(ctx, tx, workspace, by, core.AuditRepoVisibility, map[string]string{"repo": repo, "source": source, "from": from, "to": to})
 }
 
-// leaveIssueMode settles the linked cards of repo when its issue sync mode changes from old to next:
-// what happened while it was off is never sent, and turning it off drops the recorded failures.
+// leaveIssueMode settles the cards of repo when its issue sync mode changes from old to next: what
+// happened to the linked ones while it was off is never sent, turning it off drops their recorded
+// failures, and leaving all drops the issues still to be created.
 func (s *SQL) leaveIssueMode(ctx context.Context, tx *sql.Tx, repo, old, next string) error {
-	const noFailure = "issue_sync_error = NULL, issue_sync_attempts = 0, issue_sync_at = NULL"
+	if old == core.IssueSyncAll && next != old {
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET "+dropIssueCreate+" WHERE repo = ? AND "+issuePending), repo); err != nil {
+			return err
+		}
+	}
 	var set string
 	switch {
 	case old == next:
 		return nil
 	case old == core.IssueSyncOff:
-		set = noFailure + `, issue_sync_seq = COALESCE(
+		set = noIssueFailure + `, issue_sync_seq = COALESCE(
 			(SELECT MAX(a.seq) FROM activity a WHERE a.card = cards.key AND a.seq > cards.issue_sync_seq), issue_sync_seq)`
 	case next == core.IssueSyncOff:
-		set = noFailure
+		set = noIssueFailure
 	default:
 		return nil
 	}

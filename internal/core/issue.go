@@ -2,7 +2,13 @@
 
 package core
 
-import "net/url"
+import (
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
 
 // Issue is the GitHub issue a card is linked to.
 type Issue struct {
@@ -11,7 +17,12 @@ type Issue struct {
 	Sync   *SyncState `json:"sync,omitempty"` // the last sync attempt's failure; absent while the sync is healthy
 }
 
-// SyncState is a failing sync of a card to its GitHub issue.
+// IssuePending marks a card that is to get a GitHub issue and has none yet.
+type IssuePending struct {
+	Sync *SyncState `json:"sync,omitempty"` // the last create's failure; absent until one fails
+}
+
+// SyncState is a failing sync of a card to its GitHub issue, or a failing create of that issue.
 type SyncState struct {
 	Error    string `json:"error"`    // why the last attempt failed; never a token
 	Attempts int    `json:"attempts"` // failed attempts in a row
@@ -33,16 +44,28 @@ type SyncEvent struct {
 	Event
 }
 
+// IssueCreate is a card waiting for its GitHub issue.
+type IssueCreate struct {
+	Card      Card
+	Workspace int64 // the id of the workspace owning the card's repository
+	Nonce     string
+	TriedAt   *time.Time // set when an earlier create may have succeeded
+	Attempts  int        // failed attempts in a row so far
+}
+
 // NewIssue is one GitHub issue to import as an initial card.
 type NewIssue struct {
 	Issue
 	Type, Subject, Summary string
+	MarkerKey, MarkerNonce string // from the issue's marker (see ParseIssueMarker); "" without one
 }
 
 // IssueImport is what ImportIssues did.
 type IssueImport struct {
 	Imported []Card `json:"imported"` // the new cards, in rank order; never nil
-	Skipped  int    `json:"skipped"`  // issues already linked to a card of the repository
+	Skipped  int    `json:"skipped"`  // issues already linked to a card of the repository, or created for one
+	// Linked are the keys of the cards that were waiting for one of the skipped issues and now link to it.
+	Linked []string `json:"-"`
 }
 
 // MaxIssues bounds one ImportIssues call.
@@ -62,4 +85,25 @@ func CheckIssue(i Issue) (Issue, error) {
 		return i, Errorf(Invalid, "issue url must be an https URL")
 	}
 	return Issue{Number: i.Number, URL: u}, nil
+}
+
+// IssueMarker is the last line of the body of the issue created for card key. Its nonce keeps an
+// outsider's issue from being taken for the card's.
+func IssueMarker(key, nonce string) string {
+	return fmt.Sprintf("<!-- cardout:%s:%s -->", key, nonce)
+}
+
+// issueMarkerPattern is a line IssueMarker writes.
+var issueMarkerPattern = regexp.MustCompile(`^<!-- cardout:(CO-[0-9A-F]{8}-[1-9][0-9]*):([0-9a-f]{32}) -->$`)
+
+// ParseIssueMarker returns the card key and nonce of the marker ending an issue body; ok is false
+// when its last non-blank line is not one.
+func ParseIssueMarker(body string) (key, nonce string, ok bool) {
+	body = strings.TrimSpace(body)
+	line := body[strings.LastIndex(body, "\n")+1:]
+	m := issueMarkerPattern.FindStringSubmatch(line)
+	if m == nil {
+		return "", "", false
+	}
+	return m[1], m[2], true
 }
