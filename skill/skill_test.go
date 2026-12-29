@@ -1270,7 +1270,7 @@ func TestProtocolDocsMatchSource(t *testing.T) {
 		"../docs/protocol.zh-TW.md": {
 			"[English](protocol.md)", "(../skill/cardout/references/protocol.md)", "`pick_token`", "`rules_change`",
 			"照 `mergeMethod` 合併", "絕不改寫 default branch", "以 trailer 那一行結尾",
-			"<key> <passed|landed|filed|changes-requested|blocked|closed|skipped|failed>: <one line>",
+			"<key> <passed|landed|handed over|filed|changes-requested|blocked|closed|skipped|failed>: <one line>",
 		},
 	} {
 		data, err := os.ReadFile(path)
