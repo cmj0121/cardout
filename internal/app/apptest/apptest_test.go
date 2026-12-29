@@ -279,12 +279,12 @@ func TestIssueAPICreate(t *testing.T) {
 	if _, err := api.CreateIssue(ctx, OwnToken, "octo/issues", "Three", "third"); err != boom {
 		t.Fatalf("a failed create = %v", err)
 	}
-	got, err := api.IssuesSince(ctx, OwnToken, "octo/issues", start)
+	got, err := api.IssuesCreatedSince(ctx, OwnToken, "octo/issues", start)
 	if err != nil || len(got) != 2 || got[0].Body != "first" || got[1].Number != 102 || got[1].Body != "second" {
-		t.Fatalf("IssuesSince = %+v, %v", got, err)
+		t.Fatalf("IssuesCreatedSince = %+v, %v", got, err)
 	}
-	if got, err := api.IssuesSince(ctx, OwnToken, "octo/issues", time.Now().Add(time.Hour)); err != nil || len(got) != 0 {
-		t.Fatalf("IssuesSince later = %+v, %v", got, err)
+	if got, err := api.IssuesCreatedSince(ctx, OwnToken, "octo/issues", time.Now().Add(time.Hour)); err != nil || len(got) != 0 {
+		t.Fatalf("IssuesCreatedSince later = %+v, %v", got, err)
 	}
 	want := "create One|create Two|create Three|list issues|list issues"
 	if got := strings.Join(api.Take(), "|"); got != want {
@@ -294,8 +294,8 @@ func TestIssueAPICreate(t *testing.T) {
 		t.Fatal("a create with another token passed")
 	}
 	api.Fail = boom
-	if _, err := api.IssuesSince(ctx, OwnToken, "octo/issues", start); err != boom {
-		t.Fatalf("IssuesSince failing = %v", err)
+	if _, err := api.IssuesCreatedSince(ctx, OwnToken, "octo/issues", start); err != boom {
+		t.Fatalf("IssuesCreatedSince failing = %v", err)
 	}
 }
 

@@ -67,49 +67,58 @@ func TestGitHubRepoIssues(t *testing.T) {
 	wantReason(t, err, ReasonTooLarge)
 }
 
-func TestGitHubIssuesSince(t *testing.T) {
+// TestGitHubIssuesCreatedSince: the issues come newest first and end at the first one created before
+// since, whatever pages follow; an issue of unknown age is no answer.
+func TestGitHubIssuesCreatedSince(t *testing.T) {
 	var queries []string
 	var endless atomic.Int32
 	g, srv := newTestGitHub(t, nil)
 	srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next := func(page string) {
+			w.Header().Set("Link", fmt.Sprintf(`<%s%s?page=%s>; rel="next"`, srv.URL, r.URL.Path, page))
+		}
 		switch r.URL.Path {
 		case "/repos/octo/a/issues":
 			q := r.URL.Query()
 			queries = append(queries, q.Encode())
 			if q.Get("page") == "" {
-				w.Header().Set("Link", fmt.Sprintf(`<%s/repos/octo/a/issues?page=2>; rel="next"`, srv.URL))
-				fmt.Fprint(w, `[{"number":1,"title":"Done","state":"closed","body":"b","html_url":"https://github.com/octo/a/issues/1"}]`)
+				next("2")
+				fmt.Fprint(w, `[{"number":4,"title":"Done","state":"closed","body":"b","html_url":"https://github.com/octo/a/issues/4","created_at":"2026-12-01T01:00:00Z"}]`)
 				return
 			}
-			fmt.Fprint(w, `[{"number":2,"title":"Fix","state":"open","html_url":"https://github.com/octo/a/pull/2","pull_request":{"url":"x"}}]`)
+			next("3")
+			fmt.Fprint(w, `[{"number":3,"title":"Fix","html_url":"https://github.com/octo/a/pull/3","pull_request":{"url":"x"},"created_at":"2026-12-01T00:30:00Z"},
+				{"number":2,"title":"Old","html_url":"https://github.com/octo/a/issues/2","created_at":"2026-12-01T00:29:59Z","updated_at":"2026-12-02T00:00:00Z"},
+				{"number":1,"title":"Odd","html_url":"https://github.com/octo/a/issues/1","created_at":"2026-12-01T09:00:00Z"}]`)
 		case "/repos/octo/endless/issues":
 			endless.Add(1)
-			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/octo/endless/issues?page=x>; rel="next"`, srv.URL))
+			next("x")
 			fmt.Fprint(w, `[]`)
+		case "/repos/octo/undated/issues":
+			fmt.Fprint(w, `[{"number":1,"title":"x","html_url":"https://github.com/octo/undated/issues/1"}]`)
 		default:
 			http.NotFound(w, r)
 		}
 	})
 	since := time.Date(2026, 12, 1, 8, 30, 0, 0, time.FixedZone("CST", 8*3600))
-	got, err := g.IssuesSince(context.Background(), testToken, "octo/a", since)
+	got, err := g.IssuesCreatedSince(context.Background(), testToken, "octo/a", since)
 	want := []Issue{
-		{Number: 1, Title: "Done", Body: "b", URL: "https://github.com/octo/a/issues/1", Labels: []string{}},
-		{Number: 2, Title: "Fix", URL: "https://github.com/octo/a/pull/2", Labels: []string{}, PullRequest: true},
+		{Number: 4, Title: "Done", Body: "b", URL: "https://github.com/octo/a/issues/4", Labels: []string{}, CreatedAt: since.Add(30 * time.Minute).UTC()},
+		{Number: 3, Title: "Fix", URL: "https://github.com/octo/a/pull/3", Labels: []string{}, PullRequest: true, CreatedAt: since.UTC()},
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("IssuesSince = %+v, %v", got, err)
+		t.Fatalf("IssuesCreatedSince = %+v, %v", got, err)
 	}
-	if queries[0] != "direction=asc&per_page=100&since=2026-12-01T00%3A30%3A00Z&sort=created&state=all" {
-		t.Fatalf("query = %s", queries[0])
+	if len(queries) != 2 || queries[0] != "direction=desc&per_page=30&sort=created&state=all" {
+		t.Fatalf("queries = %q", queries)
 	}
-	_, err = g.IssuesSince(context.Background(), testToken, "octo/missing", since)
-	wantReason(t, err, ReasonNotFound)
-	_, err = g.IssuesSince(context.Background(), testToken, "octo", since)
-	wantReason(t, err, ReasonUnsupported)
-	_, err = g.IssuesSince(context.Background(), testToken, "octo/endless", since)
-	wantReason(t, err, ReasonTooLarge)
-	if endless.Load() != 10 {
-		t.Fatalf("pages read = %d, want 10", endless.Load())
+	for repo, reason := range map[string]string{"octo/missing": ReasonNotFound, "octo": ReasonUnsupported,
+		"octo/undated": ReasonUnsupported, "octo/endless": ReasonTooLarge} {
+		_, err = g.IssuesCreatedSince(context.Background(), testToken, repo, since)
+		wantReason(t, err, reason)
+	}
+	if endless.Load() != 20 {
+		t.Fatalf("pages read = %d, want 20", endless.Load())
 	}
 }
 

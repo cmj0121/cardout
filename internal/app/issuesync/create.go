@@ -19,9 +19,6 @@ const (
 	// createPerRepo and createLimit bound one creation pass, a repository and in all.
 	createPerRepo = 20
 	createLimit   = 1000
-	// lookupMargin is how long before a create was started the look for its issue begins: the
-	// clocks of GitHub and of this server differ.
-	lookupMargin = 5 * time.Minute
 	// listLag is how long after a create was started GitHub's list may still lack its issue.
 	listLag = time.Minute
 	// refusedWait is the wait after an answer only a change at GitHub or on the card can turn.
@@ -173,13 +170,13 @@ func (s *Syncer) createCard(ctx context.Context, t issueTarget, d core.IssueCrea
 	return false, nil
 }
 
-// lookup finds the issue an earlier create of d made: the first one ending in d's marker. The end of
-// ctx cuts it short, as nothing is lost with it.
+// lookup finds the issue an earlier create of d made: the first one ending in d's marker that is not
+// older than that create, as anyone can copy the marker into an issue of their own. The end of ctx cuts it short, as nothing is lost with it.
 func (s *Syncer) lookup(ctx context.Context, t issueTarget, d core.IssueCreate) (found gitsrc.Issue, ok bool, err error) {
 	var issues []gitsrc.Issue
 	// several pages, each a request
 	err = callWithin(ctx, 3*timeout, func(c context.Context) (err error) {
-		issues, err = s.gh.IssuesSince(c, t.token, t.fullName, d.TriedAt.Add(-lookupMargin))
+		issues, err = s.gh.IssuesCreatedSince(c, t.token, t.fullName, d.TriedAt.Add(-core.IssueCreateMargin))
 		return err
 	})
 	if err != nil {
@@ -187,7 +184,7 @@ func (s *Syncer) lookup(ctx context.Context, t issueTarget, d core.IssueCreate) 
 	}
 	for _, is := range issues {
 		key, nonce, marked := core.ParseIssueMarker(is.Body)
-		if marked && key == d.Card.Key && nonce == d.Nonce && !is.PullRequest && (!ok || is.Number < found.Number) {
+		if marked && key == d.Card.Key && nonce == d.Nonce && !is.PullRequest && core.IssueMayBeCreated(is.CreatedAt, *d.TriedAt) && (!ok || is.Number < found.Number) {
 			found, ok = is, true
 		}
 	}
@@ -290,7 +287,7 @@ func createMessage(err error) string {
 	case gitsrc.ReasonUnsupported:
 		return "GitHub refused to create the issue; it is tried again once a day"
 	case gitsrc.ReasonTooLarge:
-		return "too many issues changed to tell whether the issue was already created; it is tried again later; importing the repository's issues links it if it was"
+		return "too many issues were opened since to tell whether the issue was already created; it is tried again later; importing the repository's issues links it if it was"
 	}
 	return syncMessage(err)
 }

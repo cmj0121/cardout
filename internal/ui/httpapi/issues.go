@@ -148,6 +148,7 @@ func issueCard(i gitsrc.Issue) core.NewIssue {
 		Summary:     cut(issueSummary(i.Body), core.MaxSummary),
 		MarkerKey:   key,
 		MarkerNonce: nonce,
+		CreatedAt:   i.CreatedAt,
 	}
 }
 

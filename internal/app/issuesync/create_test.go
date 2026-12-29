@@ -192,12 +192,12 @@ func TestLostAnswerLinksTheSameIssue(t *testing.T) {
 			e.wantFailed(t, key, msg, 1)
 
 			made := e.api.Created[0]
-			alike := func(number int, body string, pull bool) apptest.CreatedIssue {
+			alike := func(number int, body string, pull bool) gitsrc.Issue {
 				is := made
 				is.Number, is.Body, is.PullRequest = number, body, pull
 				return is
 			}
-			e.api.Created = []apptest.CreatedIssue{
+			e.api.Created = []gitsrc.Issue{
 				alike(5, made.Body, true), // a pull request
 				alike(6, core.IssueMarker(key, strings.Repeat("0", 32)), false), // another nonce
 				alike(7, made.Body+"\n\nquoted", false),                         // not its last line
@@ -208,7 +208,7 @@ func TestLostAnswerLinksTheSameIssue(t *testing.T) {
 			// a failed look makes no issue either, and is looked up again
 			e.api.Fail = &gitsrc.ReadError{Reason: gitsrc.ReasonTooLarge}
 			wantCalls(t, e.turn(t))
-			e.wantFailed(t, key, "too many issues changed", 2)
+			e.wantFailed(t, key, "too many issues were opened", 2)
 			e.api.Fail = nil
 			e.later(t)
 			wantCalls(t, e.turn(t), "list issues")
@@ -450,13 +450,13 @@ func TestAFailureStopsTheRepository(t *testing.T) {
 	})
 }
 
-// lookAPI answers IssuesSince with look.
+// lookAPI answers IssuesCreatedSince with look.
 type lookAPI struct {
 	*apptest.IssueAPI
 	look func(context.Context) ([]gitsrc.Issue, error)
 }
 
-func (a lookAPI) IssuesSince(ctx context.Context, _, _ string, _ time.Time) ([]gitsrc.Issue, error) {
+func (a lookAPI) IssuesCreatedSince(ctx context.Context, _, _ string, _ time.Time) ([]gitsrc.Issue, error) {
 	return a.look(ctx)
 }
 
@@ -568,7 +568,7 @@ func TestWaitsForALaggingList(t *testing.T) {
 				if lags {
 					return nil, nil
 				}
-				return e.api.IssuesSince(ctx, apptest.OwnToken, "octo/issues", time.Time{})
+				return e.api.IssuesCreatedSince(ctx, apptest.OwnToken, "octo/issues", time.Time{})
 			}}
 			wantCalls(t, e.turn(t))
 			e.wantWaiting(t, key)

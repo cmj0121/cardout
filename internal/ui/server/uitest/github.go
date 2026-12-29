@@ -136,7 +136,7 @@ func (GitHub) CreateIssue(context.Context, string, string, string, string) (gits
 	return gitsrc.Issue{}, errors.New("unexpected issue create")
 }
 
-func (GitHub) IssuesSince(context.Context, string, string, time.Time) ([]gitsrc.Issue, error) {
+func (GitHub) IssuesCreatedSince(context.Context, string, string, time.Time) ([]gitsrc.Issue, error) {
 	return nil, errors.New("unexpected issue list")
 }
 

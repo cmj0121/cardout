@@ -48,8 +48,10 @@ func waitingCard(t *testing.T, s *SQL, subject string) core.Card {
 	return c
 }
 
-func markedIssue(n int, d core.IssueCreate) core.NewIssue {
+// markedIssue is an issue created at at with d's marker.
+func markedIssue(n int, d core.IssueCreate, at time.Time) core.NewIssue {
 	in := newIssue(n, "task", "marked")
+	in.CreatedAt = at
 	in.MarkerKey, in.MarkerNonce = d.Card.Key, d.Nonce
 	return in
 }
@@ -428,8 +430,9 @@ func TestImportLinksMarkedIssues(t *testing.T) {
 	}
 	forged := two
 	forged.Nonce = mine.Nonce
+	now := clock.now()
 	out, err := s.ImportIssues(ctx, repoA, []core.NewIssue{
-		markedIssue(5, mine), markedIssue(6, mine), markedIssue(7, forged), markedIssue(8, theirs)}, human)
+		markedIssue(5, mine, now), markedIssue(6, mine, now), markedIssue(7, forged, now), markedIssue(8, theirs, now)}, human)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,9 +451,52 @@ func TestImportLinksMarkedIssues(t *testing.T) {
 	if err := s.IssueCreated(ctx, key, newIssue(5, "", "").Issue); err != nil {
 		t.Fatal(err)
 	}
-	out, err = s.ImportIssues(ctx, repoA, []core.NewIssue{markedIssue(5, mine), markedIssue(6, mine)}, human)
+	out, err = s.ImportIssues(ctx, repoA, []core.NewIssue{markedIssue(5, mine, now), markedIssue(6, mine, time.Time{})}, human)
 	if err != nil || out.Skipped != 2 || len(out.Imported) != 0 || len(out.Linked) != 0 {
 		t.Fatalf("import again = %+v, %v", out, err)
+	}
+}
+
+// TestImportTrustsNoOlderMarker: a waiting card's marker counts only on an issue its last create may
+// have made. On an older one, or while no create is under way, someone copied it: the issue is an
+// ordinary one and the card goes on waiting.
+func TestImportTrustsNoOlderMarker(t *testing.T) {
+	ctx := context.Background()
+	s, clock := fixtureClock(t)
+	setMode(t, s, repoA, "all")
+	key := waitingCard(t, s, "one").Key
+	d := createDue(t, s)[0]
+	n := 0
+	imported := func(at time.Time) core.IssueImport {
+		t.Helper()
+		n++
+		out, err := s.ImportIssues(ctx, repoA, []core.NewIssue{markedIssue(n, d, at)}, human)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	ordinary := func(what string, at time.Time) {
+		t.Helper()
+		if out := imported(at); len(out.Imported) != 1 || out.Skipped != 0 || len(out.Linked) != 0 {
+			t.Fatalf("%s: import = %+v, want an ordinary card", what, out)
+		}
+		if c := getCard(t, s, key); c.IssuePending == nil || c.Issue != nil {
+			t.Fatalf("%s: issue %+v, pending %+v; want the card waiting", what, c.Issue, c.IssuePending)
+		}
+	}
+	ordinary("no create started", clock.now())
+	if _, err := s.IssueCreating(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	tried := *createDue(t, s)[0].TriedAt
+	ordinary("older", tried.Add(-core.IssueCreateMargin-time.Second))
+	ordinary("of unknown age", time.Time{})
+	if out := imported(tried.Add(-core.IssueCreateMargin)); !slices.Equal(out.Linked, []string{key}) || out.Skipped != 1 {
+		t.Fatalf("within the margin: import = %+v, want it linked", out)
+	}
+	if out := imported(time.Time{}); out.Skipped != 1 || len(out.Imported) != 0 {
+		t.Fatalf("marked for a linked card: import = %+v, want it skipped", out)
 	}
 }
 
@@ -476,7 +522,7 @@ func TestIssueCreatedRacesImport(t *testing.T) {
 			}
 		})
 		wg.Go(func() {
-			if _, err := s.ImportIssues(ctx, repoA, []core.NewIssue{markedIssue(n, due[0])}, human); err != nil {
+			if _, err := s.ImportIssues(ctx, repoA, []core.NewIssue{markedIssue(n, due[0], time.Now())}, human); err != nil {
 				t.Errorf("ImportIssues: %v", err)
 			}
 		})

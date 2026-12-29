@@ -138,8 +138,8 @@ type Merges interface {
 type Issues interface {
 	// ImportIssues files, for a human only and in one transaction, an initial card linked to each issue
 	// that no card of repo links to yet, appended at the bottom in the given order; the rest are skipped.
-	// An issue whose marker names a card of repo by key and nonce files none either: it is linked to
-	// that card when the card still waits for its issue.
+	// An issue whose marker names a card of repo by key and nonce files none either when the card has
+	// an issue, or waits for one and may have created this one: it is then linked to that card.
 	ImportIssues(ctx context.Context, repo string, issues []core.NewIssue, by core.Actor) (core.IssueImport, error)
 }
 

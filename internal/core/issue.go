@@ -57,7 +57,8 @@ type IssueCreate struct {
 type NewIssue struct {
 	Issue
 	Type, Subject, Summary string
-	MarkerKey, MarkerNonce string // from the issue's marker (see ParseIssueMarker); "" without one
+	MarkerKey, MarkerNonce string    // from the issue's marker (see ParseIssueMarker); "" without one
+	CreatedAt              time.Time // when GitHub created the issue; see IssueMayBeCreated
 }
 
 // IssueImport is what ImportIssues did.
@@ -91,6 +92,16 @@ func CheckIssue(i Issue) (Issue, error) {
 // outsider's issue from being taken for the card's.
 func IssueMarker(key, nonce string) string {
 	return fmt.Sprintf("<!-- cardout:%s:%s -->", key, nonce)
+}
+
+// IssueCreateMargin is how long before a create was started its issue may seem to have been
+// created: the clocks of GitHub and of this server differ.
+const IssueCreateMargin = 5 * time.Minute
+
+// IssueMayBeCreated reports whether an issue created at createdAt may come from the create a card
+// started at triedAt. The marker of an older issue was copied into it by someone else.
+func IssueMayBeCreated(createdAt, triedAt time.Time) bool {
+	return !createdAt.Before(triedAt.Add(-IssueCreateMargin))
 }
 
 // issueMarkerPattern is a line IssueMarker writes.

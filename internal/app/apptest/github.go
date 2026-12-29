@@ -120,14 +120,8 @@ type IssueAPI struct {
 	Fail             error
 	FailCreate       error          // fails CreateIssue alone, which then makes no issue
 	LoseCreate       bool           // CreateIssue makes the issue, but answers a network error
-	Created          []CreatedIssue // what CreateIssue made, numbered from 101, and IssuesSince lists
+	Created          []gitsrc.Issue // what CreateIssue made, numbered from 101, and IssuesCreatedSince lists
 	Calls            []string
-}
-
-// CreatedIssue is an issue of an IssueAPI, last updated At.
-type CreatedIssue struct {
-	gitsrc.Issue
-	At time.Time
 }
 
 // NewIssueAPI returns an IssueAPI whose issues are all open.
@@ -186,17 +180,17 @@ func (f *IssueAPI) CreateIssue(_ context.Context, token, fullName, title, body s
 	for _, c := range f.Created {
 		number = max(number, c.Number+1)
 	}
-	is := gitsrc.Issue{Number: number, Title: title, Body: body, Labels: []string{},
+	is := gitsrc.Issue{Number: number, Title: title, Body: body, Labels: []string{}, CreatedAt: time.Now(),
 		URL: fmt.Sprintf("https://github.com/%s/issues/%d", fullName, number)}
-	f.Created = append(f.Created, CreatedIssue{Issue: is, At: time.Now()})
+	f.Created = append(f.Created, is)
 	if f.LoseCreate {
 		return gitsrc.Issue{}, &gitsrc.ReadError{Reason: gitsrc.ReasonNetwork}
 	}
 	return is, nil
 }
 
-// IssuesSince lists the issues in Created whose At is not before since.
-func (f *IssueAPI) IssuesSince(_ context.Context, token, fullName string, since time.Time) ([]gitsrc.Issue, error) {
+// IssuesCreatedSince lists the issues in Created made since since.
+func (f *IssueAPI) IssuesCreatedSince(_ context.Context, token, fullName string, since time.Time) ([]gitsrc.Issue, error) {
 	if err := f.record(token, fullName, "list issues"); err != nil {
 		return nil, err
 	}
@@ -204,8 +198,8 @@ func (f *IssueAPI) IssuesSince(_ context.Context, token, fullName string, since 
 	defer f.Mu.Unlock()
 	out := []gitsrc.Issue{}
 	for _, c := range f.Created {
-		if !c.At.Before(since) {
-			out = append(out, c.Issue)
+		if !c.CreatedAt.Before(since) {
+			out = append(out, c)
 		}
 	}
 	return out, nil

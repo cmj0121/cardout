@@ -246,7 +246,7 @@ var writes = []write{
 			return err
 		}
 		_, err = e.st.ImportIssues(e.ctx, apptest.RepoA, []core.NewIssue{{Issue: issue4, Type: "task", Subject: "four",
-			MarkerKey: due[0].Card.Key, MarkerNonce: due[0].Nonce}}, by)
+			MarkerKey: due[0].Card.Key, MarkerNonce: due[0].Nonce, CreatedAt: time.Now()}}, by)
 		return err
 	}},
 	{name: "IssueCreated", want: unflagged, prep: waits, run: func(e *seeded, by core.Actor) error {

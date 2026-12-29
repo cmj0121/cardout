@@ -98,21 +98,39 @@ func (s *SQL) ImportIssues(ctx context.Context, repo string, issues []core.NewIs
 }
 
 // linkMarked reports whether in's marker names a card of repo by key and nonce, and returns the key
-// of that card when it was waiting for its issue and is now linked to in.
+// of that card when it was waiting for its issue and is now linked to in. A waiting card has no
+// issue but one its last create may have made: an older one only carries a copy of the marker.
 func (s *SQL) linkMarked(ctx context.Context, tx *sql.Tx, repo string, in core.NewIssue) (linked string, found bool, err error) {
 	if in.MarkerKey == "" || in.MarkerNonce == "" {
 		return "", false, nil
 	}
 	var pending bool
-	err = tx.QueryRowContext(ctx, s.q("SELECT issue_number IS NULL FROM cards WHERE key = ? AND repo = ? AND issue_nonce = ?"),
-		in.MarkerKey, repo, in.MarkerNonce).Scan(&pending)
+	var at sql.NullString
+	err = tx.QueryRowContext(ctx, s.q("SELECT issue_number IS NULL, issue_tried_at FROM cards WHERE key = ? AND repo = ? AND issue_nonce = ?"),
+		in.MarkerKey, repo, in.MarkerNonce).Scan(&pending, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
 	if err != nil || !pending {
 		return "", err == nil, err
 	}
+	tried, err := triedAt(in.MarkerKey, at)
+	if err != nil || tried == nil || !core.IssueMayBeCreated(in.CreatedAt, *tried) {
+		return "", false, err
+	}
 	return in.MarkerKey, true, s.linkIssue(ctx, tx, in.MarkerKey, in.Issue)
+}
+
+// triedAt is the issue_tried_at column of card key, nil when NULL.
+func triedAt(key string, v sql.NullString) (*time.Time, error) {
+	if !v.Valid {
+		return nil, nil
+	}
+	t, err := time.Parse(core.TimeLayout, v.String)
+	if err != nil {
+		return nil, fmt.Errorf("card %s issue_tried_at: %w", key, err)
+	}
+	return &t, nil
 }
 
 // linkIssue links key, which has no issue yet, to issue and forgets what its create recorded.
@@ -295,12 +313,8 @@ func (s *SQL) IssueCreateDue(ctx context.Context, perRepo, limit int) ([]core.Is
 			if err := rows.Scan(&c.Card.Key, &c.Workspace, &c.Nonce, &tried, &c.Attempts); err != nil {
 				return err
 			}
-			if tried.Valid {
-				t, err := time.Parse(core.TimeLayout, tried.String)
-				if err != nil {
-					return fmt.Errorf("card %s issue_tried_at: %w", c.Card.Key, err)
-				}
-				c.TriedAt = &t
+			if c.TriedAt, err = triedAt(c.Card.Key, tried); err != nil {
+				return err
 			}
 			at[c.Card.Key] = len(out)
 			keys = append(keys, c.Card.Key)

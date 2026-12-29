@@ -106,7 +106,7 @@ func TestGitHub(t *testing.T) {
 	_, r7 := f.OrgAdmin(ctx, "", "o")
 	_, r8 := f.RepoIssues(ctx, "", "o/r")
 	_, r9 := f.CreateIssue(ctx, "", "o/r", "title", "body")
-	_, r10 := f.IssuesSince(ctx, "", "o/r", time.Time{})
+	_, r10 := f.IssuesCreatedSince(ctx, "", "o/r", time.Time{})
 	for i, err := range []error{r1, r2, r3, r4, r5, r6, r7, r8, r9, r10} {
 		if err == nil {
 			t.Errorf("read %d of an account without repositories succeeded", i+1)

@@ -24,11 +24,12 @@ type Issue struct {
 	URL         string
 	Labels      []string
 	PullRequest bool
+	CreatedAt   time.Time
 }
 
 const (
-	maxIssuePages = 50 // bounds RepoIssues, in pages of 100
-	maxSincePages = 10 // bounds IssuesSince, in pages of 100
+	maxIssuePages   = 50 // bounds RepoIssues, in pages of 100
+	maxCreatedPages = 20 // bounds IssuesCreatedSince, in pages of 30
 )
 
 type ghIssue struct {
@@ -42,10 +43,11 @@ type ghIssue struct {
 	Labels []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 func (i ghIssue) issue() Issue {
-	is := Issue{Number: i.Number, Title: i.Title, URL: i.HTMLURL, PullRequest: i.PullRequest != nil, Labels: []string{}}
+	is := Issue{Number: i.Number, Title: i.Title, URL: i.HTMLURL, PullRequest: i.PullRequest != nil, Labels: []string{}, CreatedAt: i.CreatedAt}
 	if i.Body != nil {
 		is.Body = *i.Body
 	}
@@ -56,47 +58,69 @@ func (i ghIssue) issue() Issue {
 }
 
 func (g *github) RepoIssues(ctx context.Context, token, fullName string) ([]Issue, error) {
-	return g.listIssues(ctx, token, fullName, url.Values{"state": {"open"}}, maxIssuePages)
+	issues := []Issue{}
+	// oldest first, so that an issue opened while paging hides no other
+	q := url.Values{"state": {"open"}, "sort": {"created"}, "direction": {"asc"}, "per_page": {"100"}}
+	err := g.eachIssue(ctx, token, fullName, q, maxIssuePages, func(i ghIssue) (bool, error) {
+		issues = append(issues, i.issue())
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return issues, nil
 }
 
-func (g *github) IssuesSince(ctx context.Context, token, fullName string, since time.Time) ([]Issue, error) {
-	q := url.Values{"state": {"all"}, "since": {since.UTC().Format(time.RFC3339)}}
-	return g.listIssues(ctx, token, fullName, q, maxSincePages)
+func (g *github) IssuesCreatedSince(ctx context.Context, token, fullName string, since time.Time) ([]Issue, error) {
+	issues := []Issue{}
+	q := url.Values{"state": {"all"}, "sort": {"created"}, "direction": {"desc"}, "per_page": {"30"}}
+	err := g.eachIssue(ctx, token, fullName, q, maxCreatedPages, func(i ghIssue) (bool, error) {
+		if i.CreatedAt.IsZero() {
+			return false, readErr(ReasonUnsupported) // its place is unknown: the list cannot be cut there
+		}
+		if i.CreatedAt.Before(since) {
+			return false, nil
+		}
+		issues = append(issues, i.issue())
+		return true, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return issues, nil
 }
 
-// listIssues returns the issues of fullName that q selects, by creation, oldest first; too_large
-// past maxPages pages. That order keeps an issue updated while paging from hiding another.
-func (g *github) listIssues(ctx context.Context, token, fullName string, q url.Values, maxPages int) ([]Issue, error) {
+// eachIssue calls fn with each issue of fullName that q selects, in q's order, until fn answers
+// false or an error; too_large past maxPages pages.
+func (g *github) eachIssue(ctx context.Context, token, fullName string, q url.Values, maxPages int, fn func(ghIssue) (bool, error)) error {
 	base, ok := g.fullNameBase(fullName)
 	if !ok {
-		return nil, readErr(ReasonUnsupported)
+		return readErr(ReasonUnsupported)
 	}
-	q.Set("per_page", "100")
-	q.Set("sort", "created")
-	q.Set("direction", "asc")
-	issues := []Issue{}
 	u := base + "/issues?" + q.Encode()
 	for page := 0; u != ""; page++ {
 		if page == maxPages {
-			return nil, readErr(ReasonTooLarge)
+			return readErr(ReasonTooLarge)
 		}
 		body, next, found, err := g.fetch(ctx, Source{Token: token}, u, "application/vnd.github+json", false)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !found {
-			return nil, readErr(ReasonNotFound)
+			return readErr(ReasonNotFound)
 		}
 		var list []ghIssue
 		if json.Unmarshal(body, &list) != nil {
-			return nil, readErr(ReasonUnsupported)
+			return readErr(ReasonUnsupported)
 		}
 		for _, i := range list {
-			issues = append(issues, i.issue())
+			if more, err := fn(i); err != nil || !more {
+				return err
+			}
 		}
 		u = next
 	}
-	return issues, nil
+	return nil
 }
 
 func (g *github) CreateIssue(ctx context.Context, token, fullName, title, body string) (Issue, error) {
