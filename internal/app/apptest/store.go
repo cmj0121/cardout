@@ -420,7 +420,9 @@ func (f FakeStore) IssueCreateFailed(context.Context, string, string, time.Time,
 	return f.Err
 }
 
-func (f FakeStore) IssueCreateHold(context.Context, string, time.Time) error { return f.Err }
+func (f FakeStore) IssueCreateHold(context.Context, string, time.Time, string) error {
+	return f.Err
+}
 
 func (f FakeStore) CreateRunReport(context.Context, core.NewRunReport, core.Actor) (core.RunReport, error) {
 	return core.RunReport{Repo: RepoA}, f.Err

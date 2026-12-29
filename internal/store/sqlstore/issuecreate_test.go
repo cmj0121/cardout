@@ -243,7 +243,7 @@ func TestIssueCreatedLinksOnce(t *testing.T) {
 	if err := s.IssueCreateFailed(ctx, key, "late", clock.now(), true); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.IssueCreateHold(ctx, repoA, clock.now().Add(time.Hour)); err != nil {
+	if err := s.IssueCreateHold(ctx, repoA, clock.now().Add(time.Hour), key); err != nil {
 		t.Fatal(err)
 	}
 	if got := createState(t, s, key); got != linked {
@@ -311,7 +311,7 @@ func TestIssueCreateFailedAndHold(t *testing.T) {
 	}
 	// A hold never brings a later try forward and counts nothing.
 	hold := clock.now().Add(time.Hour)
-	if err := s.IssueCreateHold(ctx, repoA, hold); err != nil {
+	if err := s.IssueCreateHold(ctx, repoA, hold, ""); err != nil {
 		t.Fatal(err)
 	}
 	want := core.SyncState{Error: "sync failed", Attempts: 3, NextAt: next.UTC().Format(core.TimeLayout)}
@@ -331,6 +331,32 @@ func TestIssueCreateFailedAndHold(t *testing.T) {
 	clock.advance(time.Hour)
 	if due := createDue(t, s); !slices.Equal(createKeys(due), []string{a, b}) || due[0].Attempts != 3 {
 		t.Fatalf("due after both = %+v", due)
+	}
+}
+
+// TestIssueCreateHoldClearsTheRefusedCard: a hold forgets the started create of the refused card
+// alone, and only within its repository.
+func TestIssueCreateHoldClearsTheRefusedCard(t *testing.T) {
+	ctx := context.Background()
+	s, clock := fixtureClock(t)
+	setMode(t, s, repoA, "all")
+	a, b := waitingCard(t, s, "a").Key, waitingCard(t, s, "b").Key
+	for _, key := range []string{a, b} {
+		if ok, err := s.IssueCreating(ctx, key); err != nil || !ok {
+			t.Fatalf("IssueCreating = %v, %v", ok, err)
+		}
+	}
+	for _, tc := range []struct {
+		repo, refused string
+		aTried        bool
+	}{{repoA, "", true}, {repoB, a, true}, {repoA, a, false}} {
+		if err := s.IssueCreateHold(ctx, tc.repo, clock.now(), tc.refused); err != nil {
+			t.Fatal(err)
+		}
+		due := createDue(t, s)
+		if len(due) != 2 || (due[0].TriedAt != nil) != tc.aTried || due[1].TriedAt == nil {
+			t.Fatalf("hold of %s refusing %q: due = %+v", tc.repo, tc.refused, due)
+		}
 	}
 }
 

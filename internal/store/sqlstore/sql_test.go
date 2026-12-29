@@ -127,7 +127,7 @@ func TestClosedStoreFails(t *testing.T) {
 		"IssueCreateFailed": func() error {
 			return s.IssueCreateFailed(ctx, ka(3), "boom", time.Now(), true)
 		},
-		"IssueCreateHold": func() error { return s.IssueCreateHold(ctx, repoA, time.Now()) },
+		"IssueCreateHold": func() error { return s.IssueCreateHold(ctx, repoA, time.Now(), "") },
 		"CreateRunReport": func() error {
 			_, err := s.CreateRunReport(ctx, core.NewRunReport{Repo: repoA, Reason: "done"}, agentA)
 			return err

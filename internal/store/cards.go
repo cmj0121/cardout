@@ -173,8 +173,9 @@ type IssueSync interface {
 	// is kept, else it is cleared.
 	IssueCreateFailed(ctx context.Context, key, msg string, next time.Time, maybe bool) error
 	// IssueCreateHold makes every waiting card of repo due no earlier than until, counting no
-	// attempt and recording no failure.
-	IssueCreateHold(ctx context.Context, repo string, until time.Time) error
+	// attempt and recording no failure. refused is the card whose create was refused, so that no issue
+	// was made and its started create is cleared, or "" for none.
+	IssueCreateHold(ctx context.Context, repo string, until time.Time, refused string) error
 }
 
 // RunReports is the reports agents file about their runs.

@@ -392,11 +392,15 @@ func (s *SQL) IssueCreateFailed(ctx context.Context, key, msg string, next time.
 	})
 }
 
-func (s *SQL) IssueCreateHold(ctx context.Context, repo string, until time.Time) error {
+func (s *SQL) IssueCreateHold(ctx context.Context, repo string, until time.Time, refused string) error {
 	at := until.UTC().Format(core.TimeLayout)
 	return s.write(ctx, repo, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, s.q("UPDATE cards SET issue_sync_at = ? WHERE repo = ? AND "+issuePending+
 			" AND (issue_sync_at IS NULL OR issue_sync_at < ?)"), at, repo, at)
+		if err != nil || refused == "" {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, s.q("UPDATE cards SET issue_tried_at = NULL WHERE key = ? AND repo = ? AND "+issuePending), refused, repo)
 		return err
 	})
 }

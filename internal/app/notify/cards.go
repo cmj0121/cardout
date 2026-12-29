@@ -289,6 +289,6 @@ func (n *notifying) IssueCreateFailed(ctx context.Context, key, msg string, next
 	return nil
 }
 
-func (n *notifying) IssueCreateHold(ctx context.Context, repo string, until time.Time) error {
-	return n.st.IssueCreateHold(ctx, repo, until)
+func (n *notifying) IssueCreateHold(ctx context.Context, repo string, until time.Time, refused string) error {
+	return n.st.IssueCreateHold(ctx, repo, until, refused)
 }
