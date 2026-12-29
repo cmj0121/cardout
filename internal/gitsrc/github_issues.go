@@ -1,4 +1,4 @@
-// GitHub issues: listing a repository's open ones, commenting on one and closing it.
+// GitHub issues: listing a repository's, opening one, commenting on one and closing it.
 
 package gitsrc
 
@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 // The reasons CloseIssue closes an issue with, as GitHub names them.
@@ -16,7 +17,7 @@ const (
 	CloseNotPlanned = "not_planned"
 )
 
-// Issue is an open issue or, with PullRequest set, an open pull request; Body is GitHub's Markdown.
+// Issue is an issue or, with PullRequest set, a pull request; Body is GitHub's Markdown.
 type Issue struct {
 	Number      int
 	Title, Body string
@@ -25,8 +26,10 @@ type Issue struct {
 	PullRequest bool
 }
 
-// maxIssuePages bounds RepoIssues to 50 pages of 100.
-const maxIssuePages = 50
+const (
+	maxIssuePages = 50 // bounds RepoIssues, in pages of 100
+	maxSincePages = 10 // bounds IssuesSince, in pages of 100
+)
 
 type ghIssue struct {
 	Number      int     `json:"number"`
@@ -41,16 +44,40 @@ type ghIssue struct {
 	} `json:"labels"`
 }
 
+func (i ghIssue) issue() Issue {
+	is := Issue{Number: i.Number, Title: i.Title, URL: i.HTMLURL, PullRequest: i.PullRequest != nil, Labels: []string{}}
+	if i.Body != nil {
+		is.Body = *i.Body
+	}
+	for _, l := range i.Labels {
+		is.Labels = append(is.Labels, l.Name)
+	}
+	return is
+}
+
 func (g *github) RepoIssues(ctx context.Context, token, fullName string) ([]Issue, error) {
+	return g.listIssues(ctx, token, fullName, url.Values{"state": {"open"}}, maxIssuePages)
+}
+
+func (g *github) IssuesSince(ctx context.Context, token, fullName string, since time.Time) ([]Issue, error) {
+	q := url.Values{"state": {"all"}, "since": {since.UTC().Format(time.RFC3339)}}
+	return g.listIssues(ctx, token, fullName, q, maxSincePages)
+}
+
+// listIssues returns the issues of fullName that q selects, by creation, oldest first; too_large
+// past maxPages pages. That order keeps an issue updated while paging from hiding another.
+func (g *github) listIssues(ctx context.Context, token, fullName string, q url.Values, maxPages int) ([]Issue, error) {
 	base, ok := g.fullNameBase(fullName)
 	if !ok {
 		return nil, readErr(ReasonUnsupported)
 	}
-	q := url.Values{"state": {"open"}, "per_page": {"100"}, "sort": {"created"}, "direction": {"asc"}}
+	q.Set("per_page", "100")
+	q.Set("sort", "created")
+	q.Set("direction", "asc")
 	issues := []Issue{}
 	u := base + "/issues?" + q.Encode()
 	for page := 0; u != ""; page++ {
-		if page == maxIssuePages {
+		if page == maxPages {
 			return nil, readErr(ReasonTooLarge)
 		}
 		body, next, found, err := g.fetch(ctx, Source{Token: token}, u, "application/vnd.github+json", false)
@@ -65,18 +92,34 @@ func (g *github) RepoIssues(ctx context.Context, token, fullName string) ([]Issu
 			return nil, readErr(ReasonUnsupported)
 		}
 		for _, i := range list {
-			is := Issue{Number: i.Number, Title: i.Title, URL: i.HTMLURL, PullRequest: i.PullRequest != nil, Labels: []string{}}
-			if i.Body != nil {
-				is.Body = *i.Body
-			}
-			for _, l := range i.Labels {
-				is.Labels = append(is.Labels, l.Name)
-			}
-			issues = append(issues, is)
+			issues = append(issues, i.issue())
 		}
 		u = next
 	}
 	return issues, nil
+}
+
+func (g *github) CreateIssue(ctx context.Context, token, fullName, title, body string) (Issue, error) {
+	base, ok := g.fullNameBase(fullName)
+	if !ok {
+		return Issue{}, readErr(ReasonUnsupported)
+	}
+	data, err := g.sendRead(ctx, token, http.MethodPost, base+"/issues", map[string]string{"title": title, "body": body})
+	if err != nil {
+		return Issue{}, err
+	}
+	var is ghIssue
+	if json.Unmarshal(data, &is) != nil || is.Number <= 0 || !httpsURL(is.HTMLURL) {
+		g.logger.Debug().Str("repo", fullName).Msg("github answered a created issue without its number or URL")
+		return Issue{}, readErr(ReasonNetwork)
+	}
+	return is.issue(), nil
+}
+
+// httpsURL reports whether s is an absolute https URL.
+func httpsURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && u.Host != ""
 }
 
 // issueURL returns the API URL of issue number of fullName.

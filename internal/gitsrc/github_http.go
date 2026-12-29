@@ -217,44 +217,70 @@ func (g *github) retryAt(h http.Header) time.Time {
 // send makes one write request with a JSON payload; any 2xx answer succeeds. Failures are
 // ReadErrors as fetch returns them: 404 and 410 not_found, 422 unsupported.
 func (g *github) send(ctx context.Context, token, method, u string, payload any) error {
+	_, err := g.write(ctx, token, method, u, payload, false)
+	return err
+}
+
+// sendRead is send returning the body of the 2xx answer. A body cut short or over maxBody is a
+// network error: the write may have been made.
+func (g *github) sendRead(ctx context.Context, token, method, u string, payload any) ([]byte, error) {
+	return g.write(ctx, token, method, u, payload, true)
+}
+
+// write is send, returning the body of the 2xx answer when read is set.
+func (g *github) write(ctx context.Context, token, method, u string, payload any, read bool) ([]byte, error) {
 	g.mu.Lock()
 	until := g.backoff[tokenKey(token)]
 	g.mu.Unlock()
 	if g.now().Before(until) {
-		return &ReadError{Reason: ReasonRateLimited, Until: until}
+		return nil, &ReadError{Reason: ReasonRateLimited, Until: until}
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
-		return readErr(ReasonUnsupported)
+		return nil, readErr(ReasonUnsupported)
 	}
 	req, err := newAPIRequest(ctx, method, u, "application/vnd.github+json", token, bytes.NewReader(data))
 	if err != nil {
-		return readErr(ReasonUnsupported)
+		return nil, readErr(ReasonUnsupported)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := g.hc.Do(req)
 	if err != nil {
 		g.logger.Debug().Err(err).Str("method", method).Str("url", u).Msg("github request failed")
 		g.obs.APIError(ClassNetwork)
-		return readErr(ReasonNetwork)
+		return nil, readErr(ReasonNetwork)
 	}
-	closeBody(resp.Body)
+	defer closeBody(resp.Body)
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return nil
+		if !read {
+			return nil, nil
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+		if err != nil {
+			g.logger.Debug().Err(err).Str("method", method).Str("url", u).Msg("github response unreadable")
+			g.obs.APIError(ClassNetwork)
+			return nil, readErr(ReasonNetwork)
+		}
+		if len(body) > maxBody {
+			g.logger.Debug().Str("method", method).Str("url", u).Int("limit", maxBody).Msg("github response too large")
+			g.obs.APIError(ClassOther)
+			return nil, readErr(ReasonNetwork)
+		}
+		return body, nil
 	}
 	g.failed(resp)
 	switch {
 	case rateLimited(resp):
-		return g.limit(resp, token)
+		return nil, g.limit(resp, token)
 	case resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusGone:
-		return readErr(ReasonNotFound)
+		return nil, readErr(ReasonNotFound)
 	case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusForbidden:
 		g.logger.Debug().Int("status", resp.StatusCode).Str("method", method).Str("url", u).Msg("github refused the request")
-		return readErr(ReasonAuth)
+		return nil, readErr(ReasonAuth)
 	case resp.StatusCode == http.StatusUnprocessableEntity:
-		return readErr(ReasonUnsupported)
+		return nil, readErr(ReasonUnsupported)
 	default:
 		g.logger.Debug().Int("status", resp.StatusCode).Str("method", method).Str("url", u).Msg("github request failed")
-		return readErr(ReasonNetwork)
+		return nil, readErr(ReasonNetwork)
 	}
 }
