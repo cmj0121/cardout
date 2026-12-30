@@ -439,7 +439,11 @@ A repository without `agents.steps`, and a card without `steps`, work as before.
 status, nothing else. The old `/r/<HASH>` answers `301` to it. A `private` repository, the default, stays out of
 all three files and both paths answer `404`. With no public repository, `robots.txt` disallows everything.
 
-Like every other rule, visibility changes only when the file on the default branch changes and the server reads it.
+Only `.cardout.yaml` on the default branch makes a repository public, once the server reads it. Taking the key or the
+file off the default branch makes the repository `private` at the next read. A `public` in the [home
+defaults](#home-defaults) never takes effect, and one in the text an agent sends ([kept local](#rules-kept-local)) only
+keeps a repository public while the server cannot read it.
+
 `private` is not access control: anyone who can reach the server's API sees every repository. To let search engines
 reach the server at all, see [public mode](modes.md#public-mode).
 

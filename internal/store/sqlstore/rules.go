@@ -91,8 +91,8 @@ func (s *SQL) SyncRules(ctx context.Context, repo string, text []byte, source st
 		}
 		if source == core.SourceRemote && text == nil && row.source.String == core.SourceAgent {
 			// The default branch has no .cardout.yaml: the rules an agent sent stay in force, but for
-			// filing issues, which only that file may ask for.
-			if err := s.lowerIssueMode(ctx, tx, repo, row, by); err != nil {
+			// being public and filing issues, which only that file may ask for.
+			if err := s.lowerFileOnly(ctx, tx, repo, row, by); err != nil {
 				return err
 			}
 			if r, err = s.rules(ctx, tx, repo); err != nil {
@@ -268,7 +268,8 @@ func (s *SQL) storeRules(ctx context.Context, tx *sql.Tx, repo string, row rules
 	if err != nil {
 		return core.Rules{}, err
 	}
-	if r.Visibility == "public" && agentSent(source, sources, visibilityKey) && !wasPublic(row.rules) {
+	if r.Visibility == "public" && (sources[visibilityKey] == core.FromHome ||
+		agentSent(source, sources, visibilityKey) && !wasPublic(row.rules)) {
 		r.Visibility, sources[visibilityKey] = "private", core.FromBuiltIn
 	}
 	oldMode := issueMode(row.rules)
@@ -326,18 +327,25 @@ func (s *SQL) rulesChanged(ctx context.Context, tx *sql.Tx, repo string, old sql
 	return s.auditRules(ctx, tx, repo, old, next, yamlHash, source, by)
 }
 
-// lowerIssueMode turns filing issues off, down to linked, in the rules of row, which an agent sent,
-// once a read of the default branch found no file asking for it. The rest of the rules stays, and so
-// does who sent them.
-func (s *SQL) lowerIssueMode(ctx context.Context, tx *sql.Tx, repo string, row rulesRow, by core.Actor) error {
-	if issueMode(row.rules) != core.IssueSyncAll {
+// lowerFileOnly makes repo private and turns filing issues off, down to linked, in the rules of row,
+// which an agent sent, once a read of the default branch found no file asking for either. The rest of
+// the rules stays, and so does who sent them.
+func (s *SQL) lowerFileOnly(ctx context.Context, tx *sql.Tx, repo string, row rulesRow, by core.Actor) error {
+	public, files := wasPublic(row.rules), issueMode(row.rules) == core.IssueSyncAll
+	if !public && !files {
 		return nil
 	}
 	r, err := s.rules(ctx, tx, repo)
 	if err != nil {
 		return err
 	}
-	r.IssueSync = core.IssueSyncLinked
+	var lowered []string
+	if public {
+		r.Visibility, lowered = "private", append(lowered, visibilityKey)
+	}
+	if files {
+		r.IssueSync, lowered = core.IssueSyncLinked, append(lowered, issueSyncKey)
+	}
 	next, err := json.Marshal(r)
 	if err != nil {
 		return err
@@ -349,7 +357,9 @@ func (s *SQL) lowerIssueMode(ctx context.Context, tx *sql.Tx, repo string, row r
 	}
 	var sources map[string]string
 	if raw.Valid && json.Unmarshal([]byte(raw.String), &sources) == nil && sources != nil {
-		sources[issueSyncKey] = core.FromBuiltIn
+		for _, key := range lowered {
+			sources[key] = core.FromBuiltIn
+		}
 		text, err := json.Marshal(sources)
 		if err != nil {
 			return err
@@ -440,8 +450,7 @@ func (s *SQL) leaveIssueMode(ctx context.Context, tx *sql.Tx, repo, old, next st
 }
 
 // The RuleKeys entries an agent may keep or lower, but never raise. The home defaults do not even
-// keep issueSyncKey: only rules_yaml does, which may stand in for a file the server cannot read for a
-// while.
+// keep them: only rules_yaml does, which may stand in for a file the server cannot read for a while.
 const (
 	visibilityKey = "seo.visibility"
 	issueSyncKey  = "github.issue_sync"
@@ -454,8 +463,7 @@ func agentSent(source string, sources map[string]string, key string) bool {
 	return from == core.FromHome || from == core.FromRepo && source == core.SourceAgent
 }
 
-// wasPublic reports whether the stored rules made the repository public. Rules an agent sends
-// keep a repository public but never make it so: that takes the default branch's .cardout.yaml.
+// wasPublic reports whether the stored rules made the repository public.
 func wasPublic(rules sql.NullString) bool {
 	var r struct {
 		Visibility string `json:"visibility"`
