@@ -152,10 +152,17 @@ func (m *mcpTools) toolError(ctx context.Context, name string, err error) error 
 	return errors.New("internal: internal error")
 }
 
+// agentActor is the agent actor named name. A name with a character that
+// does not show (see hidden) is Invalid, as it would pass for another agent's.
 func agentActor(name string) (core.Actor, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > core.MaxAgentName {
 		return core.Actor{}, reqctx.Invalid(fmt.Sprintf("agent must be 1..%d characters", core.MaxAgentName))
+	}
+	for _, r := range name {
+		if hidden(r) {
+			return core.Actor{}, reqctx.Invalid(fmt.Sprintf("agent must not contain the hidden character or unusual space U+%04X", r))
+		}
 	}
 	return core.Actor{Kind: "agent", Name: name}, nil
 }

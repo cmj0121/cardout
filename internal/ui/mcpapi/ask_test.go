@@ -845,3 +845,47 @@ func TestCardEditTokenAtItsCap(t *testing.T) {
 		t.Errorf("card_edit once the questions are answered = %+v", c)
 	}
 }
+
+// TestHiddenAgentNameRefused: every tool that takes the caller's agent name refuses one with a
+// hidden character.
+func TestHiddenAgentNameRefused(t *testing.T) {
+	url, _ := askServer(t)
+	sess := uitest.MCPSession(t, url)
+	tools, err := sess.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, tool := range tools.Tools {
+		b, _ := json.Marshal(tool.InputSchema)
+		var schema struct {
+			Properties map[string]struct {
+				Type        any    `json:"type"`
+				Description string `json:"description"`
+			} `json:"properties"`
+			Required []string `json:"required"`
+		}
+		if err := json.Unmarshal(b, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(schema.Properties["agent"].Description, "your agent name") {
+			continue
+		}
+		args := map[string]any{}
+		for _, p := range schema.Required {
+			args[p] = "x"
+		}
+		if _, ok := args["key"]; ok {
+			args["key"] = apptest.KeyA(1)
+		}
+		if _, ok := args["root"]; ok {
+			args["root"] = map[string]any{"type": "task", "subject": "x"}
+		}
+		args["agent"] = "claude\u200b"
+		uitest.ToolError(t, sess, tool.Name, args, "invalid: agent must not contain the hidden character or unusual space U+200B")
+		checked++
+	}
+	if checked < 20 {
+		t.Errorf("checked %d tools, want every one that takes an agent name", checked)
+	}
+}

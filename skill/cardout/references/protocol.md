@@ -24,6 +24,7 @@ own pick, in its own checkout, by these rules. An agent that runs a goal alone f
 A run has a run name `<prefix>-<id>`: the agent's kind as prefix (such as `codex`) and a short random id. The
 coordinator passes it as `agent` to its own writes (`repo_register`, `repo_sync`, filing, `run_report`). Worker n
 of the run is `<prefix>-<id>-<n>`, a new n for every worker, and passes that as `agent` on every write.
+A name holds no hidden or control character and no space but the plain one: any other is `invalid`.
 
 ## Cards and keys
 

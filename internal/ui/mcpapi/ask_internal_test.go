@@ -265,3 +265,23 @@ func TestAskSlotGivenBack(t *testing.T) {
 		}
 	})
 }
+
+// TestAgentActorHiddenCharacters: a name with a character that does not show, or reorders what
+// does, is refused by its code point; plain ones, spaces and slashes are not.
+func TestAgentActorHiddenCharacters(t *testing.T) {
+	for name, point := range map[string]string{
+		"claude\u200b": "U+200B", "cl\u202eaude": "U+202E", "a\u2066b": "U+2066", "a\nb": "U+000A", "a\tb": "U+0009",
+		"a\x00b": "U+0000", "a\x1b[2Jb": "U+001B", "a\u00a0b": "U+00A0", "\ufeffclaude": "U+FEFF", "a\U000e0041": "U+E0041",
+	} {
+		if _, err := agentActor(name); core.CodeOf(err) != core.Invalid || !strings.Contains(err.Error(), point) {
+			t.Errorf("agentActor(%q) = %v, want invalid naming %s", name, err, point)
+		}
+	}
+	for name, want := range map[string]string{
+		"claude": "claude", " claude \n": "claude", "claude / worker 2": "claude / worker 2", "codex-5.1_x": "codex-5.1_x", "代理 é": "代理 é",
+	} {
+		if by, err := agentActor(name); err != nil || by.Name != want {
+			t.Errorf("agentActor(%q) = %q, %v; want %q", name, by.Name, err, want)
+		}
+	}
+}
