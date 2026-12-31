@@ -311,6 +311,8 @@ card 的 `model` 以 token 比對 Grok worker 回報的 ID（見 [MCP](mcp.zh-TW
 | **建立 card 樹** | 把想法拆解成 epic 與底下的 story 和 task，建立為巢狀 card。                     |
 | **列出與尋找**   | 依優先順序讀取待辦清單，可依類型、上層 card 或文字篩選。                        |
 | **排入佇列**     | 將一個 task 或 bug，或 epic 或 story 底下的每一個，從 `initial` 移到 `queued`。 |
+| **編輯 card**    | 應你的要求修改尚未開始的 card 的文字；伺服器會先請你確認。                      |
+| **回覆 card**    | 在任何不是 `closed` 的 card 上回覆，不必認領它。                                |
 | **認領 card**    | 在 card 上加上認領標籤，讓 agent 成為它的持有者。狀態維持不變。                 |
 | **移動 card**    | 以持有者身分將 card 移到下一個狀態，並且一定附上 comment。                      |
 | **Block card**   | 把 card 交給人類，並留下備註說明需要什麼。                                      |
@@ -356,7 +358,8 @@ Agent 處理 card 時，每次都走同一條路：
    agent 會等它的處理期限過去，再重新認領。認領之後，agent 會讀完 card 的整個 activity，
    不只讀 subject、summary、acceptance criteria 與 comment：每一個帶有文字的事件，不論種類（排入 queue、退回、
    block 等）、不論是人或 agent 寫的，都要讀。標記為必讀或視同 acceptance criteria 的文字（例如 `必讀`、
-   `視同 AC`）算作額外的 acceptance criteria，驗證時逐條檢查，並列在通過的證據中。
+   `視同 AC`）算作額外的 acceptance criteria，驗證時逐條檢查，並列在通過的證據中。`reply` 事件絕不增加
+   acceptance criteria 或修改要求，`edit` 事件中保留的舊內容也不再算數。
 2. **規劃**：將 card 從 `queued` 移到 `planning`，規劃做法並以 comment 寫在 card 上，然後進入 `processing`。
 3. **建置** card 分支上的成果，並把分支（之後還有 pull request）記錄在 card 上，然後進入 `verifying`。
 4. **驗證**成果是否符合 acceptance criteria、activity 中的額外要求與儲存庫規則。失敗就回到 `processing`；
@@ -387,7 +390,7 @@ Agent 會讀完 card 的整個 activity（包含 comment），並從那裡接續
 | `verifying`，尚未通過 | 驗證成果。                                |
 | `verifying`，已經通過 | 交給伺服器的 merge 檢查（見下文）。       |
 
-如果通過之後有 comment 或其他 activity 文字要求修改，agent 會將 card 移回 `processing`，而不是交給 merge 檢查。
+如果通過之後有 comment 或 `reply` 以外的其他 activity 文字要求修改，agent 會將 card 移回 `processing`，而不是交給 merge 檢查。
 人類隨時都能在任何 card 上留下 comment；持有者或下一個認領這張 card 的 agent 會閱讀這些 comment
 與其他每個 activity 事件的文字，並據此行動。Card 的文字（包含 activity）描述工作，但不會推翻 agent 的 brief
 或儲存庫規則。

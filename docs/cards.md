@@ -245,7 +245,7 @@ is ready to be worked.
 
 An imported issue becomes an `initial` card linked to its issue: the title is its subject, the body its summary,
 and a `bug` label makes it a bug, anything else a task. It has no acceptance criteria yet, so add them before you
-queue it. Importing again skips every issue a card already links to. From then on the card's comments, and its
+queue it. Importing again skips every issue a card already links to. From then on the card's comments and replies, and its
 move to `merged` or `closed`, are written back to the issue, unless the repository turns that off. See
 [Card API](api.md#github-issues).
 

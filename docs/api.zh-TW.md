@@ -87,7 +87,8 @@ card 的所有步驟設定，所以要保留的也得一併送出；傳入 `null
 建卡與 `PATCH` 也接受 `routine`（`true` 或 `false`），把 task 標成或取消
 [routine task](lifecycle.zh-TW.md#routine-task)；在其他類型上設 `routine`、把 routine card 改成其他類型的 `PATCH`、
 `"routine": null`，以及 `dependsOn` 指向 routine card 或把被其他 card 相依的 card 設成 routine，都回應 `invalid`。
-`PATCH` 對 `merged` 或 `closed` card 回應 `forbidden`；若會把有相依、或被其他 card 相依的 card
+`PATCH` 不會請任何人確認，與 MCP 的 [`card_edit`](mcp.zh-TW.md#編輯-card) 不同。它對 `merged` 或 `closed` card 回應
+`forbidden`；若會把有相依、或被其他 card 相依的 card
 改成 epic 或 story，則回應 `invalid`。建卡，以及改了 `parent` 或 `type` 的 `PATCH`，若會違反
 [層級](cards.zh-TW.md#類型與階層)，則回應 `invalid` 並說明原因。
 `move` 接受一個 card 鍵值，並回傳該 repo 依新順序排列的 card。
@@ -208,8 +209,9 @@ acceptance criteria）、`base_closed`（疊著的 base card 在 merge 檢查看
 讀取。card 移出佇列後 `lastQueue` 仍保留；`lastBlock` 的 `text` 是 card 進入 `blocked` 時給的原因，兩者的 `actor`
 都只有 `kind` 與 `name`。
 
-事件的 `actor.kind` 為 `human`、`agent` 或 `system`；`kind` 說明發生了什麼，例如 `comment`、`status`、`pick`、
-`merge` 或 `reinit`（routine task 的一輪結束，從 `initial` 重新開始）；狀態移動還帶有 `from` 與 `to`。
+事件的 `actor.kind` 為 `human`、`agent` 或 `system`；`kind` 說明發生了什麼，例如 `comment`、`reply`（沒有持有 card 的 agent
+[在上面回覆](mcp.zh-TW.md#回覆)）、`edit`、`status`、`pick`、`merge` 或 `reinit`（routine task 的一輪結束，從 `initial`
+重新開始）；狀態移動還帶有 `from` 與 `to`。
 
 `model` 是 card 要求的 model，`pick.model` 是持有者向 MCP 的 `card_pick` 回報的 model，沒回報時為 `null`；有回報時
 `pick` 事件的文字為 `Picked (model <model>)`。REST API 沒有認領或等待的路由：它設定與清除 card 的 `model` 與 `steps`，並顯示
@@ -239,15 +241,16 @@ GitHub 拒絕或無法連線時回傳 `unavailable`（502），都附上白話�
 除非儲存庫的 [`github.issue_sync`](repo-rules.zh-TW.md#github-issue-同步) 為 `off`，伺服器會在背景把連結 card 上發生的事
 單向寫回它的 issue：
 
-| Card 上               | Issue 上                                    |
-| --------------------- | ------------------------------------------- |
-| 人或 agent 留下的留言 | 一則留言，標明 card key 與留言者。          |
-| 移到 `merged`         | 以 completed 關閉。                         |
-| 移到 `closed`         | 先留言說明關閉原因，再以 not planned 關閉。 |
-| 其他變更              | 不做任何事。                                |
+| Card 上                           | Issue 上                                    |
+| --------------------------------- | ------------------------------------------- |
+| 人或 agent 留下的留言             | 一則留言，標明 card key 與留言者。          |
+| Agent 的[回覆](mcp.zh-TW.md#回覆) | 同上，在 `merged` card 上也一樣。           |
+| 移到 `merged`                     | 以 completed 關閉。                         |
+| 移到 `closed`                     | 先留言說明關閉原因，再以 not planned 關閉。 |
+| 其他變更，包括編輯                | 不做任何事：issue 的標題與內文維持不變。    |
 
-已經關閉的 issue 不會再被關閉一次。Issue 上的留言不會寫回 card。只有 card 連結之後（或伺服器升級之後）的留言與
-狀態變更會被寫入，且每筆只寫一次：card 的活動紀錄就是佇列，所以重新啟動後會從中斷處繼續。若 issue 是[為 card 建立的](#建立-issue)，
+已經關閉的 issue 不會再被關閉一次。Issue 上的留言不會寫回 card。只有 card 連結之後（或伺服器升級之後）的留言、
+回覆與狀態變更會被寫入，且每筆只寫一次：card 的活動紀錄就是佇列，所以重新啟動後會從中斷處繼續。若 issue 是[為 card 建立的](#建立-issue)，
 issue 建立之前的留言與結束，會在它建立之後補上。模式為 `off` 期間發生的事永遠不會送出，之後也不會。沒有連結 issue、也沒有
 在等待 issue 的 card 不會發出任何 GitHub 請求。
 

@@ -1853,6 +1853,7 @@ not handed over. A restart and a failover lose the same things, and none needs r
 |                           | zero. Cards already put off keep waiting until their time.                               |
 | Rate-limit buckets        | Every bucket starts full.                                                                |
 | `card_wait` slots         | Waiting calls end and the counts start at zero; the agent calls again.                   |
+| `card_edit` questions     | Open questions end with nothing written, and the counts start at zero.                   |
 | Background work           | Queued and running jobs are dropped. The merge check and the issue sync start again at   |
 |                           | their next tick.                                                                         |
 | Metrics counters          | The `cardout_*` counters start from zero.                                                |
@@ -2074,7 +2075,9 @@ database does not have is refused with `unknown workspace <slug>; create it firs
 goal verification: an epic or story whose cards had all ended with one merged comes in `merged`. Neither may carry
 `workspace`. A version 3 file, from before each repository's `review` state, still imports with its repositories
 approved; only version 4 may carry `review`, which `cardout import` keeps for each repository (`pending`, `approved`
-or `rejected`; none means approved, and any other value refuses the file). The numeric rules in the file must keep
+or `rejected`; none means approved, and any other value refuses the file). A release from before agents could
+[reply](mcp.md#replying) refuses a file in which a card's activity holds a `reply` event, with
+`card <key> has activity kind reply`, version 4 or not. The numeric rules in the file must keep
 the ranges `.cardout.yaml`
 allows (for example `handleTimeMinutes` from 5 to 1440), `defaultBranch` must be `[A-Za-z0-9._/-]`, a card's `branch`
 must be `[A-Za-z0-9._/-]` without a leading `-` or `..`, its `pr` an http(s) URL, and its `rank` within ±2^52. These are

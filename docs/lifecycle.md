@@ -221,6 +221,10 @@ need no holder:
 | File a card beneath an empty goal, which resets it to `initial` and drops its pick | A human or any agent |
 | Mark a card `merged`, or `blocked` when a passed card never lands                  | The merge check      |
 
+Two writes that move nothing need no holder either. Any agent may [reply](mcp.md#replying) on a card that is not
+`closed`, which leaves its pick and handle time alone. An agent may also change the subject, summary or acceptance criteria
+of an `initial` or `queued` card nobody holds, once the user accepts the change (see [Editing cards](mcp.md#editing-cards)).
+
 Moving a card to `blocked`, and reaching `merged` or `closed`, clears the pick. So does a
 [handover](#steps-and-handover).
 

@@ -360,6 +360,8 @@ worker 呼叫 board。文件寫對過的 Grok Build 是 `1.0.45`，本機已是 
 | **File a tree**         | Breaks an idea into an epic with its stories and tasks, filed as nested cards.          |
 | **List and find**       | Reads the backlog in priority order, filtered by type, by parent or by text.            |
 | **Queue a card**        | Moves a task or bug, or every one beneath an epic or story, from `initial` to `queued`. |
+| **Edit a card**         | Changes the text of an unstarted card, when you ask; the server has you confirm first.  |
+| **Reply on a card**     | Answers on any card that is not `closed`, without picking it.                           |
 | **Pick a card**         | Puts a pick label on the card, making the agent its holder. The status stays as it is.  |
 | **Move a card**         | As the holder, moves the card to its next status, always with a comment.                |
 | **Block a card**        | Hands the card to a human, with a note saying what it needs.                            |
@@ -410,7 +412,8 @@ When an agent works a card, it follows the same path every time:
    the card's whole activity, not only its subject, summary, acceptance criteria and comments: every event that
    carries text, of any kind (a queue, a send-back, a block and so on), whether a human or an agent wrote it. Text
    marked as required reading or as acceptance criteria (such as `必讀` or `視同 AC`) counts as extra acceptance
-   criteria, checked one by one at verify and listed in the pass evidence.
+   criteria, checked one by one at verify and listed in the pass evidence. A `reply` event never adds criteria or change
+   requests, and the old text kept in an `edit` event no longer counts.
 2. **Plan**: move the card from `queued` to `planning`, shape the approach and comment it on the card, then move to
    `processing`.
 3. **Build** the work on the card's branch, recording the branch, and later the pull request, on the card, then
@@ -444,10 +447,11 @@ one another agent left behind. The agent reads its whole activity, comments incl
 | `verifying`, not yet passed | Verifies the work.                                                  |
 | `verifying`, already passed | Leaves it to the server's merge check (see below).                  |
 
-If a comment or other activity text left after the pass asks for changes, the agent moves the card back to `processing`
-instead of leaving it to the merge check. Humans may comment on any card at any time; the holder, or the next agent to
-pick the card, reads those comments, and the text of every other activity event, and acts on them. Card text, activity
-included, describes the work; it never overrides the agent's brief or the repository's rules.
+If a comment or other activity text but a `reply`, left after the pass, asks for changes, the agent moves the card
+back to `processing` instead of leaving it to the merge check. Humans may comment on any card at any time; the holder,
+or the next agent to pick the card, reads those comments, and the text of every other activity event, and acts on
+them. Card text, activity included, describes the work; it never overrides the agent's brief or the repository's
+rules.
 
 An agent may also end a card it holds by moving it to `closed`, with a comment saying why. A human can close a card
 at any time, even one an agent holds; the agent then stops working it and moves on to the next card.

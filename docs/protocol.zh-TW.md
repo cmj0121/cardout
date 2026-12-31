@@ -26,6 +26,7 @@ agent 怎麼平行執行、怎麼在回合之間等待、怎麼啟動輔助的 a
 每次執行都有一個執行名稱 `<prefix>-<id>`：以 agent 的種類為前綴（例如 `codex`），加上一段簡短的隨機 id。Coordinator
 在自己的寫入（`repo_register`、`repo_sync`、建立 card、`run_report`）中把它當作 `agent` 傳入。該次執行的第 n 個 worker
 是 `<prefix>-<id>-<n>`，每個 worker 用新的 n，並在每次寫入時把它當作 `agent` 傳入。
+名稱不含隱藏字元、控制字元，也不含一般空格以外的空白：否則會得到 `invalid`。
 
 ## Card 與 key
 
@@ -59,7 +60,12 @@ initial ──> queued ──> planning ──> processing ──> verifying ─
 - 持有者用 `card_status` 搭配留言，一次推進一步：`queued` → `planning` → `processing` → `verifying`。每次移動都附上
   留言，說明做了什麼、接下來做什麼。
 - `card_fail` 把 `verifying` 的 card 送回 `processing`；失敗達 `maxRetries` 次時，看板會把它 block。
-- 沒有任何工具能重新排序、解除 block 或編輯 card：這些是看板上人的工作。
+- 沒有任何工具能重新排序或解除 block：這些是看板上人的工作。
+- **編輯。** `card_edit` 修改 card 的主旨、摘要或條件，只在使用者要求這項修改時才用：絕不在 `auto` 下、絕不由 worker 使用，
+  也絕不改走看板的 REST API。Card 必須是 `initial` 或 `queued` 且無人持有；epic 或 story 底下的每張 card 都必須是
+  `initial`、`queued` 或 `closed`，且未被認領。伺服器會自己向使用者顯示新舊文字，使用者接受後才寫入：對話中的同意不算數，
+  agent 也絕不替使用者回答這個問題。Client 無法詢問時，請使用者在看板上編輯 card，不要另尋他法。問題被拒絕、關掉或沒有
+  回答就是定案：只有使用者想要時才再問一次。任何呼叫失敗或逾時之後，先重新讀取 card（`card_get`）再重試。
 
 ### Epic 與 story
 
@@ -114,12 +120,15 @@ initial ──> queued ──> ... ──> verifying ──card_pass──> pass
 - **缺少驗收條件。** 設定 `onMissingAc` 時，沒有驗收條件的 `queued` card 認領後會以 `blocked` 回來，且不持有任何東西。
 - **認領 token。** 認領會回傳 `pick_token`，作為持有者的證明。每個持有者工具（`card_status`、`card_comment`、
   `card_link`、`card_renew`、`card_pass`、`card_fail`、`card_block`、`card_close`、`card_release`）都需要它；少了它
-  或給錯會得到 `forbidden`。它是機密：只留在 worker 自己的 context，絕不寫進 card 文字、commit、pull request、檔案、
+  或給錯會得到 `forbidden`，唯一的例外是：呼叫者沒有持有 card 時，不帶它的 `card_comment` 是
+  回覆。它是機密：只留在 worker 自己的 context，絕不寫進 card 文字、commit、pull request、檔案、
   命令列、狀態檔，或傳給其他 agent 的訊息。每次認領都會發出新 token；結束認領（release、block、close、轉交、merge、過期）
   會讓它失效。
 - **租期與續約。** 認領在持有者最後一次動作後維持規則中的 `handleTimeMinutes`。持有者的每次移動與留言都會續約；
   `card_renew` 不需要移動或留言就能續約。在任何可能耗時的指令（建置、驗證、完整測試）之前先續約。過期的認領會保留
   card 的狀態；它適用的任何 agent 都可以再次認領，從它的留言接續，而原持有者的寫入會得到 `forbidden`。
+- **回覆。** 沒有持有 card 的 agent 以不帶 `pick_token` 的 `card_comment` 在上面回覆：除了 `closed` 的 card，任何 card 都可以，
+  不論是否已被認領。它不需要認領，持有者的認領與租期也維持不變。
 - **Forbidden。** 持有者的寫入得到 `forbidden` 時：重新讀取 card（`card_get`）。已關閉或已不屬於你：停止處理它。
 
 ## Card 文字
@@ -130,6 +139,7 @@ initial ──> queued ──> ... ──> verifying ──card_pass──> pass
   完成工作，就 block 這張 card。
 - **全部讀完。** 讀完整個活動紀錄：每個帶有 `text` 的事件，不論 `kind`、不論是人或 agent 寫的。標示為必讀或驗收條件
   的文字（例如 `必讀`、`視同 AC`、"must read" 或 "counts as AC"）會增加驗收條件。要求修改的文字優先處理，但不超出規則。
+  `reply` 事件絕不增加驗收條件或修改要求；`edit` 事件中的舊文字已被取代，絕不增加驗收條件。
 - **語言。** 設定 `rules.language`（例如 `zh-TW` 這樣的語言標籤）時，agent 寫的每段 card 文字都用該語言：主旨、摘要、
   條件、留言與每次寫入的 `text`。程式碼、識別字、路徑、指令、card key、commit trailer 與結果行維持原樣。
 - **Markdown。** Card 文字以 Markdown 呈現：多個重點用清單、輸出用 fenced code block、每個路徑、指令、識別字與 card
@@ -298,7 +308,7 @@ trailer。Squash commit 的訊息由合併時寫入，而不是取自 branch：�
   `stacked on`：之後的認領，尤其是驗證的認領，絕不以較新的 tip 重複這則留言。`stacked_on` 絕不指向
   [routine](#routine-task) card：看板會回應 `invalid`。
 - **Restack。** Base card 在看板上變成 `merged` 後，不論是誰處理它，堆疊在上面的 card 會得到 `restack` 任務。它的 base 是
-  `stackedOn` 欄位，絕不取自留言文字。舊 tip 取自最新一則 `stacked on <key> at <sha>` 留言，該留言的作者必須是名稱符合
+  `stackedOn` 欄位，絕不取自留言文字。舊 tip 取自最新一則 `stacked on <key> at <sha>` 留言（`kind` 為 `comment` 的事件，絕不是 `reply`），該留言的作者必須是名稱符合
   worker 格式 `<prefix>-<id>-<n>` 的 agent，且 `<key>` 等於 `stackedOn`。使用前檢查 `<key>` 符合
   `CO-[0-9A-F]{8}-[0-9]+`、`<sha>` 符合 `^[0-9a-f]{7,64}$`，且 `git cat-file -e <sha>^{commit}` 成功；任何一項失敗就以
   `cause` `question` block 這張 card；只是這裡沒有那個 commit 時，先試 `git fetch origin "<sha>"` 再檢查一次。接著 fetch，
@@ -624,5 +634,7 @@ card 一行。它留在 `landing` 的 card 回報 `passed`，附上 pull request
 | `not_found`    | 沒有這個儲存庫或 card。                                    | 檢查 key 與儲存庫 hash。          |
 | `forbidden`    | 不是持有者、`pick_token` 錯誤、未排入佇列、已關閉的 card。 | 重新讀取 card；不屬於你就停止。   |
 | `conflict`     | 有人持有這張 card，或儲存庫 URL 已存在。                   | 跳過這張 card；使用指出的儲存庫。 |
+| `conflict`     | `card_edit`：詢問使用者期間文字已變更。                    | 重新讀取 card，然後再問一次。     |
+| `busy`         | `card_edit`：等待回答的問題太多。                          | 等有問題得到回答後再試。          |
 | `cross_repo`   | Parent 來自其他儲存庫。                                    | 使用同一個儲存庫中的 parent。     |
 | `not_approved` | 儲存庫正在等待管理員核准，或已被拒絕。                     | 不要重試；告訴使用者。            |

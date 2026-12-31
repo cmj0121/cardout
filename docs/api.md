@@ -90,9 +90,10 @@ card a task or bug is [stacked on](lifecycle.md#stacked-cards); `null` or an emp
 logged as a `link` event (`Stack cleared` or `Stacked on <key>`). Filing and `PATCH` also take `routine`, `true`
 or `false`, which marks a task as a [routine task](lifecycle.md#routine-tasks) or unmarks it; `routine` on any other
 type, a `PATCH` that turns a routine card into another type, and `"routine": null` answer `invalid`, as does
-`dependsOn` naming a routine card or making routine a card another card depends on. `PATCH` answers `forbidden` for
-a `merged` or `closed` card, and `invalid` when it would turn a card with dependencies, or one another card depends
-on, into an epic or story. Filing, and a `PATCH` that changes `parent` or `type`, answer `invalid`, with the reason,
+`dependsOn` naming a routine card or making routine a card another card depends on. `PATCH` asks nobody to
+confirm, unlike MCP's [`card_edit`](mcp.md#editing-cards). It answers `forbidden` for a `merged` or `closed` card,
+and `invalid` when it would turn a card with dependencies, or one another card depends on, into an epic or
+story. Filing, and a `PATCH` that changes `parent` or `type`, answer `invalid`, with the reason,
 when the card would break the [hierarchy](cards.md#types-and-hierarchy). `move` takes a card key and returns the
 repo's cards in their new order. `close` refuses
 a `closed` card, and a `merged` one unless a human closes it. It returns the closed card with one more field,
@@ -223,6 +224,7 @@ why it is blocked, and `GET /cards/:key` returns the rest. `lastQueue` stays whe
 `name`.
 
 An event's `actor.kind` is `human`, `agent` or `system`, and its `kind` names what happened, such as `comment`,
+`reply` (an agent that does not hold the card [answered on it](mcp.md#replying)), `edit`,
 `status`, `pick`, `merge` or `reinit` (a routine task's round ended and it started over from `initial`); a status
 move also carries `from` and `to`.
 
@@ -258,15 +260,16 @@ and an agent working the card references the issue from its commits and pull req
 The server writes what happens on a linked card back to its issue, one way, in the background, unless the repository's
 [`github.issue_sync`](repo-rules.md#github-issue-sync) is `off`:
 
-| On the card                     | On the issue                                                 |
-| ------------------------------- | ------------------------------------------------------------ |
-| A comment, by a person or agent | A comment naming the card key and who wrote it.              |
-| Moves to `merged`               | Closed as completed.                                         |
-| Moves to `closed`               | A comment with the close reason, then closed as not planned. |
-| Anything else                   | Nothing.                                                     |
+| On the card                             | On the issue                                                 |
+| --------------------------------------- | ------------------------------------------------------------ |
+| A comment, by a person or agent         | A comment naming the card key and who wrote it.              |
+| A [reply](mcp.md#replying), by an agent | The same, also on a `merged` card.                           |
+| Moves to `merged`                       | Closed as completed.                                         |
+| Moves to `closed`                       | A comment with the close reason, then closed as not planned. |
+| Anything else, an edit included         | Nothing: the issue's title and body stay as they are.        |
 
-An issue that is already closed is not closed again. Comments on the issue never reach the card. Only comments and
-moves after the card is linked (or after the server is upgraded) are written, each once: the card's activity log is
+An issue that is already closed is not closed again. Comments on the issue never reach the card. Only comments, replies
+and moves after the card is linked (or after the server is upgraded) are written, each once: the card's activity log is
 the queue, so a restart carries on where it stopped. For an issue [created for the card](#creating-issues), the comments
 and the end from before it existed follow once it does. What happens while the mode is `off` is never sent, also not
 later. A card with no linked issue, and not waiting for one, makes no GitHub request.

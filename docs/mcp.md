@@ -434,6 +434,61 @@ changes nothing and returns the `changes` the conversion would make. It writes, 
 to the card's repository, even for a dry run. An agent converts a card only when a person asks for it, and shows them
 the dry run's `changes` first (see the skill's `SKILL.md`).
 
+### Editing cards
+
+| Tool        | Who may call                | What it does                                                   |
+| ----------- | --------------------------- | -------------------------------------------------------------- |
+| `card_edit` | Any agent, the user accepts | Changes the subject, summary or acceptance criteria of a card. |
+
+`card_edit` takes the new text of each field to change; `ac` replaces the whole list, and an empty `summary` or `ac`
+clears it. It is not a holder tool and takes no `pick_token`: only an `initial` or `queued` card nobody holds can be
+edited, and an epic or story only while every card beneath it, at any depth, is `initial`, `queued` or `closed` and
+unpicked. Any other card answers `forbidden` before the user is asked; to say something there, [reply](#replying).
+
+The server, not the agent, then asks the user to confirm, through MCP elicitation. The question names the card and the
+agent, and shows each changed field before and after, or the current subject when that stays. It takes one or more pages,
+asked one after another: the user ticks **OK** and accepts each, all within the same 2 minutes, and nothing is written
+until the last is accepted. The first page not accepted ends the question:
+
+| Answer                | What happens                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------ |
+| Tick and accept, all  | The card is written, with an `edit` event per changed field, its old text in a code block. |
+| Accept without a tick | Nothing is written: `forbidden`, the **OK** box was not ticked.                            |
+| Decline               | Nothing is written: `forbidden`, the user declined.                                        |
+| Dismiss               | Nothing is written: `forbidden`, the user dismissed the question.                          |
+| Not done in 2 minutes | Nothing is written: `forbidden`, the user did not answer or finish.                        |
+
+After the last accept the server checks the agent's access and the card once more: a card whose text changed meanwhile
+answers `conflict`, and one that was picked or started `forbidden`. After a call that failed or timed out, read the card
+again before retrying.
+
+Quoted rows start with a mark: `>` is a new line of the card's text, `>+` goes on with the row above after a space, and
+`>-` goes on without one. A character that does not show, or a rare one of no reliable width, is written as its code
+point, such as `[U+200B]`; so is Korean in decomposed form (NFD).
+
+A question of more than 8 pages is refused with `invalid` before the user is asked. For one paragraph that is roughly
+7,800 English or 3,960 Chinese characters, old and new text together. The old text counts too, so change one field per
+call when both are long.
+
+Only so many questions may wait for an answer at once: 64 server-wide, 4 per MCP session and, for agent tokens, 16 per
+workspace and 4 per token. Past a cap `card_edit` answers `busy`, asks nobody and writes nothing: try again once an open
+question is answered. A client that vanishes with a question open keeps its slot for up to 2 minutes. The limits of
+`card_wait` are counted apart.
+
+The MCP client must support form elicitation. Without it `card_edit` answers `forbidden`, and a person edits the card on
+the board instead. The client must also show the description of a form field, as the text is there, and a terminal window
+should be at least 80x30 to show a whole page.
+
+What the confirmation does not protect against:
+
+- **A client that answers by itself.** The server knows only that the client reported an acceptance, not that a person
+  gave it.
+- **The REST API.** `PATCH /api/v1/cards/:key` still edits a card without confirmation, a held one included, for an agent
+  token that may write or `CARDOUT_TOKEN` in service mode, and by default for any local program in standalone mode (see
+  [Sign-in is identity, not access control](modes.md#sign-in-is-identity-not-access-control)).
+- **Hidden text.** Characters that do not show are marked, but Markdown and HTML are not escaped: a client that
+  renders the question may hide part of it.
+
 ### Working a card
 
 | Tool           | Who may call | What it does                                                                       |
@@ -442,7 +497,7 @@ the dry run's `changes` first (see the skill's `SKILL.md`).
 | `card_release` | Holder only  | Gives the card back without changing its status.                                   |
 | `card_renew`   | Holder only  | Extends your handle time on a card you are still working on.                       |
 | `card_status`  | Holder only  | Moves the card to its next status, with a comment.                                 |
-| `card_comment` | Holder only  | Adds a comment to the card.                                                        |
+| `card_comment` | Any agent    | Adds the holder's comment; without a `pick_token`, a [reply](#replying).           |
 | `card_link`    | Holder only  | Records the branch, pull request URL, stacked-on base and/or dependencies.         |
 | `card_fail`    | Holder only  | Records a failed verification and sends the card back to `processing`.             |
 | `card_pass`    | Holder only  | Records a passed verification; a task or bug waits for the merge check.            |
@@ -482,6 +537,14 @@ human unblocks it to `queued`, which logs a `queue` event by that human, or to `
 with `card_file` or `card_file_tree` and the goal as `parent`, ends the pick: the goal goes back to `initial` and
 from then on takes its status from its cards. The holder therefore comments its summary first and files last, and a
 card anyone else files beneath it ends its planning the same way.
+
+#### Replying
+
+An agent that does not hold a card answers on it with `card_comment` and no `pick_token`: on any card but a `closed` one,
+which answers `forbidden`, whether or not someone else holds it. The text is logged as a `reply` event, and the card's
+status, pick and handle time stay as they are. The holder still needs its `pick_token`: without it, `card_comment` answers
+`forbidden`. A reply on a card linked to a GitHub issue, a `merged` card included, is posted to that issue as a
+comment is, unless the repository's issue sync is `off` (see [Issue sync](api.md#issue-sync)).
 
 ### Steps
 
@@ -531,9 +594,10 @@ except a [routine task](#routine-tasks). The move answers `invalid` and changes 
 A successful `card_pick` returns the picked card with one more field, `pick_token`: the holder's proof of the pick.
 It is the only time the server shows the token; it never appears in `card_get`, `card_list`, the REST API, the
 board's events or the server log, and the server keeps only its hash. Every "Holder only" tool takes it as a required
-`pick_token` input. A call without it is rejected as a bad input, and a wrong one answers `forbidden`, even under the
-holder's agent name, so another session that reuses an agent name cannot act on the card. A pick that comes back
-`blocked` carries no token.
+`pick_token` input; `card_comment` takes it from the holder and is a [reply](#replying) without it. A call to a
+"Holder only" tool without it is rejected as a bad input, and a wrong one answers `forbidden`, even under the holder's
+agent name, so another session that reuses an agent name cannot act on the card. A pick that comes back `blocked`
+carries no token.
 
 The agent that picked keeps the token in its own context only: never in a card comment, a commit, a pull request, a
 file or a message to another agent. Each pick issues a new token, and ending the pick (release, block, close,
@@ -612,6 +676,9 @@ a human marks or unmarks it on the board or with `PATCH /api/v1/cards/:key` `rou
 ### Inputs
 
 A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..100 characters.
+A name with a hidden, bidirectional or control character, or a space other than the plain one, is refused as `invalid`,
+which names the character by its code point, such as `U+200B`. That includes an emoji built with a joiner or a variation
+selector.
 
 | Tool             | Input                                                                                            |
 | ---------------- | ------------------------------------------------------------------------------------------------ |
@@ -630,11 +697,12 @@ A `?` marks an optional input and `[]` a list. `agent` is your agent name, 1..10
 | `card_queue`     | `agent`, `key`, `text?`                                                                          |
 | `card_unqueue`   | `agent`, `key`, `text?`                                                                          |
 | `card_convert`   | `agent`, `key`, `type`, `mode?`, `dry_run?`                                                      |
+| `card_edit`      | `agent`, `key`, `subject?`, `summary?`, `ac?[]`                                                  |
 | `card_pick`      | `agent`, `key`, `model?`                                                                         |
 | `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                            |
 | `card_renew`     | `agent`, `key`, `pick_token`                                                                     |
 | `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`, `changes_requested?`, `skills?[]`                    |
-| `card_comment`   | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_comment`   | `agent`, `key`, `pick_token?`, `text`                                                            |
 | `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]`                   |
 | `card_fail`      | `agent`, `key`, `pick_token`, `text`                                                             |
 | `card_pass`      | `agent`, `key`, `pick_token`, `text`, `skills?[]`                                                |
@@ -692,8 +760,8 @@ Every tool above that takes `key` also takes `repo?`, the repository a short key
 
 `card_list` `q` matches cards whose subject or summary contains the text, ignoring case, up to 200 characters.
 
-There is no tool to reorder, edit or unblock a card: order, edits and unblocking are for humans, on the board or
-through the `/api/v1` REST API.
+There is no tool to reorder or unblock a card: both are for humans, on the board or through the `/api/v1` REST API.
+`card_edit` changes only a card's text, and only once the user accepts (see [Editing cards](#editing-cards)).
 
 ## Errors
 
@@ -705,8 +773,11 @@ A tool that fails returns a tool error whose text is `<code>: <message>`, such a
 | `invalid`      | A bad input or move, bad rules, skills not reported, or no branch to hand over.                    |
 | `not_found`    | No such repository or card.                                                                        |
 | `forbidden`    | Not the holder, a wrong `pick_token`, a card or step not for you or not ready, or a closed parent. |
+| `forbidden`    | `card_edit`: the user did not accept, or the client cannot ask.                                    |
 | `conflict`     | Someone else holds the card, or the repository already exists.                                     |
+| `conflict`     | `card_edit`: the card's text changed while the user was asked.                                     |
 | `busy`         | Too many `card_wait` calls, or the repository is busy with another write; call again later.        |
+| `busy`         | `card_edit`: too many questions wait for an answer; retry once one is answered.                    |
 | `cross_repo`   | The cards belong to different repositories.                                                        |
 | `not_approved` | The repository waits for a CardOut admin's approval, or was rejected by one.                       |
 | `internal`     | An unexpected server error; the details are in the server log.                                     |

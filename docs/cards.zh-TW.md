@@ -223,7 +223,7 @@ Agent 從 prompt 建立 card 時，會為每一張寫好 summary 與 acceptance 
 
 匯入的 issue 會成為一張連結到它的 `initial` card：標題是 subject，內文是 summary，有 `bug` label 的是 bug，
 其餘是 task。它還沒有 acceptance criteria，排入佇列前請先補上。再匯入一次會跳過已有 card 連結的 issue。
-之後 card 的留言，以及它移到 `merged` 或 `closed`，都會寫回該 issue，除非儲存庫關閉了這項同步。見
+之後 card 的留言與回覆，以及它移到 `merged` 或 `closed`，都會寫回該 issue，除非儲存庫關閉了這項同步。見
 [Card API](api.zh-TW.md#github-issue)。
 
 反過來，儲存庫也可以設定 `github.issue_sync: all`，讓 CardOut 為每張新 card 建立 GitHub issue。在公開儲存庫中，這會公開
