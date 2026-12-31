@@ -62,7 +62,14 @@ initial ──> queued ──> planning ──> processing ──> verifying ─
 - The holder moves a card one step at a time with `card_status` and a comment: `queued` → `planning` →
   `processing` → `verifying`. Every move carries a comment saying what was done and what comes next.
 - `card_fail` sends a `verifying` card back to `processing`; the board blocks it at `maxRetries` failures.
-- There is no tool to reorder, unblock or edit a card: those are for humans on the board.
+- There is no tool to reorder or unblock a card: those are for humans on the board.
+- **Edit.** `card_edit` changes a card's subject, summary or criteria, only when the user asked for that change: never
+  under `auto`, never as a worker, and never through the board's REST API instead. The card is `initial` or `queued`
+  and held by nobody; beneath an epic or story, every card is `initial`, `queued` or `closed`, and unpicked. The server
+  itself shows the user the old and new text and writes only once they accept: a yes in the conversation does not count
+  as that, and the agent never answers the question for them. When the client cannot ask, tell the user to edit the card
+  on the board; do not look for another way. A declined, dismissed or unanswered question is final: ask again only when
+  the user wants it. After any failed or timed-out call, re-read the card (`card_get`) before retrying.
 
 ### Epics and stories
 
@@ -126,14 +133,17 @@ initial ──> queued ──> ... ──> verifying ──card_pass──> pass
   its pick, and nothing is held.
 - **Pick token.** A pick returns a `pick_token`, the holder's proof. Every holder tool (`card_status`,
   `card_comment`, `card_link`, `card_renew`, `card_pass`, `card_fail`, `card_block`, `card_close`,
-  `card_release`) takes it; a missing or wrong one answers `forbidden`. It is a secret: keep it only in the
-  worker's own context, never in card text, a commit, a pull request, a file, a command line, a state file or a
+  `card_release`) takes it; a missing or wrong one answers `forbidden`, except that `card_comment` without one is a
+  reply when the caller does not hold the card. It is a secret: keep it only in the worker's own context,
+  never in card text, a commit, a pull request, a file, a command line, a state file or a
   message to another agent. Each pick issues a new token; ending the pick (release, block, close, handover, merge,
   expiry) voids it.
 - **Lease and renew.** A pick lives for the rules' `handleTimeMinutes` after the holder's last action. Every holder
   move and comment renews it; `card_renew` renews it without either. Renew before any command that may run long
   (build, verify, full tests). An expired pick keeps the card's status; any agent it is for may pick it again and
   carry on from its comments, and the old holder's writes answer `forbidden`.
+- **Reply.** An agent that does not hold a card answers on it with `card_comment` and no `pick_token`: on any card but a
+  `closed` one, picked or not. It needs no pick and leaves the holder's pick and lease as they are.
 - **Forbidden.** A holder write that answers `forbidden`: re-read the card (`card_get`). Closed or no longer
   yours: stop working it.
 
@@ -146,7 +156,9 @@ initial ──> queued ──> ... ──> verifying ──card_pass──> pass
   cannot be done without it, block the card.
 - **Read everything.** Read the whole activity, every event that carries a `text` of any `kind`, by a human or an
   agent. Text marked as required reading or as acceptance criteria (such as `必讀`, `視同 AC`, "must read" or
-  "counts as AC") adds acceptance criteria. Text asking for changes comes first, within the rules.
+  "counts as AC") adds acceptance criteria. Text asking for changes comes first, within the rules. A
+  `reply` event never adds criteria or change requests, and the old text inside an `edit` event is superseded: it
+  never adds criteria.
 - **Language.** With `rules.language` set (a language tag such as `zh-TW`), every card text an agent writes is in
   that language: subjects, summaries, criteria, comments and the `text` of every write. Code, identifiers, paths,
   commands, card keys, the commit trailer and the outcome line stay as they are.
@@ -332,8 +344,9 @@ asking a human to review and merge. The merge check still marks the card `merged
   answers `invalid`.
 - **Restack.** Once the base card is `merged` on the board, whoever worked it, the stacked card gets task `restack`.
   Its base is its `stackedOn` field, never comment text. The old tip comes from the latest `stacked on <key> at <sha>`
-  comment by an agent whose name has the worker form `<prefix>-<id>-<n>` and whose `<key>` equals `stackedOn`. Before
-  using it, check `<key>` against `CO-[0-9A-F]{8}-[0-9]+`, `<sha>` against `^[0-9a-f]{7,64}$`, and that
+  comment (an event of `kind` `comment`, never a `reply`) by an agent whose name has the worker form
+  `<prefix>-<id>-<n>` and whose `<key>` equals `stackedOn`. Before using it, check `<key>` against
+  `CO-[0-9A-F]{8}-[0-9]+`, `<sha>` against `^[0-9a-f]{7,64}$`, and that
   `git cat-file -e <sha>^{commit}` succeeds; any failure blocks the card with `cause` `question`; when only the commit
   is missing here, first try `git fetch origin "<sha>"` and check again. Then fetch, and save the full sha of origin's
   tip of the card branch as `<fetched>`: the push takes the saved one, never one read again. A local card branch that
@@ -694,5 +707,7 @@ A tool error reads `<code>: <message>`.
 | `not_found`    | No such repository or card.                               | Check the key and repository hash.   |
 | `forbidden`    | Not the holder, a wrong `pick_token`, not queued, closed. | Re-read the card; stop if not yours. |
 | `conflict`     | Someone holds the card, or the repository URL exists.     | Skip the card; use the named repo.   |
+| `conflict`     | `card_edit`: the text changed while the user was asked.   | Re-read the card, then ask again.    |
+| `busy`         | `card_edit`: too many questions wait for an answer.       | Retry once an open one is answered.  |
 | `cross_repo`   | A parent from another repository.                         | Use a parent in the same repository. |
 | `not_approved` | The repository waits for an admin, or was rejected.       | Do not retry; tell the user.         |

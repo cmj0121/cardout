@@ -67,7 +67,7 @@ board's details the protocol leaves out.
 
 ## Which tool moves what
 
-Every `holder` tool also takes the `pick_token` from your pick.
+Every tool a `holder` calls also takes the `pick_token` from your pick.
 
 Queueing an epic or story orders the cards it queues by their `depends_on` within that batch, in the batch's own
 board positions, logging a `reorder` event on each card that moves; a dependency cycle within the batch returns
@@ -82,10 +82,13 @@ a worker never does, and `auto` never queues.
 |                              |             | An empty goal: itself.                                                 |
 | `mcp__cardout__card_unqueue` | coordinator | Unpicked `queued` → `initial`; on an epic/story, every such task/bug.  |
 |                              |             | An empty goal: itself.                                                 |
+| `mcp__cardout__card_edit`    | coordinator | New subject, summary or `ac` of an unstarted card, when the user asks. |
+|                              |             | The server asks them to confirm: see [Edit](protocol.md#lifecycle).    |
 | `mcp__cardout__card_pick`    | any agent   | Hold the card. Status unchanged (or `blocked` for missing AC).         |
 | `mcp__cardout__card_status`  | holder      | Next status with a comment; back to `processing` on a change request.  |
 |                              |             | `skills`: those run in the step it leaves. May hand the card over.     |
 | `mcp__cardout__card_comment` | holder      | Leave a work note. Renews the pick.                                    |
+|                              | any agent   | Without a `pick_token`: a reply, on any card but a `closed` one.       |
 | `mcp__cardout__card_renew`   | holder      | Renew the pick without a move or comment.                              |
 | `mcp__cardout__card_fail`    | holder      | Verification failed: back to `processing`; `blocked` at `maxRetries`.  |
 |                              |             | May hand the card over.                                                |
