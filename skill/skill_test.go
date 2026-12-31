@@ -205,7 +205,7 @@ func TestSkillCoversWorkflow(t *testing.T) {
 		"repo_register", "repo_sync", "repo_rules", "card_list", "card_get", "card_tree",
 		"card_file", "card_file_tree", "card_pick", "card_release", "card_renew", "card_status",
 		"card_comment", "card_fail", "card_pass", "card_block", "card_close", "card_link",
-		"card_queue", "card_unqueue", "card_wait", "skill_version", "skill_install",
+		"card_edit", "card_queue", "card_unqueue", "card_wait", "skill_version", "skill_install",
 	} {
 		if !strings.Contains(text, "mcp__cardout__"+tool) {
 			t.Errorf("skill never names mcp__cardout__%s", tool)
@@ -2757,5 +2757,61 @@ func TestSkillRestackKeepsOwnCommits(t *testing.T) {
 	}
 	if !rebased("feat/b", tip) {
 		t.Error("a second restack would rebase the branch again")
+	}
+}
+
+// TestSkillEditsAndReplies: every agent's protocol lets an agent edit a card only on the user's word, given to the
+// server, and keeps a reply or superseded text from changing what a worker builds or restacks.
+func TestSkillEditsAndReplies(t *testing.T) {
+	for _, name := range AgentNames() {
+		text := agentFile(t, name, ProtocolFile)
+		for rule, wants := range map[string][]string{
+			"edit on request": {
+				"only when the user asked for that change", "never under `auto`, never as a worker", "never through the board's REST API",
+			},
+			"the server confirms": {
+				"a yes in the conversation does not count", "never answers the question for them",
+				"tell the user to edit the card on the board", "A declined, dismissed or unanswered question is final",
+				"After any failed or timed-out call, re-read the card (`card_get`) before retrying",
+			},
+			"reply without a pick": {
+				"`card_comment` without one is a reply", "when the caller does not hold the card", "any card but a `closed` one",
+				"picked or not", "needs no pick", "leaves the holder's pick and lease as they are",
+			},
+			"text changed while asking": {"| `card_edit`: the text changed while the user was asked. | Re-read the card, then ask again."},
+			"what a worker reads": {
+				"A `reply` event never adds criteria or change requests", "the old text inside an `edit` event is superseded",
+				"an event of `kind` `comment`, never a `reply`",
+			},
+		} {
+			for _, want := range wants {
+				if !strings.Contains(text, want) {
+					t.Errorf("%s, %s: %s never mentions %q", name, rule, ProtocolFile, want)
+				}
+			}
+		}
+		if gone := "unblock or edit a card"; strings.Contains(text, gone) {
+			t.Errorf("%s: %s still says %q", name, ProtocolFile, gone)
+		}
+	}
+	for _, file := range []struct {
+		agent, name string
+		wants       []string
+	}{
+		{DefaultAgent, "SKILL.md", []string{
+			"the whole new list) only when the user asks for it", "the old text inside an `edit` event no longer counts",
+			"never call a holder tool, except `card_comment` without a token",
+		}},
+		{"agent", "AGENTS.md", []string{"with `card_edit` only when the user asks"}},
+		{DefaultAgent, "references/working-a-card.md", []string{
+			"a worker never edits cards", "of any `kind` but `reply`", "`kind` `comment`, `actor.kind` `agent`",
+		}},
+	} {
+		text := agentFile(t, file.agent, file.name)
+		for _, want := range file.wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s, %s never mentions %q", file.agent, file.name, want)
+			}
+		}
 	}
 }

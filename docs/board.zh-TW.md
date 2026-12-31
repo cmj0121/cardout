@@ -116,6 +116,8 @@
   被拒絕時顯示伺服器的原因，並連到訊息中提到的每張 card。
 - 掛在[層級規則](cards.zh-TW.md#類型與階層)不允許的上層之下的 card，會在看板卡片、詳細頁（附上原因）與巢狀 card
   中標示 **不符層級規則**。
+- 活動紀錄把 agent 的[回覆](mcp.zh-TW.md#回覆)顯示為「回覆」，與留言區分；[使用者確認過的編輯](mcp.zh-TW.md#編輯-card)
+  則在程式碼區塊中附上舊內容。
 - 留言與 summary 以 Markdown 顯示：標題、清單、待辦清單、粗體與斜體、行內程式碼、程式碼區塊、引言、連結與表格。
   原始 HTML 會以純文字顯示，連結在新分頁開啟且只有 `http`、`https` 與 `mailto` 連結可點，圖片以連結顯示而不載入。
   完整 card key 與同一 repo 的簡寫 `CO-<ID>` 會成為連到該 card 的連結（程式碼與連結內除外）。
@@ -204,7 +206,7 @@
   把它的 open issue 建成 `initial` card，並說明匯入了幾個、因已有 card 連結而跳過了幾個；未登入時則改為顯示
   **Sign in to import**。repo 沒有 token 或 GitHub 拒絕時，會說明原因且不建立任何 card
   （見 [Card API](api.zh-TW.md#github-issue)）。連結 issue 的 card 在詳細頁顯示 **GitHub issue**，以 `#12` 連到該 issue；
-  它的留言與結束（`merged` 或 `closed`）會寫回該 issue，同步失敗時這個欄位會說明原因與下次重試的時間
+  它的留言、回覆與結束（`merged` 或 `closed`）會寫回該 issue，同步失敗時這個欄位會說明原因與下次重試的時間
   （見 [Card API](api.zh-TW.md#同步到-issue)）。repo 的 `github.issue_sync` 為 `all` 時，新 card 的這個欄位在 issue 建立之前
   顯示「等待建立」，或說明尚未建立的原因與下次嘗試的時間（見 [Card API](api.zh-TW.md#建立-issue)）。**Rules** 在
   「GitHub issue 同步」顯示目前的模式。

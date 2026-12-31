@@ -212,6 +212,10 @@ card，也同樣結束它的規劃。agent 的步驟見協定的[目標規劃](p
 | 在空目標底下建立 card，使它回到 `initial` 並清除認領                    | 人類或任何 agent |
 | 將 card 標記為 `merged`，或在已通過的 card 始終沒有落地時設為 `blocked` | merge 檢查       |
 
+還有兩種寫入不移動 card，也不需要持有者。任何 agent 都能在不是 `closed` 的 card 上[回覆](mcp.zh-TW.md#回覆)，認領與處理期限
+不受影響。使用者接受修改後，agent 也能修改沒有人持有的 `initial` 或 `queued` card 的 subject、summary 或 acceptance criteria
+（見[編輯 card](mcp.zh-TW.md#編輯-card)）。
+
 將 card 移到 `blocked`，以及到達 `merged` 或 `closed`，都會清除認領。[轉交](#步驟與轉交)也會。
 
 認領也會交給 agent 一個 `pick_token`，只顯示這一次。持有者對這張 card 的每次移動、comment、延長與交還都要出示它；

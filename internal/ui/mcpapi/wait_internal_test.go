@@ -78,10 +78,10 @@ func TestMCPCardWaitCapsPerTokenAndWorkspace(t *testing.T) {
 			t.Fatalf("waiters after cancel = %d", m.waiters.Load())
 		}
 	}
-	m.slots.mu.Lock()
-	defer m.slots.mu.Unlock()
-	if len(m.slots.workspace) != 0 || len(m.slots.token) != 0 {
-		t.Fatalf("slots after cancel = %v %v", m.slots.workspace, m.slots.token)
+	m.waits.mu.Lock()
+	defer m.waits.mu.Unlock()
+	if len(m.waits.held) != 0 {
+		t.Fatalf("slots after cancel = %v", m.waits.held)
 	}
 }
 

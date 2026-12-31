@@ -79,6 +79,7 @@ import {
 const VERBS = new Set([
   "created",
   "comment",
+  "reply",
   "pick",
   "reorder",
   "close",

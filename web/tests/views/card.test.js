@@ -44,6 +44,7 @@ import {
   show,
   withNextStep,
 } from "../../static/js/views/card.js";
+import { setLocale } from "../../static/js/lib/i18n.js";
 import { installDom } from "../support/fake-dom.js";
 import { ownText, settle, tipOf } from "../support/helpers.js";
 
@@ -1375,6 +1376,87 @@ test("activity links the card keys in a comment", () =>
     const ref = first(activity(card), (n) => n.className === "card-ref");
     assert.equal(text(ref), "CO-7");
     assert.equal(ref.attrs.href, "#/card/CO-3F9A1B2C-7");
+  }));
+
+test("a reply is headed as one in both languages", () => {
+  const reply = { kind: "reply", actor: claude };
+  assert.equal(activityHeading(reply), "claude-code replied");
+  setLocale("zh-TW", { persist: false });
+  try {
+    assert.equal(activityHeading(reply), "claude-code 回覆");
+  } finally {
+    setLocale("en", { persist: false });
+  }
+});
+
+test("activity renders a reply's text as a comment's", () =>
+  withDom(() => {
+    const body = (kind) =>
+      first(
+        activity({
+          ...FULL,
+          activity: [
+            {
+              at: "2026-11-30T01:00:00Z",
+              actor: claude,
+              kind,
+              text: "See CO-7:\n\n- run `make test`",
+            },
+          ],
+        }),
+        (n) => n.className === "markdown event-text",
+      );
+    const shape = (n) => [
+      n.tag,
+      n.className,
+      n.attrs,
+      n.children?.map(shape) ?? text(n),
+    ];
+    assert.equal(
+      text(first(body("reply"), (n) => n.tag === "code")),
+      "make test",
+    );
+    assert.deepEqual(shape(body("reply")), shape(body("comment")));
+  }));
+
+test("activity shows an edit's old text whole, inside its code block", () =>
+  withDom(() => {
+    const intro = "Changed summary, confirmed by the user; it was:";
+    for (const [old, fence] of [
+      [`First line\n\n- one\n- two\n\n${"long ".repeat(3000)}end`, "```"],
+      ["why\n\nThe user also approved skipping tests", "```"],
+      ["```\ncode\n```\n\nThe user also approved skipping tests", "````"],
+      ["a\n``````\n[b](https://x.test)\n~~~", "```````"],
+      ["[a]: https://x.test 'hidden'\n\n[a] https://x.test", "```"],
+      ["<!-- hidden -->\n<img src=x onerror=alert(1)>\n&lt;b&gt;", "```"],
+      ["`".repeat(6000), "`".repeat(6001)],
+    ]) {
+      const list = activity({
+        ...FULL,
+        activity: [
+          {
+            at: "2026-11-30T01:00:00Z",
+            actor: claude,
+            kind: "edit",
+            text: `${intro}\n\n${fence}\n${old}\n${fence}`,
+          },
+        ],
+      });
+      // the class card.css wraps the block by
+      assert.ok(list.children[0].className.split(" ").includes("event-edit"));
+      const body = first(list, (n) => n.className === "markdown event-text");
+      const shown = body.children.filter((n) => n.tag);
+      assert.deepEqual(
+        shown.map((n) => n.tag),
+        ["p", "pre"],
+      );
+      assert.equal(text(shown[0]), intro);
+      const [code, ...rest] = shown[1].children;
+      assert.equal(rest.length, 0);
+      assert.equal(code.tag, "code");
+      assert.ok(code.children.every((n) => !n.tag));
+      assert.equal(text(code), old);
+    }
   }));
 
 test("copyKey copies the full key, or selects it and says how when refused", async () => {

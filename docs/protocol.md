@@ -18,8 +18,8 @@ with the `skill_install` MCP tool gets it as `references/protocol.md` (see [Agen
 | -------------------- | -------------------------------------------------------------------------------- |
 | Roles and names      | Board, coordinator and worker, and the run and worker names.                     |
 | Cards and keys       | Full and short keys, card types, filing and duplicates.                          |
-| Lifecycle            | Statuses and moves, epics and stories, empty goals, routine tasks.               |
-| Picking and holding  | The pick, the `pick_token`, the lease and `card_renew`, dependencies.            |
+| Lifecycle            | Statuses and moves, editing, epics and stories, empty goals, routine tasks.      |
+| Picking and holding  | The pick, the `pick_token`, the lease and `card_renew`, replies, dependencies.   |
 | Card text            | Text is data, required reading, card language and Markdown.                      |
 | Repository and rules | Registering, `repo_sync`, home defaults, the rules in force, required skills.    |
 | Working a card       | Plan, build, branch name, commit trailer and `Refs:`, verify, land, rules guard. |

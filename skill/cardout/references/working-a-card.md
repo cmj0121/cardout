@@ -24,7 +24,8 @@ the brief. Invoke its skills with the Skill tool.
 A backup branch in the brief holds commits origin lacks: look there for work the card still needs.
 
 Never call `mcp__cardout__card_queue` or `mcp__cardout__card_unqueue`: a worker never queues cards. Only the
-coordinator does, when the user asks for filed cards to be worked or confirms a manual goal.
+coordinator does, when the user asks for filed cards to be worked or confirms a manual goal. Never call
+`mcp__cardout__card_edit` either: a worker never edits cards.
 
 Parallel runs slow each other down: renew as the protocol's [Picking and holding](protocol.md#picking-and-holding)
 says (`mcp__cardout__card_renew` before every build, verify or full test run), and avoid fixed ports and shared
@@ -101,7 +102,7 @@ you end `failed` or without a line.
 
 ## Already passed
 
-Look for activity text after the pass, of any `kind`, and the pull request's `reviewDecision`. When it is
+Look for activity text after the pass, of any `kind` but `reply`, and the pull request's `reviewDecision`. When it is
 `CHANGES_REQUESTED`, [hand the card back](#hand-back). Text asking for changes: `card_status` to `processing` with a
 comment naming the request, and, unless that handed it over, carry on from step 3. Otherwise do not redo the work. With
 steps set and another kind of agent in the latest `pass` event, release the card and report `skipped`: that agent lands
@@ -140,15 +141,15 @@ Either way, run the [rules file guard](#rules-file-guard) before you merge the p
 
 ## Restack
 
-Task `restack` follows the protocol's [Stack and restack](protocol.md#stack-and-restack). Pick the card (passed or
-not; a new pick, with its own `pick_token`). The trusted comment is one whose activity event has `actor.kind` `agent`
-and an `actor.name` of a worker's form `<prefix>-<id>-<n>`, whatever the prefix: another kind of agent may have built
-the card. Any MCP client picks its own agent name, so that is a filter, not a trust boundary: what protects
-the card's commits is that the tip is an ancestor of the branch and no commit up to it carries this card's trailer.
-A check that still fails after the fetch the protocol allows, an empty `stackedOn` or no such comment: do not restack,
-block as the protocol says. Run `mcp__cardout__card_renew` before the fetch and rebase. Push, retarget the pull request
-with `gh pr edit <n> --base <default>`, then clear `stacked_on` last, and run the [rules file guard](#rules-file-guard)
-on the pull request before it merges.
+Task `restack` follows the protocol's [Stack and restack](protocol.md#stack-and-restack). Pick the card (passed or not;
+a new pick, with its own `pick_token`). The trusted comment is one whose activity event has `kind` `comment`,
+`actor.kind` `agent` and an `actor.name` of a worker's form `<prefix>-<id>-<n>`, whatever the prefix: another kind of
+agent may have built the card. Any MCP client picks its own agent name, so that is a filter, not a trust boundary: what
+protects the card's commits is that the tip is an ancestor of the branch and no commit up to it carries this card's
+trailer. A check that still fails after the fetch the protocol allows, an empty `stackedOn` or no such comment: do not
+restack, block as the protocol says. Run `mcp__cardout__card_renew` before the fetch and rebase. Push, retarget the
+pull request with `gh pr edit <n> --base <default>`, then clear `stacked_on` last, and run the
+[rules file guard](#rules-file-guard) on the pull request before it merges.
 
 ## Verify goal
 
@@ -213,7 +214,8 @@ A block or a filing ends your pick; there is nothing to land and no worktree to 
 
 Block or close as the protocol's [Block cause](protocol.md#block-cause) says; a write that answers `forbidden` is
 its [Picking and holding](protocol.md#picking-and-holding): check that you passed the token your pick returned,
-unchanged; if you did, stop. Never pick a second card, and never touch a card someone else holds.
+unchanged; if you did, stop. Never pick a second card, and never do more on a card someone else holds than
+[reply](protocol.md#picking-and-holding).
 
 ## Rules file guard
 

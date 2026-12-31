@@ -41,7 +41,7 @@ type Store interface {
 // Syncer writes cards to GitHub issues, one way. It creates the issue of each card waiting for one,
 // ending its body in the card's marker: a create whose answer was lost is looked up by that marker
 // before it is tried again. It then writes what happens on a card to the issue it is linked to: each
-// new comment becomes an issue comment, merged closes the issue as completed and closed as not
+// new comment or reply becomes an issue comment, merged closes the issue as completed and closed as not
 // planned. The activity log is its outbox: a card's sync cursor moves past each event once
 // GitHub has it, so a restart carries on where it stopped and nothing is written twice.
 type Syncer struct {
@@ -274,7 +274,7 @@ func (s *Syncer) syncCard(ctx context.Context, t issueTarget, d core.IssueSync) 
 // apply writes event e of d to its issue; wrote is false for an event the sync leaves out.
 func (s *Syncer) apply(ctx context.Context, t issueTarget, d core.IssueSync, e core.SyncEvent) (wrote bool, err error) {
 	switch {
-	case e.Kind == "comment":
+	case e.Kind == "comment" || e.Kind == "reply":
 		body := fmt.Sprintf("Comment by %s on card `%s`:\n\n%s", actorName(e.Actor), d.Key, inert(e.Text))
 		return true, s.call(ctx, func(c context.Context) error {
 			return s.gh.CommentIssue(c, t.token, t.fullName, d.Issue.Number, body)

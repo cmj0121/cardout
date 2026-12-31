@@ -53,7 +53,8 @@ pass the list in every sub-agent brief.
 **Names.** Your run name is `claude-<short random id>` and sub-agent n of the run is `claude-<id>-<n>`, as the
 protocol's [Roles and names](references/protocol.md#roles-and-names) says: you are the coordinator, and each
 sub-agent is a worker. Only the sub-agent that picked keeps its `pick_token`: you never see, ask for or pass on a
-`pick_token`, and you never call a holder tool on a sub-agent's card.
+`pick_token`, and on a sub-agent's card you never call a holder tool, except `card_comment` without a token, to
+reply.
 
 ## Filing cards
 
@@ -109,6 +110,11 @@ card in its `changes` (type, parent and status, before and after), and convert o
 with the same `type` and `mode` and without `dry_run`. A card with cards beneath it needs a `mode`: `demote` or
 `detach` going down, `wrap`, `promote` or `detach` going up. Never convert to work around the hierarchy on your own.
 
+**Editing a card.** Change a card's text with `mcp__cardout__card_edit` (`agent`, `key`, `subject?`, `summary?`, `ac?`:
+the whole new list) only when the user asks for it, and only as the protocol's Edit rule
+([Lifecycle](references/protocol.md#lifecycle)) says: the server asks the user to confirm, not you. To only answer on
+a card, [reply](references/protocol.md#picking-and-holding) with `mcp__cardout__card_comment`: that needs no pick.
+
 ## Working cards
 
 You are the **coordinator**. You choose the cards and hand each to a fresh sub-agent with a clean context; you
@@ -135,7 +141,7 @@ A coordinator never queues two cards flagged as duplicates of each other (the fi
 `Replaces <key>`): queue the one the user keeps, and ask when it is unclear. Before starting any card, `auto`
 included, search `card_list` with `q` set to its key, and look for `Replaces <key>` or a named replacement in each
 card's whole activity (`card_get`), not only its summary: it may sit in the text of any event, such as a `queue`,
-`block` or `comment`.
+`block` or `comment`, but the old text inside an `edit` event no longer counts.
 
 A card whose `waitingOn` is not empty stays `pending` until a re-read shows it empty. A `verifying` card whose
 `stackedOn` base is now `merged` gets task `restack` (step 6); one whose base is not yet merged is reported

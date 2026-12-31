@@ -61,7 +61,8 @@ func TestMCPHolderToolsRequirePickToken(t *testing.T) {
 		in, _ := tool.InputSchema.(map[string]any)
 		required, _ := in["required"].([]any)
 		needs := slices.Contains(required, any("pick_token"))
-		if want := slices.Contains(holderTools, tool.Name); needs != want {
+		// card_comment without a token is a reply.
+		if want := slices.Contains(holderTools, tool.Name) && tool.Name != "card_comment"; needs != want {
 			t.Errorf("%s: pick_token required = %v, want %v", tool.Name, needs, want)
 		}
 		if tool.Name == "card_pick" {

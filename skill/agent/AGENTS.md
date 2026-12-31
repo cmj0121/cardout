@@ -48,6 +48,9 @@ Turn what the user asked for into cards that follow [Cards and keys](references/
 4. New cards land `initial`. Call `card_queue` or `card_unqueue` only as the coordinator, when the user asks for
    filed cards to be worked or confirms a manual goal: never as the worker, and never under `auto`. Never reorder a
    card.
+5. Change a filed card's text with `card_edit` only when the user asks, as the Edit rule of
+   [Lifecycle](references/protocol.md#lifecycle) says. To answer on a card you do not hold, reply with `card_comment`
+   ([Picking and holding](references/protocol.md#picking-and-holding)).
 
 ## Working cards
 

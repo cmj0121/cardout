@@ -134,6 +134,7 @@ func TestReadOnlyMCP(t *testing.T) {
 		"card_file_tree": {"agent": agent, "repo": r, "root": map[string]any{"type": "task", "subject": "x"}},
 		"card_queue":     {"agent": agent, "key": k},
 		"card_convert":   {"agent": agent, "key": k, "type": "bug", "dry_run": true},
+		"card_edit":      {"agent": agent, "key": k, "subject": "x"}, // refused before anyone is asked
 		"card_unqueue":   {"agent": agent, "key": k},
 		"card_pick":      {"agent": agent, "key": k},
 		"card_status":    {"agent": agent, "key": k, "pick_token": "nope", "to": "planning", "text": "x"},
@@ -148,6 +149,7 @@ func TestReadOnlyMCP(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) { uitest.ToolError(t, sess, name, args, "read_only: ") })
 	}
+	uitest.ToolError(t, sess, "card_comment", map[string]any{"agent": agent, "key": k, "text": "a reply"}, "read_only: ")
 	// agent-sent rules are a write too
 	uitest.ToolError(t, sess, "repo_sync", map[string]any{"agent": agent, "repo": r, "defaults_yaml": "version: 1\n"}, "read_only: ")
 

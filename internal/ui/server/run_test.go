@@ -19,6 +19,7 @@ import (
 	"github.com/cmj0121/cardout/internal/core"
 	"github.com/cmj0121/cardout/internal/ui/auth"
 	"github.com/cmj0121/cardout/internal/ui/server/uitest"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 )
 
@@ -54,6 +55,57 @@ func TestMCPShutdownWithOpenSSE(t *testing.T) {
 		}
 	case <-time.After(*server.ShutdownTimeout + time.Second):
 		t.Fatal("Run did not return with an open SSE stream")
+	}
+}
+
+// TestMCPShutdownWithOpenQuestion: a card_edit waiting for its user's answer does not hold up the
+// shutdown: it is refused, and Run returns nil at once.
+func TestMCPShutdownWithOpenQuestion(t *testing.T) {
+	st := apptest.OpenStore(t)
+	repo, err := st.CreateRepo(t.Context(), core.NewRepo{URL: "https://example.invalid/t/a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := st.CreateCard(t.Context(), core.NewCard{Repo: repo.Hash, Type: "task", Subject: "old"}, core.Actor{Kind: "human", Name: "local"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addrs := make(uitest.AddrWriter, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- server.Run(ctx, "127.0.0.1:0", uitest.NewServer(zerolog.Nop(), st), zerolog.New(addrs))
+	}()
+	var addr string
+	select {
+	case addr = <-addrs:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not start listening")
+	}
+
+	stopped := make(chan struct{})
+	var start time.Time
+	sess := uitest.MCPSessionOpts(t, "http://"+addr, nil, &mcp.ClientOptions{
+		ElicitationHandler: func(context.Context, *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			start = time.Now()
+			cancel()
+			<-stopped
+			return uitest.Accepted(), nil
+		},
+	})
+	defer close(stopped)
+	uitest.ToolError(t, sess, "card_edit", map[string]any{"agent": "a", "key": card.Key, "subject": "new"}, "forbidden: the server is stopping")
+	select {
+	case err := <-done:
+		if d := time.Since(start); err != nil || d >= *server.ShutdownTimeout {
+			t.Fatalf("Run returned %v after %v, want nil before %v", err, d, *server.ShutdownTimeout)
+		}
+	case <-time.After(*server.ShutdownTimeout + time.Second):
+		t.Fatal("Run did not return with a question open")
+	}
+	if c, err := st.GetCard(t.Context(), card.Key); err != nil || c.Subject != "old" {
+		t.Fatalf("card = %+v, %v", c, err)
 	}
 }
 

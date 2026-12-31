@@ -495,6 +495,7 @@ export default {
   "activity.moved": "{who} 把它從{from}移到{to}",
   "activity.created": "{who} 建立了卡片",
   "activity.comment": "{who} 留言",
+  "activity.reply": "{who} 回覆",
   "activity.pick": "{who} 領取了卡片",
   "activity.reorder": "{who} 調整了卡片順序",
   "activity.close": "{who} 關閉了卡片",

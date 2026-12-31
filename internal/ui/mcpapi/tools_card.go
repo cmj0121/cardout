@@ -1,4 +1,4 @@
-// The card tools anyone calls: listing, reading, filing and converting cards.
+// The card tools anyone calls: listing, reading, filing, editing and converting cards.
 
 package mcpapi
 
@@ -118,6 +118,16 @@ type cardConvertIn struct {
 	Type   string `json:"type" jsonschema:"the card's new type: epic, story, task or bug"`
 	Mode   string `json:"mode,omitempty" jsonschema:"how the cards beneath it are reshaped when the type changes level: demote or detach going down; wrap, promote or detach going up; empty when it has none beneath it or for task <-> bug"`
 	DryRun bool   `json:"dry_run,omitempty" jsonschema:"true: report the changes the conversion would make and write none"`
+}
+
+// cardEditIn names the new text of a card; a field left out is unchanged.
+type cardEditIn struct {
+	Agent   string    `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Key     string    `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo    string    `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
+	Subject *string   `json:"subject,omitempty" jsonschema:"new one-line title; left out = unchanged"`
+	Summary *string   `json:"summary,omitempty" jsonschema:"new description, whole; left out = unchanged, empty clears it"`
+	AC      *[]string `json:"ac,omitempty" jsonschema:"new acceptance criteria, replacing the whole list, one per item; left out = unchanged, an empty list clears them"`
 }
 
 // TreeIn is a card tree to file, as card_file_tree takes it; the board's API takes the same shape.
@@ -253,6 +263,10 @@ func (m *mcpTools) cardTools(s *mcp.Server) {
 			return st.CreateTree(ctx, in.Repo, core.NonEmpty(in.Parent), in.Root.Store(), by)
 		})
 
+	addTool(s, m, "card_edit", "Change the subject, summary or acceptance criteria of a card. Call it only when the user asks for the change: the server shows them the old and new text, a long one over several pages, and writes only once they confirm every page, all within 2 minutes, so the MCP client must support elicitation. A question of more than 8 pages is refused: it shows the old text as well as the new, so change one field per call when both are long. "+
+		"Not a holder tool: only an initial or queued card nobody holds may be edited, an epic or story only while every card beneath it is initial, queued or closed and unpicked. Reply with card_comment on any other card. "+
+		"After a failed or timed-out call, read the card again with card_get before retrying.",
+		m.editCard)
 	addTool(s, m, "card_convert", "Change a card's type and reshape the cards beneath it as mode says, in one step; returns every card it changes. Not a holder tool: no card in the subtree may be picked, processing, verifying or merged. Use dry_run first to preview, and convert only when a person asked to.",
 		func(ctx context.Context, in cardConvertIn) (core.Conversion, error) {
 			by, err := agentActor(in.Agent)
@@ -265,4 +279,33 @@ func (m *mcpTools) cardTools(s *mcp.Server) {
 			}
 			return st.ConvertCard(ctx, key, core.Convert{Type: in.Type, Mode: in.Mode, DryRun: in.DryRun}, by)
 		})
+}
+
+// editCard is card_edit: it holds a slot from before it reads the card's text until it returns.
+func (m *mcpTools) editCard(ctx context.Context, in cardEditIn) (core.Card, error) {
+	by, err := agentActor(in.Agent)
+	if err != nil {
+		return core.Card{}, err
+	}
+	key, err := m.st.ResolveKey(ctx, in.Key, in.Repo)
+	if err != nil {
+		return core.Card{}, err
+	}
+	release, err := m.holdAsk(ctx)
+	if err != nil {
+		return core.Card{}, err
+	}
+	defer release()
+	edit, err := m.st.PreviewEdit(ctx, key, core.TextPatch{Subject: in.Subject, Summary: in.Summary, AC: in.AC})
+	if err != nil {
+		return core.Card{}, err
+	}
+	if err := m.askUser(ctx, by.Name, key, edit); err != nil {
+		return core.Card{}, err
+	}
+	in.Key = key // the card the user saw: a short key may name several by now
+	if ctx, err = m.rescope(ctx, "card_edit", in); err != nil {
+		return core.Card{}, err
+	}
+	return m.st.EditCard(ctx, key, edit, by)
 }

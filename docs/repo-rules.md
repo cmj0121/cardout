@@ -233,11 +233,11 @@ github:
   issue_sync: all
 ```
 
-| Value              | What the server writes to GitHub                                                              |
-| ------------------ | --------------------------------------------------------------------------------------------- |
-| `off`              | Nothing.                                                                                      |
-| `linked` (default) | The comments and the end (`merged` or `closed`) of each card linked to an issue, to that one. |
-| `all`              | As `linked`, and an issue for each newly filed card, which is then linked to it.              |
+| Value              | What the server writes to GitHub                                                             |
+| ------------------ | -------------------------------------------------------------------------------------------- |
+| `off`              | Nothing.                                                                                     |
+| `linked` (default) | The comments, replies and end (`merged` or `closed`) of each card linked to an issue, to it. |
+| `all`              | As `linked`, and an issue for each newly filed card, which is then linked to it.             |
 
 Any other value is rejected as `invalid`. A repository without the key keeps `linked`, so upgrading changes nothing. The
 sync goes one way: nothing on an issue ever changes a card. [Importing issues](api.md#github-issues) works in every mode.

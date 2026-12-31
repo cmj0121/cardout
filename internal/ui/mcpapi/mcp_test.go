@@ -18,7 +18,7 @@ import (
 )
 
 var d8Tools = []string{
-	"card_block", "card_close", "card_comment", "card_convert", "card_fail", "card_file", "card_file_tree",
+	"card_block", "card_close", "card_comment", "card_convert", "card_edit", "card_fail", "card_file", "card_file_tree",
 	"card_get", "card_link", "card_list", "card_pass", "card_pick", "card_queue", "card_release", "card_renew",
 	"card_status", "card_tree", "card_unqueue", "card_wait", "merge_due", "merge_report", "repo_register", "repo_rules",
 	"repo_sync", "run_report", "skill_install", "skill_version",

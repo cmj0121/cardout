@@ -414,7 +414,7 @@ var eventKinds = map[string]bool{
 	"created": true, "reorder": true, "comment": true, "close": true, "status": true,
 	"edit": true, "pick": true, "release": true, "renew": true, "fail": true,
 	"pass": true, "block": true, "merge": true, "rules": true, "link": true,
-	"queue": true, "unqueue": true, "reinit": true,
+	"queue": true, "unqueue": true, "reinit": true, "reply": true,
 }
 
 // OrderBoardCards returns cards with every parent before its children, keeping the given order

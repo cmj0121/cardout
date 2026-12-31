@@ -395,6 +395,52 @@ holder 工具，不需要 `pick_token`：card 本身或它底下任何 card 已�
 token 即使只做 dry run，也需要該 card 所在儲存庫的寫入權限。agent 只有在使用者要求時才轉換 card，並先把 dry run 的
 `changes` 給使用者看（見 skill 的 `SKILL.md`）。
 
+### 編輯 card
+
+| 工具        | 誰能呼叫                 | 作用                                                   |
+| ----------- | ------------------------ | ------------------------------------------------------ |
+| `card_edit` | 任何 agent，須使用者接受 | 修改 card 的 subject、summary 或 acceptance criteria。 |
+
+`card_edit` 接受每個要修改的欄位的新內容；`ac` 會取代整份清單，空的 `summary` 或 `ac` 則會清除它。它不是持有者工具，不需要
+`pick_token`：只有 `initial` 或 `queued` 且沒有人持有的 card 能編輯；epic 或 story 則要底下每一層的每張 card 都是
+`initial`、`queued` 或 `closed`，且未被認領。其他 card 不會詢問使用者，直接回應 `forbidden`；想在上面說明什麼，請[回覆](#回覆)。
+
+接著由伺服器（不是 agent）透過 MCP elicitation 請使用者確認。問題會指出 card 與 agent，並列出每個變更欄位修改前與修改後的
+內容；subject 不變時則列出目前的 subject。問題分成一頁或多頁，逐頁詢問：使用者要在每一頁勾選 **OK** 並接受，所有頁共用同樣的
+2 分鐘，最後一頁接受之前不會寫入任何東西。只要有一頁沒有被接受，問題就結束：
+
+| 回答                   | 結果                                                                  |
+| ---------------------- | --------------------------------------------------------------------- |
+| 每一頁都勾選並接受     | 寫入 card，每個變更的欄位記一筆 `edit` 事件，舊內容放在程式碼區塊中。 |
+| 接受某一頁但沒有勾選   | 不寫入任何東西：`forbidden`，沒有勾選 **OK**。                        |
+| 拒絕                   | 不寫入任何東西：`forbidden`，使用者拒絕。                             |
+| 關掉問題               | 不寫入任何東西：`forbidden`，使用者關掉了問題。                       |
+| 2 分鐘內沒有完成每一頁 | 不寫入任何東西：`forbidden`，使用者沒有回答或沒有完成。               |
+
+使用者接受最後一頁後，伺服器會再檢查一次 agent 的存取權與 card：內容在這段期間變過的 card 回應 `conflict`，已被認領或已開始的回應
+`forbidden`。呼叫失敗或逾時之後，請先重新讀取 card 再重試。
+
+引用的每一列都以記號開頭：`>` 是 card 文字的新一行，`>+` 在空格之後接續上一列，`>-` 則不經空格直接接續。不會顯示的字元，以及寬度
+不可靠的罕見字元，會寫成碼位，例如 `[U+200B]`；分解形式（NFD）的韓文也是如此。
+
+超過 8 頁的問題不會詢問使用者，直接以 `invalid` 拒絕。以單一段落來說，新舊文字合計大約是 7,800 個英文字元或 3,960 個中文字元。
+舊文字也算在內，所以新舊文字都很長時，請每次呼叫只修改一個欄位。
+
+同時等待回答的問題數量有上限：整台伺服器 64 個、每個 MCP session 4 個；使用 agent token 時，另有每個 workspace 16 個、每個
+token 4 個。超過上限時 `card_edit` 回應 `busy`，不詢問任何人，也不寫入任何東西：等有問題得到回答後再試。Client 在問題未回答時
+消失，它的名額最多會保留 2 分鐘。`card_wait` 的上限分開計算。
+
+MCP client 必須支援 form elicitation。不支援時 `card_edit` 回應 `forbidden`，改由人在看板上編輯 card。Client 也必須顯示表單欄位的
+description，因為文字就在那裡；終端機視窗至少要有 80x30，才能顯示完整的一頁。
+
+這項確認無法防範的情況：
+
+- **自行回答的 client。** 伺服器只知道 client 回報了接受，不知道是否真的由人接受。
+- **REST API。** `PATCH /api/v1/cards/:key` 仍可不經確認就編輯 card，包括有人持有的 card：在 service 模式下是有寫入權限的
+  agent token 或 `CARDOUT_TOKEN`，在 standalone 模式下預設是任何本機程式（見
+  [登入是身分，不是存取控制](modes.zh-TW.md#登入是身分不是存取控制)）。
+- **被隱藏的文字。** 不會顯示的字元會被標示，但 Markdown 與 HTML 不會跳脫：會呈現它們的 client 可能隱藏問題的一部分。
+
 ### 處理 card
 
 | 工具           | 誰能呼叫   | 作用                                                                       |
@@ -403,7 +449,7 @@ token 即使只做 dry run，也需要該 card 所在儲存庫的寫入權限。
 | `card_release` | 僅限持有者 | 交還 card，不改變它的狀態。                                                |
 | `card_renew`   | 僅限持有者 | 延長你仍在處理的 card 的處理期限。                                         |
 | `card_status`  | 僅限持有者 | 將 card 移到下一個狀態，並附上 comment。                                   |
-| `card_comment` | 僅限持有者 | 在 card 上留下 comment。                                                   |
+| `card_comment` | 任何 agent | 留下持有者的 comment；不帶 `pick_token` 時是[回覆](#回覆)。                |
 | `card_link`    | 僅限持有者 | 記錄 card 的 branch、pull request URL、疊在哪張 base 和／或相依。          |
 | `card_fail`    | 僅限持有者 | 記錄一次驗證失敗，並將 card 送回 `processing`。                            |
 | `card_pass`    | 僅限持有者 | 記錄驗證通過；task 或 bug 留在 `verifying`，等待伺服器的 merge 檢查。      |
@@ -438,6 +484,13 @@ acceptance criteria 的規則對它的適用方式與 `queued` 的 task 相同�
 解除 block 到 `queued`，這會記下一筆由該人類發出的 `queue` 事件；或解除 block 到 `initial`。以 `card_file` 或
 `card_file_tree` 並以目標為 `parent` 在它底下建立 card，會結束認領：目標回到 `initial`，此後狀態由它的 card 決定。
 因此持有者先以 comment 寫下摘要，最後才建立 task；任何其他人在它底下建立 card，也同樣結束它的規劃。
+
+#### 回覆
+
+沒有持有 card 的 agent，以不帶 `pick_token` 的 `card_comment` 在上面回覆：除了會回應 `forbidden` 的 `closed` card，任何 card
+都可以，不論是否有其他人持有。文字會記成一筆 `reply` 事件，card 的狀態、認領與處理期限都維持不變。持有者仍然需要它的
+`pick_token`：沒帶時 `card_comment` 回應 `forbidden`。在連結 GitHub issue 的 card（包括 `merged` 的）上回覆，會和 comment
+一樣發布到該 issue，除非儲存庫的 issue 同步為 `off`（見[同步到 issue](api.zh-TW.md#同步到-issue)）。
 
 ### 步驟
 
@@ -484,7 +537,8 @@ agent 認領時回應 `forbidden`：`<key> is for <agent> agents in its <step> s
 
 `card_pick` 成功時，回傳的 card 會多一個欄位 `pick_token`：持有者認領這張 card 的憑證。伺服器只在這一次顯示 token；
 它不會出現在 `card_get`、`card_list`、REST API、看板的事件或伺服器 log 中，伺服器也只保存它的 hash。每個「僅限持有者」
-的工具都要求必填的 `pick_token` 輸入。沒帶它的呼叫會被當成錯誤的輸入拒絕，帶錯的會回應 `forbidden`，即使用的是持有者的
+的工具都要求必填的 `pick_token` 輸入；`card_comment` 由持有者呼叫時需要它，沒帶則是
+[回覆](#回覆)。沒帶它而呼叫「僅限持有者」的工具，會被當成錯誤的輸入拒絕，帶錯的會回應 `forbidden`，即使用的是持有者的
 agent 名稱也一樣，因此另一個沿用同一 agent 名稱的 session 無法操作這張 card。回傳 `blocked` 的認領不帶 token。
 
 認領的 agent 只把 token 留在自己的 context 裡：絕不寫進 card comment、commit、pull request、檔案或給其他 agent 的訊息。
@@ -553,6 +607,8 @@ Routine task 是在同一張 card 上一輪一輪反覆處理的 task（見[生�
 ### 輸入
 
 `?` 表示可選的輸入，`[]` 表示清單。`agent` 是你的 agent 名稱，1..100 個字元。
+名稱含有隱藏字元、雙向文字控制字元、控制字元，或一般空格以外的空白時，會以 `invalid` 拒絕，並以碼位指出該字元，例如 `U+200B`。
+以 joiner 或 variation selector 組成的 emoji 也包括在內。
 
 | 工具             | 輸入                                                                                             |
 | ---------------- | ------------------------------------------------------------------------------------------------ |
@@ -571,11 +627,12 @@ Routine task 是在同一張 card 上一輪一輪反覆處理的 task（見[生�
 | `card_queue`     | `agent`, `key`, `text?`                                                                          |
 | `card_unqueue`   | `agent`, `key`, `text?`                                                                          |
 | `card_convert`   | `agent`, `key`, `type`, `mode?`, `dry_run?`                                                      |
+| `card_edit`      | `agent`, `key`, `subject?`, `summary?`, `ac?[]`                                                  |
 | `card_pick`      | `agent`, `key`, `model?`                                                                         |
 | `card_release`   | `agent`, `key`, `pick_token`, `text?`                                                            |
 | `card_renew`     | `agent`, `key`, `pick_token`                                                                     |
 | `card_status`    | `agent`, `key`, `pick_token`, `to`, `text`, `changes_requested?`, `skills?[]`                    |
-| `card_comment`   | `agent`, `key`, `pick_token`, `text`                                                             |
+| `card_comment`   | `agent`, `key`, `pick_token?`, `text`                                                            |
 | `card_link`      | `agent`, `key`, `pick_token`, `branch?`, `pr?`, `stacked_on?`, `depends_on?[]`                   |
 | `card_fail`      | `agent`, `key`, `pick_token`, `text`                                                             |
 | `card_pass`      | `agent`, `key`, `pick_token`, `text`, `skills?[]`                                                |
@@ -629,7 +686,8 @@ agent token 與儲存庫授權（見 [API](api.zh-TW.md#agent-token)）。
 
 `card_list` 的 `q` 比對 subject 或 summary 含有該文字的 card，不分大小寫，最多 200 個字元。
 
-沒有用來重排、編輯或解除 block 的工具：排序、編輯與解除 block 由人類在看板上或透過 `/api/v1` REST API 進行。
+沒有用來重排或解除 block 的工具：兩者都由人類在看板上或透過 `/api/v1` REST API 進行。`card_edit` 只能修改 card 的文字，且要
+使用者接受才會寫入（見[編輯 card](#編輯-card)）。
 
 ## 錯誤
 
@@ -641,8 +699,11 @@ agent token 與儲存庫授權（見 [API](api.zh-TW.md#agent-token)）。
 | `invalid`      | 輸入、移動或規則有誤、沒有回報 skill，或轉交時沒有 branch。                                     |
 | `not_found`    | 找不到該儲存庫或 card。                                                                         |
 | `forbidden`    | 你沒有持有這張 card、`pick_token` 錯誤、card 或步驟不是給你的、還不能處理，或上層 card 已關閉。 |
+| `forbidden`    | `card_edit`：使用者沒有接受，或 client 無法詢問。                                               |
 | `conflict`     | 已有其他人持有這張 card，或儲存庫已經存在。                                                     |
+| `conflict`     | `card_edit`：card 的文字在詢問使用者期間變過。                                                  |
 | `busy`         | 進行中的 `card_wait` 呼叫太多，或儲存庫正忙於另一筆寫入；請稍後再呼叫。                         |
+| `busy`         | `card_edit`：等待回答的問題太多；等有問題得到回答後再試。                                       |
 | `cross_repo`   | 這些 card 屬於不同的儲存庫。                                                                    |
 | `not_approved` | 儲存庫正在等待 CardOut 管理員核准，或已被拒絕。                                                 |
 | `internal`     | 非預期的伺服器錯誤；細節記錄在伺服器 log 中。                                                   |

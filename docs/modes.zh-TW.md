@@ -1651,6 +1651,7 @@ Drain 只在輪詢 `/readyz` 的 load balancer 後方才有幫助；映像檔每
 |                          | 已延後的 card 仍會等到原定時間。                                                     |
 | Rate limit 的 bucket     | 每個 bucket 從全滿開始。                                                             |
 | `card_wait` 名額         | 等待中的呼叫結束，計數從零開始；agent 再呼叫一次即可。                               |
+| `card_edit` 的問題       | 未回答的問題結束，不寫入任何東西，計數從零開始。                                     |
 | 背景工作                 | 排隊中與執行中的工作直接捨棄。Merge check 與 issue sync 在下一個 tick 重新開始。     |
 | Metrics 計數器           | `cardout_*` 計數器從零開始。                                                         |
 
@@ -1849,6 +1850,8 @@ workspace：檔案指定了資料庫沒有的 workspace 時會拒絕，訊息為
 全部結束且至少一張 merged 的 epic 或 story 會以 `merged` 匯入。這兩種版本都不得帶 `workspace`。
 repository 的 `review` 狀態推出前的版本 3 檔案仍可匯入，其 repository 視為已核准；只有版本 4 可帶 `review`，`cardout import` 會為每個 repository 保留它
 （`pending`、`approved` 或 `rejected`；沒有則視為已核准，其他的值會讓整個檔案被拒絕）。
+Agent 能夠[回覆](mcp.zh-TW.md#回覆)之前的版本，會拒絕 card 的 activity 含有 `reply` 事件的檔案，訊息為
+`card <key> has activity kind reply`，即使檔案是版本 4 也一樣。
 檔案中數值類的 rules 必須符合 `.cardout.yaml` 允許的範圍（例如 `handleTimeMinutes` 為 5 到 1440），`defaultBranch` 必須由
 `[A-Za-z0-9._/-]` 組成，card 的 `branch` 必須由 `[A-Za-z0-9._/-]` 組成、不以 `-` 開頭且不含 `..`，`pr` 必須是
 http(s) URL，`rank` 必須在 ±2^52 之內。這些比現行的 branch 檢查寬鬆，因此先前版本儲存的 default branch（如 `x..y`）或 card branch

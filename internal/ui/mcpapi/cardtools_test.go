@@ -385,3 +385,35 @@ func TestMCPRoutine(t *testing.T) {
 	}), "invalid")
 	uitest.CallFail(t, sess, "card_file", with("repo", apptest.RepoA, "type", "task", "subject", "t", "ac", []string{"ok"}, "depends_on", []string{key}), "invalid")
 }
+
+// TestMCPCardCommentReply: without a pick_token card_comment is a reply that leaves another agent's
+// pick as it is; the holder is told to pass its token, and a closed card takes none.
+func TestMCPCardCommentReply(t *testing.T) {
+	sess := uitest.MCPSession(t, uitest.MCPServer(t).URL)
+	uitest.Call[core.Repo](t, sess, "repo_register", map[string]any{"agent": "a", "url": "https://example.invalid/t/a"})
+	uitest.Call[core.Card](t, sess, "card_file", map[string]any{"agent": "a", "repo": apptest.RepoA, "type": "task", "subject": "t", "ac": []string{"done"}})
+	args := func(kv ...any) map[string]any {
+		m := map[string]any{"agent": "claude", "key": apptest.KeyA(1)}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1]
+		}
+		return m
+	}
+	kind := func(c core.Card) string { return c.Activity[len(c.Activity)-1].Kind }
+
+	if c := uitest.Call[core.Card](t, sess, "card_comment", args("text", "a reply")); kind(c) != "reply" {
+		t.Fatalf("reply = %+v", c.Activity)
+	}
+	uitest.Call[mcpapi.CardsOut](t, sess, "card_queue", args())
+	picked := uitest.Call[mcpapi.PickOut](t, sess, "card_pick", args())
+	c := uitest.Call[core.Card](t, sess, "card_comment", args("agent", "other", "pick_token", "", "text", "from outside"))
+	if kind(c) != "reply" || !reflect.DeepEqual(c.Pick, picked.Pick) {
+		t.Fatalf("reply to a held card = %+v, pick %+v, want %+v", c.Activity, c.Pick, picked.Pick)
+	}
+	uitest.ToolError(t, sess, "card_comment", args("text", "x"), "forbidden: claude holds "+apptest.KeyA(1)+": comment with its pick_token")
+	if c := uitest.Call[core.Card](t, sess, "card_comment", args("pick_token", picked.PickToken, "text", "x")); kind(c) != "comment" {
+		t.Errorf("holder's comment = %+v", c.Activity)
+	}
+	uitest.Call[core.Card](t, sess, "card_close", args("pick_token", picked.PickToken, "text", "wontfix"))
+	uitest.CallFail(t, sess, "card_comment", args("agent", "other", "text", "x"), "forbidden")
+}

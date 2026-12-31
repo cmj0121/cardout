@@ -266,6 +266,14 @@ func (f FakeStore) UpdateCard(context.Context, string, core.CardPatch, core.Acto
 	return f.card()
 }
 
+func (f FakeStore) PreviewEdit(context.Context, string, core.TextPatch) (core.CardEdit, error) {
+	return core.CardEdit{}, f.Err
+}
+
+func (f FakeStore) EditCard(context.Context, string, core.CardEdit, core.Actor) (core.Card, error) {
+	return f.card()
+}
+
 func (f FakeStore) ConvertCard(_ context.Context, _ string, in core.Convert, _ core.Actor) (core.Conversion, error) {
 	c, err := f.card()
 	return core.Conversion{Key: c.Key, Repo: c.Repo, DryRun: in.DryRun, Changes: []core.CardChange{{Key: c.Key}}}, err
@@ -277,6 +285,10 @@ func (f FakeStore) MoveCard(context.Context, string, core.Target, core.Actor) (c
 }
 
 func (f FakeStore) Comment(context.Context, string, string, core.Actor) (core.Card, error) {
+	return f.card()
+}
+
+func (f FakeStore) Reply(context.Context, string, string, core.Actor) (core.Card, error) {
 	return f.card()
 }
 

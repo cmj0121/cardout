@@ -6,7 +6,7 @@ package core
 type Event struct {
 	At    string `json:"at"`
 	Actor Actor  `json:"actor"`
-	Kind  string `json:"kind"` // created | reorder | comment | close | status | edit | pick | release | renew | fail | pass | block | merge | rules | link | queue | unqueue
+	Kind  string `json:"kind"` // created | reorder | comment | close | status | edit | pick | release | renew | fail | pass | block | merge | rules | link | queue | unqueue | reply
 	Text  string `json:"text"`
 	From  string `json:"from,omitempty"`
 	To    string `json:"to,omitempty"`

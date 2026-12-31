@@ -94,6 +94,7 @@ func TestMCPOtherWorkspaceNotFound(t *testing.T) {
 		"card_pick":      {"agent": "a", "key": e.K1},
 		"card_queue":     {"agent": "a", "key": e.K1},
 		"card_convert":   {"agent": "a", "key": e.K1, "type": "bug", "dry_run": true},
+		"card_edit":      {"agent": "a", "key": e.K1, "subject": "x"},
 		"card_unqueue":   {"agent": "a", "key": e.K1},
 		"card_wait":      {"repo": e.R1, "timeout_seconds": 1},
 		"card_release":   byKey(),

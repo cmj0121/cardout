@@ -35,6 +35,7 @@ func TestValidateBoard(t *testing.T) {
 	*r.Rules = Rules{DefaultBranch: "main", MaxRetries: 3, HandleTime: 30, MergeInterval: 15, MergeLimit: 5,
 		Steps: &Steps{Plan: &StepSetting{Agent: new(" Codex ")}, Verify: &StepSetting{}}}
 	r.Cards[1].Activity = nil
+	r.Cards[0].Activity = append(r.Cards[0].Activity, Event{At: boardStamp, Actor: Actor{Kind: "agent", Name: "claude"}, Kind: "reply", Text: "yes"})
 	r.Cards[1].Summary, r.Cards[1].AC = "  why  ", []string{" done "}
 	if err := ValidateBoard(b); err != nil {
 		t.Fatal(err)

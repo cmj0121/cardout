@@ -62,48 +62,76 @@ type cardWaitIn struct {
 	Plan           bool     `json:"plan,omitempty" jsonschema:"true: also unpicked empty epics and stories, with no cards beneath them, queued or planning to be planned into tasks; queued_by looks at each one's own queue event, as for a task"`
 }
 
-// waitSlots counts the card_wait calls in progress of agent tokens, per workspace and per token.
-type waitSlots struct {
-	mu        sync.Mutex
-	workspace map[int64]int64
-	token     map[int64]int64
+// slots counts the calls of one kind in progress, by whatever its caps count.
+type slots struct {
+	mu   sync.Mutex
+	held map[any]int64
+}
+
+// slotCap lets at most limit calls in progress count as one key: a workspaceSlots, a tokenSlots, a
+// session or, for every call, serverSlots.
+type slotCap struct {
+	key   any
+	limit int64
+}
+
+type (
+	serverSlots    struct{}
+	workspaceSlots int64
+	tokenSlots     int64
+)
+
+// callerCaps are the caps on ctx's caller: server on every call and, for an agent token,
+// workspace on its workspace's calls and token on its own. A call without one (local mode, the
+// static bearer) counts only server-wide.
+func callerCaps(ctx context.Context, server, workspace, token int64) []slotCap {
+	caps := []slotCap{{serverSlots{}, server}}
+	if t := reqctx.TokenOf(ctx); t != nil {
+		caps = append(caps, slotCap{workspaceSlots(t.Workspace), workspace}, slotCap{tokenSlots(t.ID), token})
+	}
+	return caps
+}
+
+// take takes one slot under every one of caps, or none and !ok when one is full. release gives it back.
+func (s *slots) take(caps ...slotCap) (release func(), ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range caps {
+		if s.held[c.key] >= c.limit {
+			return nil, false
+		}
+	}
+	if s.held == nil {
+		s.held = map[any]int64{}
+	}
+	for _, c := range caps {
+		s.held[c.key]++
+	}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, c := range caps {
+			if s.held[c.key]--; s.held[c.key] == 0 {
+				delete(s.held, c.key)
+			}
+		}
+	}, true
 }
 
 var errTooManyWaiters = &core.Error{Code: core.Busy, Message: "too many waiters"}
 
 // holdWaiter takes a card_wait slot for ctx's caller, Busy when the server already holds
-// maxWaiters or, for an agent token, its workspace or the token itself holds as many as it may;
-// a call without one (local mode, the static bearer) counts only server-wide. release gives the
-// slot back.
+// maxWaiters or, for an agent token, its workspace or the token itself holds as many as it may.
+// release gives the slot back.
 func (m *mcpTools) holdWaiter(ctx context.Context) (release func(), err error) {
-	t := reqctx.TokenOf(ctx)
-	s := &m.slots
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if m.waiters.Load() >= maxWaiters || t != nil && (s.workspace[t.Workspace] >= maxWorkspaceWaiters || s.token[t.ID] >= maxTokenWaiters) {
+	free, ok := m.waits.take(callerCaps(ctx, maxWaiters, maxWorkspaceWaiters, maxTokenWaiters)...)
+	if !ok {
 		return nil, errTooManyWaiters
 	}
 	m.waiters.Add(1)
-	if t != nil {
-		if s.workspace == nil {
-			s.workspace, s.token = map[int64]int64{}, map[int64]int64{}
-		}
-		s.workspace[t.Workspace]++
-		s.token[t.ID]++
-	}
 	return func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
+		free()
 		m.waiters.Add(-1)
-		if t == nil {
-			return
-		}
-		if s.workspace[t.Workspace]--; s.workspace[t.Workspace] == 0 {
-			delete(s.workspace, t.Workspace)
-		}
-		if s.token[t.ID]--; s.token[t.ID] == 0 {
-			delete(s.token, t.ID)
-		}
 	}, nil
 }
 

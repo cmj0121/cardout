@@ -40,6 +40,15 @@ type holderTextIn struct {
 	Text      string `json:"text" jsonschema:"comment recorded on the card"`
 }
 
+// cardCommentIn is holderTextIn with the token needed only by the card's holder.
+type cardCommentIn struct {
+	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
+	Key       string `json:"key" jsonschema:"card key, e.g. CO-1A2B3C4D-7, or its short form CO-7 with repo or when only one repository has card 7"`
+	Repo      string `json:"repo,omitempty" jsonschema:"repository hash the short key CO-<ID> is in; optional"`
+	PickToken string `json:"pick_token,omitempty" jsonschema:"the pick_token your card_pick returned; needed only while you hold the card, left out = a reply"`
+	Text      string `json:"text" jsonschema:"comment recorded on the card"`
+}
+
 // cardBlockIn is holderTextIn with an optional block cause.
 type cardBlockIn struct {
 	Agent     string `json:"agent" jsonschema:"your agent name (1..100 characters), recorded as the actor"`
@@ -164,7 +173,8 @@ func (m *mcpTools) dispatchTools(s *mcp.Server) {
 		m.wait)
 }
 
-// holderTools registers the tools only the agent holding a card may call on it.
+// holderTools registers the tools the agent holding a card works it with; only card_comment
+// also takes an agent that does not hold it.
 func (m *mcpTools) holderTools(s *mcp.Server) {
 	st := m.st
 
@@ -246,7 +256,21 @@ func (m *mcpTools) holderTools(s *mcp.Server) {
 			}
 			return c, nil
 		})
-	holderTool(s, m, "card_comment", "Holder only. Add a comment to a card you hold.", st.Comment)
+	addTool(s, m, "card_comment", "Add a comment to a card. pick_token is needed only while you hold the card; without it the text is a reply, on any card but a closed one, and the card's pick stays as it is. It is also posted to the card's linked GitHub issue, if any.",
+		func(ctx context.Context, in cardCommentIn) (core.Card, error) {
+			by, err := holderActor(in.Agent, in.PickToken)
+			if err != nil {
+				return core.Card{}, err
+			}
+			key, err := st.ResolveKey(ctx, in.Key, in.Repo)
+			if err != nil {
+				return core.Card{}, err
+			}
+			if in.PickToken == "" {
+				return st.Reply(ctx, key, in.Text, by)
+			}
+			return st.Comment(ctx, key, in.Text, by)
+		})
 	holderTool(s, m, "card_fail", "Holder only. Record a failed verification and send the card back to processing. When that step is for another agent or model, the answer has handedOver true and your pick is over: comment what the next agent needs before this call.", st.FailVerify)
 	addTool(s, m, "card_pass", "Holder only. Record a passed verification, naming the skills you ran for it; a task or bug then waits for its merge check, an epic or story is merged.",
 		func(ctx context.Context, in cardPassIn) (core.Card, error) {

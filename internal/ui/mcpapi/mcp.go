@@ -37,8 +37,9 @@ type mcpTools struct {
 	logger  zerolog.Logger
 	wake    waker // wakes a waiting card_wait when cards change
 	drain   *reqctx.Drain
-	waiters *atomic.Int64 // card_wait calls in progress
-	slots   waitSlots
+	waiters *atomic.Int64        // card_wait calls in progress
+	waits   slots                // of card_wait
+	asks    slots                // of card_edit, whose user is asked
 	alerts  *adminalert.Notifier // tells the CardOut admins of registered repositories
 	review  bool                 // a registered repository waits for a CardOut admin, unless its call skips that
 }
@@ -108,10 +109,11 @@ func addTool[In, Out any](s *mcp.Server, m *mcpTools, name, desc string, fn func
 	addSchemaTool(s, m, &mcp.Tool{Name: name, Description: desc}, fn)
 }
 
-// addSchemaTool registers a tool whose schemas may be preset (for recursive types).
+// addSchemaTool registers a tool whose schemas may be preset (for recursive types). fn's context
+// carries the call's request, for askUser.
 func addSchemaTool[In, Out any](s *mcp.Server, m *mcpTools, t *mcp.Tool, fn func(context.Context, In) (Out, error)) {
 	mcp.AddTool(s, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
-		ctx, err := m.scope(withReview(ctx, req), req, t.Name, in)
+		ctx, err := m.scope(context.WithValue(withReview(ctx, req), callKey{}, req), req, t.Name, in)
 		var out Out
 		if err == nil {
 			out, err = fn(ctx, in)
@@ -150,10 +152,17 @@ func (m *mcpTools) toolError(ctx context.Context, name string, err error) error 
 	return errors.New("internal: internal error")
 }
 
+// agentActor is the agent actor named name. A name with a character that
+// does not show (see hidden) is Invalid, as it would pass for another agent's.
 func agentActor(name string) (core.Actor, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > core.MaxAgentName {
 		return core.Actor{}, reqctx.Invalid(fmt.Sprintf("agent must be 1..%d characters", core.MaxAgentName))
+	}
+	for _, r := range name {
+		if hidden(r) {
+			return core.Actor{}, reqctx.Invalid(fmt.Sprintf("agent must not contain the hidden character or unusual space U+%04X", r))
+		}
 	}
 	return core.Actor{Kind: "agent", Name: name}, nil
 }
