@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -66,7 +67,31 @@ func callToken(req *mcp.CallToolRequest) *core.TokenAuth {
 // it only reads); one naming none, registering a repository, needs an owner's or admin's token
 // for every repository.
 func (m *mcpTools) scope(ctx context.Context, req *mcp.CallToolRequest, tool string, in any) (context.Context, error) {
-	t := callToken(req)
+	return m.scopeTo(ctx, callToken(req), tool, in)
+}
+
+// rescope is scope again, for a call of tool that has waited since: its agent token is read from
+// the store anew, with its member's role and grants, as they may have changed. One expired,
+// revoked or of a member removed or deactivated is NotFound, as in card_wait. A call without an
+// agent token has no access to read again: scope limits it to nothing but the default workspace.
+func (m *mcpTools) rescope(ctx context.Context, tool string, in any) (context.Context, error) {
+	req := callOf(ctx)
+	if callToken(req) == nil {
+		return m.scopeTo(ctx, nil, tool, in)
+	}
+	_, value, _ := strings.Cut(req.Extra.Header.Get("Authorization"), " ")
+	t, err := m.st.AgentTokenAuth(ctx, value)
+	if core.CodeOf(err) == core.NotFound {
+		return nil, core.Errorf(core.NotFound, "the agent token is no longer valid")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return m.scopeTo(ctx, &t, tool, in)
+}
+
+// scopeTo is scope for a call with agent token t; nil for none.
+func (m *mcpTools) scopeTo(ctx context.Context, t *core.TokenAuth, tool string, in any) (context.Context, error) {
 	if t == nil {
 		return store.InWorkspace(ctx, core.DefaultWorkspace), nil
 	}

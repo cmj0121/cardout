@@ -201,8 +201,14 @@ func (e *Tok) Mint(t *testing.T, cookie *http.Cookie, path, body string) (core.A
 // MCP opens an MCP session on the server that presents the agent token on every request.
 func (e *Tok) MCP(t *testing.T, token string) *mcp.ClientSession {
 	t.Helper()
+	return e.MCPOpts(t, token, nil)
+}
+
+// MCPOpts is MCP by a client with opts.
+func (e *Tok) MCPOpts(t *testing.T, token string, opts *mcp.ClientOptions) *mcp.ClientSession {
+	t.Helper()
 	srv := Serve(t, e.logger, e.Svc.H, svcMode()...)
-	return MCPSessionWith(t, srv.URL, &http.Client{Transport: bearer{token}})
+	return MCPSessionOpts(t, srv.URL, &http.Client{Transport: bearer{token}}, opts)
 }
 
 // bearer adds an Authorization header with the token to every request.

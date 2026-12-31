@@ -46,13 +46,25 @@ func MCPSession(t *testing.T, url string) *mcp.ClientSession {
 // MCPSessionWith is MCPSession sending its requests through c; nil is the default client.
 func MCPSessionWith(t *testing.T, url string, c *http.Client) *mcp.ClientSession {
 	t.Helper()
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	return MCPSessionOpts(t, url, c, nil)
+}
+
+// MCPSessionOpts is MCPSessionWith by a client with opts, such as an ElicitationHandler that
+// answers the server's questions.
+func MCPSessionOpts(t *testing.T, url string, c *http.Client, opts *mcp.ClientOptions) *mcp.ClientSession {
+	t.Helper()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, opts)
 	sess, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: url + "/mcp", HTTPClient: c}, nil)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(func() { sess.Close() })
 	return sess
+}
+
+// Accepted is the answer of a user who ticked a question's box and accepted it.
+func Accepted() *mcp.ElicitResult {
+	return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"ok": true}}
 }
 
 // CallTool calls a tool and returns its result, a tool error included.

@@ -134,6 +134,7 @@ func TestReadOnlyMCP(t *testing.T) {
 		"card_file_tree": {"agent": agent, "repo": r, "root": map[string]any{"type": "task", "subject": "x"}},
 		"card_queue":     {"agent": agent, "key": k},
 		"card_convert":   {"agent": agent, "key": k, "type": "bug", "dry_run": true},
+		"card_edit":      {"agent": agent, "key": k, "subject": "x"}, // refused before anyone is asked
 		"card_unqueue":   {"agent": agent, "key": k},
 		"card_pick":      {"agent": agent, "key": k},
 		"card_status":    {"agent": agent, "key": k, "pick_token": "nope", "to": "planning", "text": "x"},
