@@ -148,6 +148,7 @@ func TestReadOnlyMCP(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) { uitest.ToolError(t, sess, name, args, "read_only: ") })
 	}
+	uitest.ToolError(t, sess, "card_comment", map[string]any{"agent": agent, "key": k, "text": "a reply"}, "read_only: ")
 	// agent-sent rules are a write too
 	uitest.ToolError(t, sess, "repo_sync", map[string]any{"agent": agent, "repo": r, "defaults_yaml": "version: 1\n"}, "read_only: ")
 
