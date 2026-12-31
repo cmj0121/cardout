@@ -280,6 +280,10 @@ func (f FakeStore) Comment(context.Context, string, string, core.Actor) (core.Ca
 	return f.card()
 }
 
+func (f FakeStore) Reply(context.Context, string, string, core.Actor) (core.Card, error) {
+	return f.card()
+}
+
 func (f FakeStore) CloseCard(context.Context, string, string, core.Actor) (core.Closed, error) {
 	c, err := f.card()
 	return core.Closed{Card: c, StackedBlocked: []string{}}, err

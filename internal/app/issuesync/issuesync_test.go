@@ -115,7 +115,12 @@ func TestWritesEachCommentOnce(t *testing.T) {
 	if _, err := e.st.Comment(ctx, e.linked, "Fixed.", apptest.Ada); err != nil {
 		t.Fatal(err)
 	}
-	wantCalls(t, e.run(t), "comment #4 Comment by `ada` on card `"+e.linked+"`:\n\nFixed.")
+	if _, err := e.st.Reply(ctx, e.linked, "Same crash here.", core.Actor{Kind: "agent", Name: "codex-1"}); err != nil {
+		t.Fatal(err)
+	}
+	wantCalls(t, e.run(t),
+		"comment #4 Comment by `ada` on card `"+e.linked+"`:\n\nFixed.",
+		"comment #4 Comment by agent `codex-1` on card `"+e.linked+"`:\n\nSame crash here.")
 }
 
 // TestSkipsTheReviewRoundNotice: a card blocked at its review round limit posts nothing

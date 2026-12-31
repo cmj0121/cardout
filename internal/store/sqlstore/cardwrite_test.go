@@ -133,6 +133,62 @@ func TestComment(t *testing.T) {
 	wantCode(t, err, core.NotFound)
 }
 
+// TestReply: an agent without the pick replies to any card but a closed one, and the holder's pick,
+// lease and token stay as they were.
+func TestReply(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	for _, st := range core.Statuses {
+		setStatus(t, s, ka(8), st)
+		card, err := s.Reply(ctx, ka(8), " yes ", agentB)
+		if st == "closed" {
+			wantCode(t, err, core.Forbidden)
+			continue
+		}
+		if err != nil {
+			t.Fatalf("reply to a %s card: %v", st, err)
+		}
+		if e := last(card); e.Kind != "reply" || e.Text != "yes" || e.Actor != agentB || e.From != "" || e.To != "" ||
+			card.Status != st || card.UpdatedAt != e.At {
+			t.Fatalf("reply to a %s card = %+v, card %+v", st, e, card)
+		}
+	}
+
+	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
+	claude := hold(t, s, ka(3), agentA)
+	before := getCard(t, s, ka(3))
+	card, err := s.Reply(ctx, ka(3), "from outside", agentB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card.Pick == nil || *card.Pick != *before.Pick {
+		t.Fatalf("pick = %+v, want %+v", card.Pick, before.Pick)
+	}
+	_, err = s.Reply(ctx, ka(3), "from the holder", agentA)
+	wantCode(t, err, core.Forbidden)
+	if !strings.Contains(err.Error(), "pick_token") {
+		t.Errorf("holder's reply = %v, want it to name pick_token", err)
+	}
+	if _, err := s.Comment(ctx, ka(3), "still mine", claude); err != nil {
+		t.Errorf("the holder's token after a reply: %v", err)
+	}
+
+	for _, tc := range []struct {
+		key, text string
+		by        core.Actor
+		code      core.Code
+	}{
+		{ka(4), " ", agentB, core.Invalid},
+		{ka(4), strings.Repeat("x", core.MaxEventText+1), agentB, core.Invalid},
+		{ka(4), "x", human, core.Invalid},
+		{ka(99), "x", agentB, core.NotFound},
+	} {
+		_, err := s.Reply(ctx, tc.key, tc.text, tc.by)
+		wantCode(t, err, tc.code)
+	}
+}
+
 func TestUpdateCardEdits(t *testing.T) {
 	s := fixture(t)
 	ctx := context.Background()

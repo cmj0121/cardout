@@ -463,3 +463,33 @@ func (s *SQL) Comment(ctx context.Context, key, text string, by core.Actor) (cor
 	})
 	return card, err
 }
+
+func (s *SQL) Reply(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
+	by, err := core.AgentActor(by)
+	if err != nil {
+		return core.Card{}, err
+	}
+	body, err := core.RequireText(text, "comment", core.MaxEventText)
+	if err != nil {
+		return core.Card{}, err
+	}
+	var card core.Card
+	err = s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
+		c, err := s.writable(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		if c.Status == "closed" {
+			return core.Errorf(core.Forbidden, "cannot reply to a closed card")
+		}
+		if c.Pick != nil && c.Pick.Agent == by.Name {
+			return core.Errorf(core.Forbidden, "%s holds %s: comment with its pick_token", by.Name, key)
+		}
+		if err := s.touch(ctx, tx, key, by, "reply", body, "", ""); err != nil {
+			return err
+		}
+		card, err = s.fullCard(ctx, tx, key)
+		return err
+	})
+	return card, err
+}

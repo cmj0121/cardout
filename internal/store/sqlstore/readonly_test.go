@@ -119,6 +119,10 @@ func TestReadOnlyRefusesWrites(t *testing.T) {
 			_, err := s.UpdateCard(c, ka(7), core.CardPatch{Subject: new("x")}, human)
 			return err
 		},
+		"Reply": func(c context.Context) error {
+			_, err := s.Reply(c, ka(7), "hi", agentB)
+			return err
+		},
 		"MoveCard": func(c context.Context) error {
 			_, err := s.MoveCard(c, ka(7), core.Target{Before: ka(8)}, human)
 			return err

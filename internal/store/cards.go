@@ -50,6 +50,9 @@ type CardWriter interface {
 	// is left between its new neighbours: then every card of the repository is ranked again.
 	MoveCard(ctx context.Context, key string, t core.Target, by core.Actor) (core.Moved, error)
 	Comment(ctx context.Context, key, text string, by core.Actor) (core.Card, error)
+	// Reply records text on any card but a closed one as an agent that does not hold it, as a reply
+	// event; the card's pick and lease stay as they are. Forbidden for the agent that holds it.
+	Reply(ctx context.Context, key, text string, by core.Actor) (core.Card, error)
 	// QueueCard moves an initial, unpicked task or bug to queued; on an epic or story it moves every
 	// such task or bug beneath it, in rank order. It returns the moved cards.
 	QueueCard(ctx context.Context, key, text string, by core.Actor) ([]core.Card, error)

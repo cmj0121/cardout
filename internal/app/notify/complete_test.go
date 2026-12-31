@@ -269,6 +269,9 @@ var writes = []write{
 		return e.st.IssueCreateFailed(e.ctx, k(lonely+1), "no answer", time.Now(), true)
 	}},
 	{name: "Comment", run: func(e *seeded, by core.Actor) error { return one(e.st.Comment(e.ctx, k(task), "a note", by)) }},
+	{name: "Reply", run: func(e *seeded, by core.Actor) error {
+		return one(e.st.Reply(e.ctx, k(task), "an answer", apptest.Worker))
+	}},
 	{name: "UpdateCard text", run: func(e *seeded, by core.Actor) error {
 		return one(e.st.UpdateCard(e.ctx, k(task), core.CardPatch{Subject: new("renamed"), AC: &[]string{"a", "b"}}, by))
 	}},

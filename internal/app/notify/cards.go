@@ -111,6 +111,10 @@ func (n *notifying) Comment(ctx context.Context, key, text string, by core.Actor
 	return n.card(ctx)(n.st.Comment(ctx, key, text, by))
 }
 
+func (n *notifying) Reply(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {
+	return n.card(ctx)(n.st.Reply(ctx, key, text, by))
+}
+
 func (n *notifying) CloseCard(ctx context.Context, key, text string, by core.Actor) (core.Closed, error) {
 	closed, err := n.st.CloseCard(ctx, key, text, by)
 	if err == nil {
