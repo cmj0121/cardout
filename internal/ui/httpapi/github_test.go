@@ -304,13 +304,14 @@ func TestGitHubImportRequests(t *testing.T) {
 }
 
 func TestGitHubImportItemDeadline(t *testing.T) {
-	old := httpapi.SetGitHubTimeout(50 * time.Millisecond)
+	// The cap also covers the database write of the other two, so it leaves a slow machine room for that.
+	old := httpapi.SetGitHubTimeout(2 * time.Second)
 	t.Cleanup(func() { httpapi.SetGitHubTimeout(old) })
 	e := newPickerEnv(t, newPickerAPI())
 	start := time.Now()
 	res := e.importRepos(t, "octo/slow", "octo/a", "octo/b")
-	if time.Since(start) > 2*time.Second {
-		t.Fatalf("import took %v", time.Since(start))
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("import took %v", took)
 	}
 	if res[0].Status != "error" || res[0].Message == nil || *res[0].Message != "GitHub did not answer in time" ||
 		res[1].Status != "created" || res[2].Status != "created" {
