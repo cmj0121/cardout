@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -18,6 +19,12 @@ import (
 
 func TestMain(m *testing.M) {
 	drainTimeout = 0
+	// A git hook and `git rebase --exec` set GIT_DIR, which would point the clone tests at the real repository.
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "GIT_") {
+			_ = os.Unsetenv(name)
+		}
+	}
 	os.Exit(m.Run())
 }
 

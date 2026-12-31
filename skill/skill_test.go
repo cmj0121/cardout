@@ -14,6 +14,40 @@ import (
 	"testing/fstest"
 )
 
+func TestMain(m *testing.M) {
+	clearGitEnv()
+	os.Exit(m.Run())
+}
+
+// clearGitEnv drops the caller's GIT_* variables. A git hook and `git rebase --exec` set GIT_DIR, and with it the
+// scripts these tests run would commit to and push from the real repository instead of their own.
+func clearGitEnv() {
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "GIT_") {
+			_ = os.Unsetenv(name)
+		}
+	}
+}
+
+func TestScriptsIgnoreTheCallersRepository(t *testing.T) {
+	theirs, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustSh(t, theirs, "git init -q")
+	t.Setenv("GIT_DIR", filepath.Join(theirs, ".git"))
+	t.Setenv("GIT_WORK_TREE", theirs)
+	clearGitEnv()
+	mustSh(t, ours, "git init -q")
+	if got, want := mustSh(t, ours, "git rev-parse --absolute-git-dir"), filepath.Join(ours, ".git"); got != want {
+		t.Errorf("a script works on %s, want its own %s", got, want)
+	}
+}
+
 func TestIndexListsEveryFile(t *testing.T) {
 	out, err := Index("http://example.test:9000", false)
 	if err != nil {
