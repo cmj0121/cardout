@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -462,6 +463,78 @@ func (s *SQL) Comment(ctx context.Context, key, text string, by core.Actor) (cor
 		return err
 	})
 	return card, err
+}
+
+func (s *SQL) PreviewEdit(ctx context.Context, key string, p core.TextPatch) (core.CardEdit, error) {
+	var edit core.CardEdit
+	err := s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
+		c, err := s.editable(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		if edit, err = core.TextOf(c).Edit(p); err != nil {
+			return err
+		}
+		return errDryRun
+	})
+	if errors.Is(err, errDryRun) {
+		err = nil
+	}
+	return edit, err
+}
+
+func (s *SQL) EditCard(ctx context.Context, key string, e core.CardEdit, by core.Actor) (core.Card, error) {
+	by, err := core.AgentActor(by)
+	if err != nil {
+		return core.Card{}, err
+	}
+	var card core.Card
+	err = s.write(ctx, cardLock(key), func(tx *sql.Tx) error {
+		c, err := s.editable(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		if !core.TextOf(c).Equal(e.Before) {
+			return core.Errorf(core.Conflict, "%s changed since the edit was shown to the user: read it again and ask again", key)
+		}
+		edit, err := e.Before.Edit(e.Patch())
+		if err != nil {
+			return err
+		}
+		acJSON, err := json.Marshal(core.TrimAC(edit.After.AC))
+		if err != nil {
+			return err
+		}
+		at := s.stamp()
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE cards SET subject = ?, summary = ?, ac = ?, updated_at = ? WHERE key = ?"),
+			edit.After.Subject, edit.After.Summary, string(acJSON), at, key); err != nil {
+			return err
+		}
+		for _, text := range edit.Events() {
+			if err := s.logEvent(ctx, tx, key, at, by, "edit", text, "", ""); err != nil {
+				return err
+			}
+		}
+		card, err = s.fullCard(ctx, tx, key)
+		return err
+	})
+	return card, err
+}
+
+// editable loads a card whose text an agent may edit; Forbidden when its status, its pick or a
+// card beneath it rules that out.
+func (s *SQL) editable(ctx context.Context, tx *sql.Tx, key string) (core.Card, error) {
+	c, err := s.writable(ctx, tx, key)
+	if err != nil {
+		return c, err
+	}
+	var beneath []core.Card
+	if core.IsGoal(c) {
+		if beneath, err = s.descendants(ctx, tx, c); err != nil {
+			return c, err
+		}
+	}
+	return c, core.CheckEditable(c, beneath)
 }
 
 func (s *SQL) Reply(ctx context.Context, key, text string, by core.Actor) (core.Card, error) {

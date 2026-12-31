@@ -74,9 +74,14 @@ func TestClosedStoreFails(t *testing.T) {
 			_, err := s.CreateCard(ctx, core.NewCard{Repo: repoA, Type: "task", Subject: "x"}, human)
 			return err
 		},
+		"PreviewEdit": func() error {
+			_, err := s.PreviewEdit(ctx, ka(3), core.TextPatch{Subject: new("y")})
+			return err
+		},
 		"UpdateCard":    func() error { _, err := s.UpdateCard(ctx, ka(3), core.CardPatch{Subject: new("y")}, human); return err },
 		"ConvertCard":   func() error { _, err := s.ConvertCard(ctx, ka(3), core.Convert{Type: "bug"}, human); return err },
 		"MoveCard":      func() error { _, err := s.MoveCard(ctx, ka(3), core.Target{After: ka(4)}, human); return err },
+		"EditCard":      func() error { _, err := s.EditCard(ctx, ka(3), core.CardEdit{}, agentA); return err },
 		"Reply":         func() error { _, err := s.Reply(ctx, ka(3), "hi", agentA); return err },
 		"Comment":       func() error { _, err := s.Comment(ctx, ka(3), "hi", human); return err },
 		"CloseCard":     func() error { _, err := s.CloseCard(ctx, ka(3), "done", human); return err },

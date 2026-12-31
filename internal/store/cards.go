@@ -42,6 +42,11 @@ type CardWriter interface {
 	// goal moves to queued with a queue event; without it they stay initial.
 	FileTrees(ctx context.Context, repo string, parent *string, roots []core.NewTree, queue bool, by core.Actor) ([]core.Node, error)
 	UpdateCard(ctx context.Context, key string, p core.CardPatch, by core.Actor) (core.Card, error)
+	// PreviewEdit checks that an agent may edit key's text and returns the edit p makes, writing nothing.
+	PreviewEdit(ctx context.Context, key string, p core.TextPatch) (core.CardEdit, error)
+	// EditCard writes e.After to key for an agent once a person confirmed e; Conflict when the card's
+	// text is no longer e.Before.
+	EditCard(ctx context.Context, key string, e core.CardEdit, by core.Actor) (core.Card, error)
 	// ConvertCard changes a card's type and reshapes the cards beneath it as in.Mode says, so the
 	// result keeps the hierarchy, in one transaction; in.DryRun reports the changes and writes none.
 	ConvertCard(ctx context.Context, key string, in core.Convert, by core.Actor) (core.Conversion, error)

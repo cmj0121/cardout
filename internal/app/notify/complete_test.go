@@ -272,6 +272,13 @@ var writes = []write{
 	{name: "Reply", run: func(e *seeded, by core.Actor) error {
 		return one(e.st.Reply(e.ctx, k(task), "an answer", apptest.Worker))
 	}},
+	{name: "EditCard, once previewed", run: func(e *seeded, by core.Actor) error {
+		edit, err := e.st.PreviewEdit(e.ctx, k(story), core.TextPatch{Subject: new("renamed")})
+		if err != nil {
+			return err
+		}
+		return one(e.st.EditCard(e.ctx, k(story), edit, apptest.Worker))
+	}},
 	{name: "UpdateCard text", run: func(e *seeded, by core.Actor) error {
 		return one(e.st.UpdateCard(e.ctx, k(task), core.CardPatch{Subject: new("renamed"), AC: &[]string{"a", "b"}}, by))
 	}},

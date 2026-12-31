@@ -61,6 +61,14 @@ func (n *notifying) UpdateCard(ctx context.Context, key string, p core.CardPatch
 	return c, nil
 }
 
+func (n *notifying) PreviewEdit(ctx context.Context, key string, p core.TextPatch) (core.CardEdit, error) {
+	return n.st.PreviewEdit(ctx, key, p)
+}
+
+func (n *notifying) EditCard(ctx context.Context, key string, e core.CardEdit, by core.Actor) (core.Card, error) {
+	return n.card(ctx)(n.st.EditCard(ctx, key, e, by))
+}
+
 // ConvertCard publishes every card a conversion changed; a dry run changes none.
 func (n *notifying) ConvertCard(ctx context.Context, key string, in core.Convert, by core.Actor) (core.Conversion, error) {
 	conv, err := n.st.ConvertCard(ctx, key, in, by)

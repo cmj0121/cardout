@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cmj0121/cardout/internal/core"
 )
@@ -187,6 +188,156 @@ func TestReply(t *testing.T) {
 		_, err := s.Reply(ctx, tc.key, tc.text, tc.by)
 		wantCode(t, err, tc.code)
 	}
+}
+
+func TestEditCard(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
+	for key, ac := range map[string]string{ // a queued task, and the epic queued above it
+		ka(3): "Changed ac, confirmed by the user; it was:\n\n```\n- works\n```",
+		ka(1): "Changed ac, confirmed by the user; it was empty",
+	} {
+		before := getCard(t, s, key)
+		edit, err := s.PreviewEdit(ctx, key, core.TextPatch{Subject: new(" New "), Summary: new("why"), AC: &[]string{"one"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after := getCard(t, s, key); after.Subject != before.Subject || after.UpdatedAt != before.UpdatedAt || len(after.Activity) != len(before.Activity) {
+			t.Fatalf("the preview wrote: %+v", after)
+		}
+		card, err := s.EditCard(ctx, key, edit, agentB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if card.Subject != "New" || card.Summary != "why" || !slices.Equal(card.AC, []string{"one"}) || card.Status != "queued" {
+			t.Fatalf("card = %+v", card)
+		}
+		var texts []string
+		for _, e := range card.Activity[len(before.Activity):] {
+			if e.Kind != "edit" || e.Actor != agentB || e.At != card.UpdatedAt {
+				t.Fatalf("event = %+v", e)
+			}
+			texts = append(texts, e.Text)
+		}
+		if want := []string{"Changed subject, confirmed by the user; it was:\n\n```\n" + before.Subject + "\n```",
+			"Changed summary, confirmed by the user; it was empty", ac}; !slices.Equal(texts, want) {
+			t.Fatalf("texts = %q, want %q", texts, want)
+		}
+
+		// the same confirmation does not write twice
+		_, err = s.EditCard(ctx, key, edit, agentB)
+		wantCode(t, err, core.Conflict)
+	}
+
+	cleared, err := s.PreviewEdit(ctx, ka(3), core.TextPatch{AC: &[]string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if card, err := s.EditCard(ctx, ka(3), cleared, agentB); err != nil || card.AC == nil || len(card.AC) != 0 {
+		t.Fatalf("cleared = %+v, %v", card, err)
+	}
+}
+
+// TestEditCardChecksAgain: what changed between the preview and the write refuses the write.
+func TestEditCardChecksAgain(t *testing.T) {
+	ctx := context.Background()
+	patch := func(p core.CardPatch) func(*testing.T, *SQL) {
+		return func(t *testing.T, s *SQL) {
+			t.Helper()
+			if _, err := s.UpdateCard(ctx, ka(3), p, human); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	status := func(to string) func(*testing.T, *SQL) {
+		return func(t *testing.T, s *SQL) { t.Helper(); setStatus(t, s, ka(3), to) }
+	}
+	picked := func(t *testing.T, s *SQL) {
+		t.Helper()
+		giveAC(t, s, ka(3))
+		queue(t, s, ka(3))
+		mustPick(t, s, ka(3), agentA)
+	}
+	for _, tc := range []struct {
+		name, key string
+		change    func(t *testing.T, s *SQL)
+		code      core.Code
+		names     string // what the refusal names
+	}{
+		{"subject changed", ka(3), patch(core.CardPatch{Subject: new("theirs")}), core.Conflict, ka(3)},
+		{"summary changed", ka(3), patch(core.CardPatch{Summary: new("theirs")}), core.Conflict, ka(3)},
+		{"ac changed", ka(3), patch(core.CardPatch{AC: &[]string{"theirs"}}), core.Conflict, ka(3)},
+		{"started", ka(3), status("processing"), core.Forbidden, "processing"},
+		{"closed", ka(3), status("closed"), core.Forbidden, "closed"},
+		{"picked", ka(3), picked, core.Forbidden, agentA.Name},
+		{"queued epic over a processing grandchild", ka(1), status("processing"), core.Forbidden, ka(3)},
+		{"queued epic over a picked grandchild", ka(1), picked, core.Forbidden, ka(3)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fixture(t)
+			p := core.TextPatch{Subject: new("mine")}
+			edit, err := s.PreviewEdit(ctx, tc.key, p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.change(t, s)
+			before := getCard(t, s, tc.key)
+			if tc.key == ka(1) && before.Status != "queued" {
+				t.Fatalf("the epic is %s, want queued", before.Status)
+			}
+			_, err = s.EditCard(ctx, tc.key, edit, agentB)
+			wantCode(t, err, tc.code)
+			if !strings.Contains(err.Error(), tc.names) {
+				t.Errorf("EditCard = %v, want it to name %s", err, tc.names)
+			}
+			if tc.code == core.Forbidden {
+				_, err = s.PreviewEdit(ctx, tc.key, p)
+				wantCode(t, err, tc.code)
+			}
+			if after := getCard(t, s, tc.key); after.Subject != before.Subject || len(after.Activity) != len(before.Activity) {
+				t.Fatalf("the refused edit wrote: %+v", after)
+			}
+		})
+	}
+}
+
+// TestEditCardPastPick: a pick whose lease ran out and a closed card beneath an epic do not stop
+// an edit.
+func TestEditCardPastPick(t *testing.T) {
+	s, clock := fixtureClock(t)
+	ctx := context.Background()
+	giveAC(t, s, ka(3))
+	queue(t, s, ka(3))
+	mustPick(t, s, ka(3), agentA)
+	setStatus(t, s, ka(4), "closed")
+	clock.advance(24 * time.Hour)
+	for _, key := range []string{ka(1), ka(3)} {
+		edit, err := s.PreviewEdit(ctx, key, core.TextPatch{Subject: new("mine")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.EditCard(ctx, key, edit, agentB); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestEditCardRejects(t *testing.T) {
+	s := fixture(t)
+	ctx := context.Background()
+	was := core.TextOf(getCard(t, s, ka(3)))
+	_, err := s.PreviewEdit(ctx, ka(3), core.TextPatch{})
+	wantCode(t, err, core.Invalid)
+	_, err = s.PreviewEdit(ctx, ka(99), core.TextPatch{Subject: new("x")})
+	wantCode(t, err, core.NotFound)
+	_, err = s.EditCard(ctx, ka(3), core.CardEdit{Before: was, After: core.CardText{Subject: "mine"}}, human)
+	wantCode(t, err, core.Invalid)
+	_, err = s.EditCard(ctx, ka(3), core.CardEdit{Before: was, After: was}, agentB)
+	wantCode(t, err, core.Invalid)
+	_, err = s.EditCard(ctx, ka(3), core.CardEdit{Before: was}, agentB) // no subject
+	wantCode(t, err, core.Invalid)
 }
 
 func TestUpdateCardEdits(t *testing.T) {

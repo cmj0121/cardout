@@ -511,6 +511,12 @@
   overflow-wrap: normal;
 }
 
+/* An edit event's old text is prose in a code block: it wraps, so none of it is out of view. */
+.event-edit pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .markdown .md-code pre {
   margin: 0;
   border-top-left-radius: 0;
