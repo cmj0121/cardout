@@ -513,6 +513,7 @@ export default {
   "activity.moved": "{who} moved it from {from} to {to}",
   "activity.created": "{who} created the card",
   "activity.comment": "{who} commented",
+  "activity.reply": "{who} replied",
   "activity.pick": "{who} picked the card",
   "activity.reorder": "{who} reordered the card",
   "activity.close": "{who} closed the card",

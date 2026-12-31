@@ -44,6 +44,7 @@ import {
   show,
   withNextStep,
 } from "../../static/js/views/card.js";
+import { setLocale } from "../../static/js/lib/i18n.js";
 import { installDom } from "../support/fake-dom.js";
 import { ownText, settle, tipOf } from "../support/helpers.js";
 
@@ -1375,6 +1376,47 @@ test("activity links the card keys in a comment", () =>
     const ref = first(activity(card), (n) => n.className === "card-ref");
     assert.equal(text(ref), "CO-7");
     assert.equal(ref.attrs.href, "#/card/CO-3F9A1B2C-7");
+  }));
+
+test("a reply is headed as one in both languages", () => {
+  const reply = { kind: "reply", actor: claude };
+  assert.equal(activityHeading(reply), "claude-code replied");
+  setLocale("zh-TW", { persist: false });
+  try {
+    assert.equal(activityHeading(reply), "claude-code 回覆");
+  } finally {
+    setLocale("en", { persist: false });
+  }
+});
+
+test("activity renders a reply's text as a comment's", () =>
+  withDom(() => {
+    const body = (kind) =>
+      first(
+        activity({
+          ...FULL,
+          activity: [
+            {
+              at: "2026-11-30T01:00:00Z",
+              actor: claude,
+              kind,
+              text: "See CO-7:\n\n- run `make test`",
+            },
+          ],
+        }),
+        (n) => n.className === "markdown event-text",
+      );
+    const shape = (n) => [
+      n.tag,
+      n.className,
+      n.attrs,
+      n.children?.map(shape) ?? text(n),
+    ];
+    assert.equal(
+      text(first(body("reply"), (n) => n.tag === "code")),
+      "make test",
+    );
+    assert.deepEqual(shape(body("reply")), shape(body("comment")));
   }));
 
 test("copyKey copies the full key, or selects it and says how when refused", async () => {
